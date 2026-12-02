@@ -206,9 +206,13 @@ class Engine(ExtrasMixin):
         else:
             @callback
             def _on_started(_ev: Event) -> None:
+                # The one-time listener is gone once it has fired; do not try to remove it again on unload.
+                if unsub_started in self._unsubs:
+                    self._unsubs.remove(unsub_started)
                 self._unsubs.append(async_call_later(hass, 60, _go))
 
-            self._unsubs.append(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started))
+            unsub_started = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started)
+            self._unsubs.append(unsub_started)
 
         async def _tick(_now: Any) -> None:
             if self._started:
@@ -1009,7 +1013,7 @@ class Engine(ExtrasMixin):
             vp = self.parts[PART_VENT]
             if vp.lowest_mode:
                 lo = int(self.options.get(CONF_VENT_LOWEST, 1))
-                gor = f"Laveste trin ({lo}) i dyre timer – går op ved høj CO2/fugt"
+                gor = f"Laveste trin ({lo}) – går op ved høj CO2/fugt"
                 info = "Kører normalt, når ventilationens egen boost/køl er i gang. Slukker aldrig"
             else:
                 gor = "Ét trin ned i dyre timer"

@@ -71,7 +71,7 @@ async def test_vent_lowest_safe_order_safety_and_exact_restore(hass, calls, monk
     # Down: min first, then normal, then max (never min > max).
     assert vent_calls(calls) == [("number.vent_min", 1), ("number.vent_normal", 1), ("number.vent_max", 1)]
     row = next(r for r in eng.parts_list() if r["id"] == "ventilation")
-    assert row["status"] == "Trin 1 nu" and row["gor"].startswith("Laveste trin (1)")
+    assert row["status"] == "Trin 1 nu" and row["gor"] == "Laveste trin (1) – går op ved høj CO2/fugt"
     # Humidity in the bathroom: one step down from the original instead.
     for e, v in (("number.vent_min", "1"), ("number.vent_normal", "1"), ("number.vent_max", "1")):
         hass.states.async_set(e, v)
@@ -245,7 +245,10 @@ async def test_machine_tip(hass, calls, monkeypatch):  # noqa: F811
     q0 = now - now % 900 + 900
     eng.slots = [Slot(q0 + i * 900, q0 + (i + 1) * 900, 8.0 if i < 20 else 2.0) for i in range(60)]
     monkeypatch.setattr(eng, "planned_periods", lambda: [{"dag": "x"}])
-    eng.machine_info = {"sensor.dishwasher_power": {"dur": 7200, "kwh": 1.0, "usual": 99, "n": 5}}
+    from homeassistant.util import dt as dt_util
+
+    usual = (dt_util.now().hour + 1) % 24  # the usual start falls in the expensive hours
+    eng.machine_info = {"sensor.dishwasher_power": {"dur": 7200, "kwh": 1.0, "usual": usual, "n": 5}}
     eng.data["machines_on"] = False
     assert eng.machine_suggestions() == []  # off by default
     eng.data["machines_on"] = True
