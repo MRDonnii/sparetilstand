@@ -26,7 +26,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
-from .extras import ExtrasMixin, default_est
+from .extras import ExtrasMixin, default_est, is_self_use
 from .const import (
     ACTION_PREFIX,
     CONF_VENT_LOWEST,
@@ -305,15 +305,15 @@ class Engine(ExtrasMixin):
             await asyncio.sleep(seconds)
 
     def power_entity(self, entity_id: str) -> str | None:
-        """sensor.<object_id>_power, else a power sensor on the same device."""
+        """sensor.<object_id>_power, else a power sensor on the same device (never the device's own use)."""
         guess = f"sensor.{entity_id.split('.', 1)[1]}_power"
-        if self.hass.states.get(guess) is not None:
-            return guess
         reg = er.async_get(self.hass)
+        if self.hass.states.get(guess) is not None and not is_self_use(guess, reg.async_get(guess)):
+            return guess
         ent = reg.async_get(entity_id)
         if ent and ent.device_id:
             for e in er.async_entries_for_device(reg, ent.device_id):
-                if e.domain != "sensor":
+                if e.domain != "sensor" or is_self_use(e.entity_id, e):
                     continue
                 st = self.hass.states.get(e.entity_id)
                 if st and st.attributes.get("device_class") == "power":
