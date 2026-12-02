@@ -221,7 +221,10 @@ class Engine(ExtrasMixin):
                     self.count_savings()
                 except Exception:  # noqa: BLE001
                     _LOGGER.exception("Sparetilstand: savings count failed")
-                if time.time() - self._base_t >= 3600:
+                # Once an hour, and soon after a meter shows up (after a restart some load late).
+                key = json.dumps({r: v["ids"] for r, v in self.row_sources().items()}, sort_keys=True)
+                age = time.time() - self._base_t
+                if age >= 3600 or (key != self._base_key and age >= 120):
                     self.hass.async_create_task(self.async_refresh_baselines())
                 if self.options.get("machines") and time.time() - self._mach_t >= 6 * 3600:
                     self.hass.async_create_task(self.async_refresh_machines())
