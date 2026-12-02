@@ -139,9 +139,10 @@
       },
       "screen": {
         "title": "Screen",
-        "description": "The screen is switched off when nobody is there and does not switch on by itself. Touch still works. Add this condition to the automation that switches the screen on: binary_sensor.sparetilstand_skaerm_blokeret is off.",
+        "description": "The screen is switched off (only the display, never the computer) and does not switch on by itself. Touch still works. Add this condition to the automation that switches the screen on: binary_sensor.sparetilstand_skaerm_blokeret is off.",
         "data": {
           "screen_entities": "Screens",
+          "screen_mode": "When",
           "screen_presence": "Presence at the screen",
           "screen_busy": "Keep the screen on while one of these is on",
           "screen_automations": "Screen automations to switch off",
@@ -149,6 +150,7 @@
         },
         "data_description": {
           "screen_entities": "A switch, light or media player that turns the screen on and off.",
+          "screen_mode": "Off when nobody is there (default) or off for the whole period. Touch can wake it; with the whole period it goes off again after 2 minutes.",
           "screen_presence": "Optional. The screen is only switched off when nobody is there.",
           "screen_busy": "Optional, e.g. 'music is playing'.",
           "screen_automations": "Optional. Switched back on afterwards.",
@@ -782,6 +784,12 @@
       "options": {
         "off": "Off",
         "temp": "Set a temperature"
+      }
+    },
+    "screen_mode": {
+      "options": {
+        "absent": "Only when nobody is there",
+        "always": "Off the whole period"
       }
     }
   },

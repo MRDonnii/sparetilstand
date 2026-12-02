@@ -61,6 +61,7 @@ from .const import (
     CONF_SCREEN_AUTOMATIONS,
     CONF_SCREEN_BUSY,
     CONF_SCREEN_ENTITIES,
+    CONF_SCREEN_MODE,
     CONF_SCREEN_PRESENCE,
     CONF_SOURCES,
     CONF_TOMORROW_ENTITY,
@@ -104,6 +105,8 @@ from .const import (
     RES_ENTITY,
     RES_HOUR,
     RES_QUARTER,
+    SCREEN_ABSENT,
+    SCREEN_ALWAYS,
     VENT_LOWEST,
     VENT_STEP,
 )
@@ -329,6 +332,9 @@ class SparetilstandOptionsFlow(OptionsFlow):
         schema = vol.Schema(
             {
                 _opt(CONF_SCREEN_ENTITIES, o): _ent(["light", "switch", "media_player"], True),
+                vol.Required(CONF_SCREEN_MODE, default=o.get(CONF_SCREEN_MODE, SCREEN_ABSENT)): sel.SelectSelector(
+                    sel.SelectSelectorConfig(options=[SCREEN_ABSENT, SCREEN_ALWAYS], translation_key="screen_mode")
+                ),
                 _opt(CONF_SCREEN_PRESENCE, o): _ent(["binary_sensor", "input_boolean"]),
                 _opt(CONF_SCREEN_BUSY, o): _ent(["binary_sensor", "input_boolean", "switch"], True),
                 _opt(CONF_SCREEN_AUTOMATIONS, o): _ent(["automation"], True),

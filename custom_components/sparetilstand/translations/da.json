@@ -139,9 +139,10 @@
       },
       "screen": {
         "title": "Skærm",
-        "description": "Skærmen slukkes, når ingen er der, og tænder ikke af sig selv. Tryk virker stadig. Læg denne betingelse i den automation, der tænder skærmen: binary_sensor.sparetilstand_skaerm_blokeret er slukket.",
+        "description": "Skærmen slukkes (kun skærmen, aldrig computeren) og tænder ikke af sig selv. Tryk virker stadig. Læg denne betingelse i den automation, der tænder skærmen: binary_sensor.sparetilstand_skaerm_blokeret er slukket.",
         "data": {
           "screen_entities": "Skærme",
+          "screen_mode": "Hvornår",
           "screen_presence": "Tilstedeværelse ved skærmen",
           "screen_busy": "Hold skærmen tændt, mens en af disse er tændt",
           "screen_automations": "Skærm-automationer der slås fra",
@@ -149,6 +150,7 @@
         },
         "data_description": {
           "screen_entities": "En kontakt, et lys eller en medieafspiller, der tænder og slukker skærmen.",
+          "screen_mode": "Slukket når ingen er der (standard) eller slukket hele perioden. Tryk kan vække den; ved hele perioden slukkes den igen efter 2 minutter.",
           "screen_presence": "Valgfri. Skærmen slukkes kun, når ingen er der.",
           "screen_busy": "Valgfri, fx 'musik spiller'.",
           "screen_automations": "Valgfri. Slås til igen bagefter.",
@@ -782,6 +784,12 @@
       "options": {
         "off": "Slukket",
         "temp": "Sæt en temperatur"
+      }
+    },
+    "screen_mode": {
+      "options": {
+        "absent": "Kun når ingen er der",
+        "always": "Slukket hele perioden"
       }
     }
   },

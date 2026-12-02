@@ -88,6 +88,11 @@ CONF_SCREEN_ENTITIES = "screen_entities"
 CONF_SCREEN_PRESENCE = "screen_presence"
 CONF_SCREEN_BUSY = "screen_busy"
 CONF_SCREEN_AUTOMATIONS = "screen_automations"
+# 0.1.0b8: "absent" = off when nobody is there (default), "always" = off for the whole period
+CONF_SCREEN_MODE = "screen_mode"
+SCREEN_ABSENT = "absent"
+SCREEN_ALWAYS = "always"
+SCREEN_IDLE_S = 120  # "always": a screen woken by touch goes off again after this long
 
 CONF_PLUGS = "plugs"
 CONF_PLUG_LABEL = "plug_label"
