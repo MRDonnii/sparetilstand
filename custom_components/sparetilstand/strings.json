@@ -747,30 +747,42 @@
   },
   "selector": {
     "resolution": {
-      "quarter": "Quarter hours",
-      "hour": "Hours",
-      "entity": "Follow an entity"
+      "options": {
+        "quarter": "Quarter hours",
+        "hour": "Hours",
+        "entity": "Follow an entity"
+      }
     },
     "vent_save_mode": {
-      "step": "One step down",
-      "lowest": "Lowest step"
+      "options": {
+        "step": "One step down",
+        "lowest": "Lowest step"
+      }
     },
     "custom_onoff": {
-      "off": "Off",
-      "on": "On"
+      "options": {
+        "off": "Off",
+        "on": "On"
+      }
     },
     "custom_light": {
-      "off": "Off",
-      "on": "On",
-      "pct": "Dim to a percent"
+      "options": {
+        "off": "Off",
+        "on": "On",
+        "pct": "Dim to a percent"
+      }
     },
     "custom_fan": {
-      "off": "Off",
-      "pct": "Run at a percent"
+      "options": {
+        "off": "Off",
+        "pct": "Run at a percent"
+      }
     },
     "custom_climate": {
-      "off": "Off",
-      "temp": "Set a temperature"
+      "options": {
+        "off": "Off",
+        "temp": "Set a temperature"
+      }
     }
   },
   "issues": {
