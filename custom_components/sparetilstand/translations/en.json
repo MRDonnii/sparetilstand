@@ -402,7 +402,7 @@
       },
       "custom_value": {
         "title": "Your own part (2/2)",
-        "description": "What should {entity} be while saving? (It is '{now}' now.) Afterwards it is put back exactly as it was.",
+        "description": "What should {entity} be while saving? (It is {now} now.) Afterwards it is put back exactly as it was.",
         "data": {
           "value": "While saving",
           "mode": "While saving",
