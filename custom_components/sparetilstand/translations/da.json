@@ -1,0 +1,330 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sparetilstand",
+        "data": {
+          "price_entity": "Elpris-sensor (kr/kWh inkl. alt)",
+          "tomorrow_entity": "Morgendagens priser (hvis de ligger på en anden entitet)",
+          "resolution": "Prisopløsning",
+          "resolution_entity": "Entitet der vælger opløsningen (tilstand 'hour' = timepriser)"
+        },
+        "description": "Vælg elprisen. Strømligning, Energi Data Service og Nord Pool læses fra deres attributter. Resten sættes under Konfigurer. Integrationen starter i prøvekørsel: den skriver kun, hvad den ville gøre."
+      }
+    },
+    "error": {
+      "entity_not_found": "Entiteten findes ikke"
+    },
+    "abort": {
+      "single_instance_allowed": "Er allerede sat op"
+    }
+  },
+  "options": {
+    "step": {
+      "price": {
+        "title": "Pris",
+        "data": {
+          "price_entity": "Elpris-sensor (kr/kWh inkl. alt)",
+          "tomorrow_entity": "Morgendagens priser (hvis de ligger på en anden entitet)",
+          "resolution": "Prisopløsning",
+          "resolution_entity": "Entitet der vælger opløsningen (tilstand 'hour' = timepriser)"
+        }
+      },
+      "lights": {
+        "title": "Lys",
+        "data": {
+          "light_ambient": "Hjælpere der slås fra ved lys Svagt/Slukket (fx ambientlys)",
+          "dim_areas": "Rum hvor automatisk lys skrues ned (Svagt)",
+          "dim_exclude": "Lys der aldrig skrues ned",
+          "dim_exclude_pattern": "Skru aldrig ned for lys der matcher (regex)",
+          "light_automations": "Automationer der slås fra ved lys Slukket (valgfrit)"
+        },
+        "description": "Til 'Slukket': læg betingelsen binary_sensor.sparetilstand_lys_blokeret er slukket i dine egne lys-automationer (kun på de triggere, der tænder)."
+      },
+      "decor": {
+        "title": "Pynt",
+        "data": {
+          "decor_controllers": "Pyntens automatik/hjælpere der holder pause",
+          "decor_entities": "Pynt og udendørslys/kontakter",
+          "decor_name": "Navn på kortet"
+        }
+      },
+      "screen": {
+        "title": "Skærm",
+        "data": {
+          "screen_entities": "Skærme",
+          "screen_presence": "Tilstedeværelse ved skærmen",
+          "screen_busy": "Hold skærmen tændt, mens en af disse er tændt",
+          "screen_automations": "Skærm-automationer der slås fra (valgfrit)",
+          "screen_name": "Navn på kortet"
+        },
+        "description": "Læg betingelsen binary_sensor.sparetilstand_skaerm_blokeret er slukket i den automation, der tænder skærmen."
+      },
+      "plugs": {
+        "title": "Standby-stik",
+        "data": {
+          "plugs": "Standby-stik",
+          "plug_label": "Også stik med dette mærke",
+          "printer_plugs": "3D-printerens stik (kun når printeren ikke arbejder)",
+          "printer_status": "Printerens status-sensorer",
+          "printer_idle_states": "Tilstande der betyder i hvile",
+          "printer_power": "Printerens effekt-sensor",
+          "printer_power_max": "Printeren arbejder over"
+        }
+      },
+      "exhaust": {
+        "title": "Udsugning",
+        "data": {
+          "exhaust_auto": "Udsugningens automatik (hjælper)",
+          "exhaust_switch": "Udsugningens blæser",
+          "exhaust_co2": "CO2-sensor (sikkerhed)",
+          "exhaust_co2_limit": "CO2-grænse (entitet)",
+          "exhaust_co2_limit_value": "CO2-grænse (hvis ingen entitet)",
+          "exhaust_printer": "Kør, mens printeren arbejder",
+          "exhaust_keep": "Kør, mens en af disse er tændt",
+          "exhaust_name": "Navn på kortet"
+        }
+      },
+      "heat_add": {
+        "title": "Tilføj varmepumpe",
+        "data": {
+          "climate": "Varmepumpe",
+          "name": "Navn",
+          "supply": "Strømafbryder (slukker helt)",
+          "power": "Effekt-sensor",
+          "available": "Forbindelses-sensor (der ventes på den før gendannelse)",
+          "flags": "Flag der gemmes og sættes tilbage"
+        }
+      },
+      "heat_remove": {
+        "title": "Fjern varmepumper",
+        "data": {
+          "remove": "Fjern"
+        }
+      },
+      "heat_extra": {
+        "title": "Varmepumper: ekstra hjælpere",
+        "data": {
+          "heat_extra_off": "Slå også disse hjælpere fra (fx automatisk varmekilde)"
+        }
+      },
+      "ventilation": {
+        "title": "Ventilation",
+        "data": {
+          "vent_mode": "Driftstilstand",
+          "vent_auto_modes": "Tilstande der betyder automatik",
+          "vent_manual_modes": "Tilstande der betyder manuel",
+          "vent_normal": "Automatikkens normaltrin",
+          "vent_max": "Automatikkens maksimumtrin",
+          "vent_min": "Laveste trin (entitet)",
+          "vent_min_value": "Laveste trin (hvis ingen entitet)",
+          "vent_level": "Manuelt trin",
+          "vent_power": "Ventilationens effekt-sensor"
+        },
+        "description": "Et trin ned i dyre perioder, aldrig under laveste trin og aldrig slukket."
+      },
+      "notify": {
+        "title": "Besked",
+        "data": {
+          "notify": "Besked-tjenester (fx notify.mobile_app_telefon)",
+          "notify_url": "Link der åbnes fra beskeden",
+          "notify_after": "Send dagen før, tidligst kl."
+        }
+      },
+      "savings": {
+        "title": "Besparelse",
+        "data": {
+          "district_heat_price": "Pris på den anden varmekilde (entitet)",
+          "district_heat_price_value": "Pris på den anden varmekilde",
+          "cop": "Varmepumpens COP (entitet)",
+          "cop_value": "Varmepumpens COP"
+        }
+      },
+      "init": {
+        "title": "Sparetilstand",
+        "menu_options": {
+          "price": "Pris",
+          "lights": "Lys",
+          "decor": "Pynt",
+          "screen": "Skærm",
+          "plugs": "Standby-stik",
+          "exhaust": "Udsugning",
+          "heat": "Varmepumper",
+          "ventilation": "Ventilation",
+          "notify": "Besked",
+          "savings": "Besparelse",
+          "save": "Gem"
+        }
+      },
+      "heat": {
+        "title": "Varmepumper",
+        "menu_options": {
+          "heat_add": "Tilføj varmepumpe",
+          "heat_remove": "Fjern varmepumper",
+          "heat_extra": "Ekstra hjælpere",
+          "init": "Tilbage"
+        }
+      }
+    },
+    "error": {
+      "forbidden_domain": "Låse, alarmer og lignende kan aldrig bruges."
+    }
+  },
+  "entity": {
+    "switch": {
+      "auto": {
+        "name": "Følg planen"
+      },
+      "varsel": {
+        "name": "Besked dagen før"
+      },
+      "provekorsel": {
+        "name": "Prøvekørsel"
+      }
+    },
+    "select": {
+      "niveau": {
+        "name": "Niveau"
+      },
+      "lys_valg": {
+        "name": "Lys"
+      },
+      "hvornaar": {
+        "name": "Hvornår"
+      }
+    },
+    "number": {
+      "pris_graense": {
+        "name": "Prisgrænse"
+      },
+      "mindste_timer": {
+        "name": "Mindste tid over grænsen"
+      },
+      "altid_over": {
+        "name": "Kør altid ved pris over"
+      },
+      "auto_mellem": {
+        "name": "Automatisk Mellem fra"
+      },
+      "auto_fuld": {
+        "name": "Automatisk Fuld fra"
+      },
+      "auto_hold_min": {
+        "name": "Hold et niveau mindst"
+      },
+      "hul_minutter": {
+        "name": "Læg huller sammen op til"
+      },
+      "standby_watt": {
+        "name": "Stik slukkes under"
+      },
+      "pynt_watt": {
+        "name": "Pyntens effekt når tændt"
+      },
+      "svagt_procent": {
+        "name": "Svagt lys"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status"
+      },
+      "tekst": {
+        "name": "Tekst"
+      },
+      "plan": {
+        "name": "Plan"
+      },
+      "dele": {
+        "name": "Dele"
+      },
+      "aktivt_niveau": {
+        "name": "Aktivt niveau"
+      },
+      "sparet_effekt": {
+        "name": "Sparet effekt"
+      },
+      "sparet_i_dag": {
+        "name": "Sparet i dag"
+      },
+      "sparet_i_alt": {
+        "name": "Sparet i alt"
+      }
+    },
+    "binary_sensor": {
+      "dyr_periode_nu": {
+        "name": "Dyr periode nu"
+      },
+      "plan_aktiv_nu": {
+        "name": "Plan aktiv nu"
+      },
+      "lys_blokeret": {
+        "name": "Lys blokeret"
+      },
+      "skaerm_blokeret": {
+        "name": "Skærm blokeret"
+      }
+    },
+    "text": {
+      "niveau_dele": {
+        "name": "Dele pr. niveau"
+      }
+    }
+  },
+  "services": {
+    "start": {
+      "name": "Start",
+      "description": "Slå sparetilstand til (manuelt).",
+      "fields": {
+        "level": {
+          "name": "Niveau",
+          "description": "Valgfrit niveau."
+        }
+      }
+    },
+    "stop": {
+      "name": "Stop",
+      "description": "Slå sparetilstand fra og sæt alt tilbage. Inde i en planlagt periode holder planen pause resten af den.",
+      "fields": {}
+    },
+    "recompute_plan": {
+      "name": "Beregn planen igen",
+      "description": "Læs priserne igen og kør motoren.",
+      "fields": {}
+    },
+    "send_notification": {
+      "name": "Send beskeden",
+      "description": "Send beskeden om i morgen nu (også hvis den er sendt).",
+      "fields": {}
+    },
+    "answer": {
+      "name": "Svar",
+      "description": "Det samme som knapperne i beskeden.",
+      "fields": {
+        "answer": {
+          "name": "Svar",
+          "description": "JA = følg planen, SPRING = spring dagen over, TVING = kør alligevel, NEJ/OK = intet."
+        },
+        "date": {
+          "name": "Dato",
+          "description": "Dagen svaret gælder (standard i morgen)."
+        }
+      }
+    }
+  },
+  "selector": {
+    "resolution": {
+      "options": {
+        "quarter": "Kvarter",
+        "hour": "Time",
+        "entity": "Følg en entitet"
+      }
+    }
+  },
+  "issues": {
+    "missing_entities": {
+      "title": "Sparetilstand: entiteter mangler",
+      "description": "Disse valgte entiteter findes ikke: {entities}. Ret dem under Konfigurer."
+    }
+  }
+}

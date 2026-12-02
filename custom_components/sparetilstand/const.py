@@ -1,0 +1,145 @@
+"""Constants for Sparetilstand."""
+
+from __future__ import annotations
+
+DOMAIN = "sparetilstand"
+STORAGE_VERSION = 1
+
+# Levels. "Automatisk efter pris" picks Let/Mellem/Fuld from the price.
+LEVEL_LET = "Let"
+LEVEL_MELLEM = "Mellem"
+LEVEL_FULD = "Fuld"
+LEVEL_AUTO = "Automatisk efter pris"
+LEVELS = [LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD]
+LEVEL_OPTIONS = [*LEVELS, LEVEL_AUTO]
+
+LIGHT_NORMAL = "Normalt"
+LIGHT_DIM = "Svagt"
+LIGHT_OFF = "Slukket"
+LIGHT_OPTIONS = [LIGHT_NORMAL, LIGHT_DIM, LIGHT_OFF]
+
+WHEN_TOP = "Kun de dyreste timer"
+WHEN_OVER = "Over prisgrænsen"
+WHEN_DAY = "Hele dagen"
+WHEN_OPTIONS = [WHEN_TOP, WHEN_OVER, WHEN_DAY]
+
+# Parts. The short keys are the same as the YAML version (niveau_dele), so the card works unchanged.
+PART_LIGHT = "lys"
+PART_DECOR = "pynt"
+PART_SCREEN = "skaerm"
+PART_PLUGS = "stik"
+PART_EXHAUST = "udsugning"
+PART_HEAT = "varme"
+PART_VENT = "ventilation"
+PART_ORDER = [PART_LIGHT, PART_SCREEN, PART_DECOR, PART_HEAT, PART_VENT, PART_PLUGS, PART_EXHAUST]
+# matrix key -> part
+MATRIX_KEYS = {"p": PART_DECOR, "s": PART_SCREEN, "k": PART_PLUGS, "u": PART_EXHAUST, "v": PART_HEAT, "e": PART_VENT}
+PART_TO_KEY = {v: k for k, v in MATRIX_KEYS.items()} | {PART_LIGHT: "l"}
+
+DEFAULT_MATRIX: dict[str, dict[str, object]] = {
+    LEVEL_LET: {"l": LIGHT_NORMAL, "p": 1, "s": 1, "k": 1, "u": 1, "v": 0, "e": 0},
+    LEVEL_MELLEM: {"l": LIGHT_DIM, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
+    LEVEL_FULD: {"l": LIGHT_OFF, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
+}
+
+# Where "who switched it on" is tracked (same values as the YAML input_select.sparetilstand_kilde).
+SOURCE_MANUAL = "manuel"
+SOURCE_PLAN = "plan"
+SOURCE_PLAN_END = "plan_slut"
+SOURCE_MANUAL_OFF = "manuel_fra"
+
+# Domains that may never be touched. The selectors never offer them, and validation refuses them.
+FORBIDDEN_DOMAINS = {"lock", "alarm_control_panel", "camera", "siren", "lawn_mower", "vacuum", "valve", "water_heater"}
+
+# Number settings: key -> (default, min, max, step, unit, icon)
+NUMBERS: dict[str, tuple[float, float, float, float, str | None, str]] = {
+    "pris_graense": (5.0, 0.0, 30.0, 0.25, "kr/kWh", "mdi:cash-lock"),
+    "mindste_timer": (4.0, 0.0, 24.0, 0.5, "h", "mdi:timer-sand"),
+    "altid_over": (8.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:alert-octagon"),
+    "auto_mellem": (7.5, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge"),
+    "auto_fuld": (10.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge-full"),
+    "auto_hold_min": (30.0, 0.0, 240.0, 5.0, "min", "mdi:timer-lock-outline"),
+    "hul_minutter": (60.0, 0.0, 240.0, 15.0, "min", "mdi:arrow-collapse-horizontal"),
+    "standby_watt": (15.0, 1.0, 200.0, 1.0, "W", "mdi:power-plug-off"),
+    "pynt_watt": (0.0, 0.0, 2000.0, 5.0, "W", "mdi:string-lights"),
+    "svagt_procent": (20.0, 1.0, 100.0, 1.0, "%", "mdi:brightness-4"),
+}
+
+# Option keys
+CONF_PRICE_ENTITY = "price_entity"
+CONF_TOMORROW_ENTITY = "tomorrow_entity"
+CONF_RESOLUTION = "resolution"
+CONF_RESOLUTION_ENTITY = "resolution_entity"
+RES_QUARTER = "quarter"
+RES_HOUR = "hour"
+RES_ENTITY = "entity"
+
+CONF_LIGHT_AMBIENT = "light_ambient"
+CONF_DIM_AREAS = "dim_areas"
+CONF_DIM_EXCLUDE = "dim_exclude"
+CONF_DIM_EXCLUDE_PATTERN = "dim_exclude_pattern"
+CONF_LIGHT_AUTOMATIONS = "light_automations"
+
+CONF_DECOR_CONTROLLERS = "decor_controllers"
+CONF_DECOR_ENTITIES = "decor_entities"
+CONF_DECOR_POWER = "decor_power"
+
+CONF_SCREEN_ENTITIES = "screen_entities"
+CONF_SCREEN_PRESENCE = "screen_presence"
+CONF_SCREEN_BUSY = "screen_busy"
+CONF_SCREEN_AUTOMATIONS = "screen_automations"
+
+CONF_PLUGS = "plugs"
+CONF_PLUG_LABEL = "plug_label"
+CONF_PRINTER_PLUGS = "printer_plugs"
+CONF_PRINTER_STATUS = "printer_status"
+CONF_PRINTER_IDLE_STATES = "printer_idle_states"
+CONF_PRINTER_POWER = "printer_power"
+CONF_PRINTER_POWER_MAX = "printer_power_max"
+
+CONF_EXHAUST_AUTO = "exhaust_auto"
+CONF_EXHAUST_SWITCH = "exhaust_switch"
+CONF_EXHAUST_CO2 = "exhaust_co2"
+CONF_EXHAUST_CO2_LIMIT = "exhaust_co2_limit"
+CONF_EXHAUST_CO2_LIMIT_VALUE = "exhaust_co2_limit_value"
+CONF_EXHAUST_KEEP = "exhaust_keep"
+CONF_EXHAUST_PRINTER = "exhaust_printer"
+
+CONF_HEAT_PUMPS = "heat_pumps"
+CONF_HEAT_EXTRA_OFF = "heat_extra_off"
+HP_CLIMATE = "climate"
+HP_SUPPLY = "supply"
+HP_POWER = "power"
+HP_AVAILABLE = "available"
+HP_FLAGS = "flags"
+HP_NAME = "name"
+
+CONF_VENT_MODE = "vent_mode"
+CONF_VENT_AUTO_MODES = "vent_auto_modes"
+CONF_VENT_MANUAL_MODES = "vent_manual_modes"
+CONF_VENT_NORMAL = "vent_normal"
+CONF_VENT_MAX = "vent_max"
+CONF_VENT_MIN = "vent_min"
+CONF_VENT_MIN_VALUE = "vent_min_value"
+CONF_VENT_LEVEL = "vent_level"
+CONF_VENT_POWER = "vent_power"
+
+CONF_NOTIFY = "notify"
+CONF_NOTIFY_URL = "notify_url"
+CONF_NOTIFY_AFTER = "notify_after"
+
+CONF_DH_PRICE = "district_heat_price"
+CONF_DH_PRICE_VALUE = "district_heat_price_value"
+CONF_COP = "cop"
+CONF_COP_VALUE = "cop_value"
+
+DEFAULT_PLUG_LABEL = "sparetilstand_sluk"
+DEFAULT_PRINTER_IDLE = ["finish", "idle", "failed", "offline", "unknown", "unavailable"]
+DEFAULT_VENT_AUTO = ["smart_auto", "local_auto", "auto"]
+DEFAULT_VENT_MANUAL = ["manual"]
+
+NOTIFY_ICON = "mdi:leaf"
+NOTIFY_COLOR = "#16a34a"
+ACTION_PREFIX = "SPARETILSTAND_"
+
+SIGNAL_UPDATE = f"{DOMAIN}_update"

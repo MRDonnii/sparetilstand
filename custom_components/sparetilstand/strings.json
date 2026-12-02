@@ -1,0 +1,330 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sparetilstand",
+        "data": {
+          "price_entity": "Price sensor (kr/kWh incl. everything)",
+          "tomorrow_entity": "Tomorrow's prices (if on another entity)",
+          "resolution": "Price resolution",
+          "resolution_entity": "Entity that chooses the resolution (state 'hour' = hourly)"
+        },
+        "description": "Choose the electricity price. Strømligning, Energi Data Service and Nord Pool are read from their attributes. Everything else is set under Configure. The integration starts in dry run: it only logs what it would do."
+      }
+    },
+    "error": {
+      "entity_not_found": "Entity not found"
+    },
+    "abort": {
+      "single_instance_allowed": "Already set up"
+    }
+  },
+  "options": {
+    "step": {
+      "price": {
+        "title": "Price",
+        "data": {
+          "price_entity": "Price sensor (kr/kWh incl. everything)",
+          "tomorrow_entity": "Tomorrow's prices (if on another entity)",
+          "resolution": "Price resolution",
+          "resolution_entity": "Entity that chooses the resolution (state 'hour' = hourly)"
+        }
+      },
+      "lights": {
+        "title": "Lights",
+        "data": {
+          "light_ambient": "Helpers switched off while lights are Dim/Off (e.g. ambient light)",
+          "dim_areas": "Areas where automatic lights are capped (Dim)",
+          "dim_exclude": "Lights never dimmed",
+          "dim_exclude_pattern": "Never dim lights matching this pattern (regex)",
+          "light_automations": "Automations switched off while lights are Off (optional)"
+        },
+        "description": "For 'Off' add the condition binary_sensor.sparetilstand_lys_blokeret is off to your own light automations (only on the triggers that turn lights on)."
+      },
+      "decor": {
+        "title": "Decoration",
+        "data": {
+          "decor_controllers": "Decoration automations/helpers to pause",
+          "decor_entities": "Decoration and outdoor lights/switches",
+          "decor_name": "Name shown on the card"
+        }
+      },
+      "screen": {
+        "title": "Screen",
+        "data": {
+          "screen_entities": "Screens",
+          "screen_presence": "Presence sensor at the screen",
+          "screen_busy": "Keep the screen on while any of these is on",
+          "screen_automations": "Screen automations to switch off (optional)",
+          "screen_name": "Name shown on the card"
+        },
+        "description": "Add the condition binary_sensor.sparetilstand_skaerm_blokeret is off to the automation that turns the screen on."
+      },
+      "plugs": {
+        "title": "Standby plugs",
+        "data": {
+          "plugs": "Standby plugs",
+          "plug_label": "Also plugs with this label",
+          "printer_plugs": "3D printer plugs (only off when the printer is idle)",
+          "printer_status": "Printer status sensors",
+          "printer_idle_states": "States that mean idle",
+          "printer_power": "Printer power sensor",
+          "printer_power_max": "Printer is busy above"
+        }
+      },
+      "exhaust": {
+        "title": "Exhaust",
+        "data": {
+          "exhaust_auto": "Exhaust automation (helper)",
+          "exhaust_switch": "Exhaust fan",
+          "exhaust_co2": "CO2 sensor (safety)",
+          "exhaust_co2_limit": "CO2 limit entity",
+          "exhaust_co2_limit_value": "CO2 limit (if no entity)",
+          "exhaust_printer": "Keep running while the printer works",
+          "exhaust_keep": "Keep running while any of these is on",
+          "exhaust_name": "Name shown on the card"
+        }
+      },
+      "heat_add": {
+        "title": "Add heat pump",
+        "data": {
+          "climate": "Heat pump",
+          "name": "Name",
+          "supply": "Supply switch (cuts the power)",
+          "power": "Power sensor",
+          "available": "Reachable sensor (wait for it before restoring)",
+          "flags": "Flags saved and restored"
+        }
+      },
+      "heat_remove": {
+        "title": "Remove heat pumps",
+        "data": {
+          "remove": "Remove"
+        }
+      },
+      "heat_extra": {
+        "title": "Heat pumps: extra helpers",
+        "data": {
+          "heat_extra_off": "Also switch off these helpers (e.g. automatic heat source)"
+        }
+      },
+      "ventilation": {
+        "title": "Ventilation",
+        "data": {
+          "vent_mode": "Operating mode entity",
+          "vent_auto_modes": "Modes that mean automatic",
+          "vent_manual_modes": "Modes that mean manual",
+          "vent_normal": "Automatic normal step",
+          "vent_max": "Automatic maximum step",
+          "vent_min": "Minimum step entity",
+          "vent_min_value": "Minimum step (if no entity)",
+          "vent_level": "Manual step",
+          "vent_power": "Ventilation power sensor"
+        },
+        "description": "One step down in expensive periods, never below the minimum and never off."
+      },
+      "notify": {
+        "title": "Notification",
+        "data": {
+          "notify": "Notify services (e.g. notify.mobile_app_phone)",
+          "notify_url": "Link opened from the notification",
+          "notify_after": "Send the day before, not before (hour)"
+        }
+      },
+      "savings": {
+        "title": "Savings estimate",
+        "data": {
+          "district_heat_price": "Price of the other heat source (entity)",
+          "district_heat_price_value": "Price of the other heat source",
+          "cop": "Heat pump COP (entity)",
+          "cop_value": "Heat pump COP"
+        }
+      },
+      "init": {
+        "title": "Sparetilstand",
+        "menu_options": {
+          "price": "Price",
+          "lights": "Lights",
+          "decor": "Decoration",
+          "screen": "Screen",
+          "plugs": "Standby plugs",
+          "exhaust": "Exhaust",
+          "heat": "Heat pumps",
+          "ventilation": "Ventilation",
+          "notify": "Notification",
+          "savings": "Savings estimate",
+          "save": "Save"
+        }
+      },
+      "heat": {
+        "title": "Heat pumps",
+        "menu_options": {
+          "heat_add": "Add heat pump",
+          "heat_remove": "Remove heat pumps",
+          "heat_extra": "Extra helpers",
+          "init": "Back"
+        }
+      }
+    },
+    "error": {
+      "forbidden_domain": "Locks, alarms and similar can never be used."
+    }
+  },
+  "entity": {
+    "switch": {
+      "auto": {
+        "name": "Follow the plan"
+      },
+      "varsel": {
+        "name": "Notification the day before"
+      },
+      "provekorsel": {
+        "name": "Dry run"
+      }
+    },
+    "select": {
+      "niveau": {
+        "name": "Level"
+      },
+      "lys_valg": {
+        "name": "Lights"
+      },
+      "hvornaar": {
+        "name": "When"
+      }
+    },
+    "number": {
+      "pris_graense": {
+        "name": "Price limit"
+      },
+      "mindste_timer": {
+        "name": "Minimum time over the limit"
+      },
+      "altid_over": {
+        "name": "Always run above"
+      },
+      "auto_mellem": {
+        "name": "Automatic Mellem from"
+      },
+      "auto_fuld": {
+        "name": "Automatic Fuld from"
+      },
+      "auto_hold_min": {
+        "name": "Hold a level at least"
+      },
+      "hul_minutter": {
+        "name": "Merge gaps up to"
+      },
+      "standby_watt": {
+        "name": "Plugs off below"
+      },
+      "pynt_watt": {
+        "name": "Decoration power when on"
+      },
+      "svagt_procent": {
+        "name": "Dim lights to"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status"
+      },
+      "tekst": {
+        "name": "Text"
+      },
+      "plan": {
+        "name": "Plan"
+      },
+      "dele": {
+        "name": "Parts"
+      },
+      "aktivt_niveau": {
+        "name": "Active level"
+      },
+      "sparet_effekt": {
+        "name": "Saved power"
+      },
+      "sparet_i_dag": {
+        "name": "Saved today"
+      },
+      "sparet_i_alt": {
+        "name": "Saved in total"
+      }
+    },
+    "binary_sensor": {
+      "dyr_periode_nu": {
+        "name": "Expensive period now"
+      },
+      "plan_aktiv_nu": {
+        "name": "Plan active now"
+      },
+      "lys_blokeret": {
+        "name": "Lights blocked"
+      },
+      "skaerm_blokeret": {
+        "name": "Screen blocked"
+      }
+    },
+    "text": {
+      "niveau_dele": {
+        "name": "Parts per level"
+      }
+    }
+  },
+  "services": {
+    "start": {
+      "name": "Start",
+      "description": "Switch Sparetilstand on (manual).",
+      "fields": {
+        "level": {
+          "name": "Level",
+          "description": "Optional level."
+        }
+      }
+    },
+    "stop": {
+      "name": "Stop",
+      "description": "Switch Sparetilstand off and restore everything. Inside a planned period the plan pauses for the rest of it.",
+      "fields": {}
+    },
+    "recompute_plan": {
+      "name": "Recompute plan",
+      "description": "Read the prices again and run the engine.",
+      "fields": {}
+    },
+    "send_notification": {
+      "name": "Send notification",
+      "description": "Send tomorrow's notification now (also if it was sent).",
+      "fields": {}
+    },
+    "answer": {
+      "name": "Answer",
+      "description": "Same as the buttons in the notification.",
+      "fields": {
+        "answer": {
+          "name": "Answer",
+          "description": "JA = follow the plan, SPRING = skip the day, TVING = run anyway, NEJ/OK = nothing."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Day the answer is for (default tomorrow)."
+        }
+      }
+    }
+  },
+  "selector": {
+    "resolution": {
+      "options": {
+        "quarter": "Quarter hour",
+        "hour": "Hour",
+        "entity": "Follow an entity"
+      }
+    }
+  },
+  "issues": {
+    "missing_entities": {
+      "title": "Sparetilstand: entities missing",
+      "description": "These configured entities do not exist: {entities}. Fix them under Configure."
+    }
+  }
+}

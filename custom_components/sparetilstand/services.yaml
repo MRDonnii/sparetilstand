@@ -1,0 +1,19 @@
+start:
+  fields:
+    level:
+      selector:
+        select:
+          options: ["Let", "Mellem", "Fuld", "Automatisk efter pris"]
+stop:
+recompute_plan:
+send_notification:
+answer:
+  fields:
+    answer:
+      required: true
+      selector:
+        select:
+          options: ["JA", "NEJ", "SPRING", "TVING", "OK"]
+    date:
+      selector:
+        date:

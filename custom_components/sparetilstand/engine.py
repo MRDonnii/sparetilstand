@@ -1,0 +1,985 @@
+"""The Sparetilstand engine: plan from prices, plan control, active level, parts on/off with exact restore,
+light dimming, savings and the notification the day before. Everything it needs to remember is kept in a
+Store, so it survives a restart."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from collections import deque
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STARTED, STATE_ON
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import plan as P
+from .const import (
+    ACTION_PREFIX,
+    CONF_COP,
+    CONF_COP_VALUE,
+    CONF_DH_PRICE,
+    CONF_DH_PRICE_VALUE,
+    CONF_DIM_AREAS,
+    CONF_DIM_EXCLUDE,
+    CONF_DIM_EXCLUDE_PATTERN,
+    CONF_EXHAUST_CO2,
+    CONF_HEAT_PUMPS,
+    CONF_NOTIFY,
+    CONF_NOTIFY_AFTER,
+    CONF_NOTIFY_URL,
+    CONF_PLUG_LABEL,
+    CONF_PLUGS,
+    CONF_PRICE_ENTITY,
+    CONF_PRINTER_IDLE_STATES,
+    CONF_PRINTER_PLUGS,
+    CONF_PRINTER_POWER,
+    CONF_PRINTER_POWER_MAX,
+    CONF_PRINTER_STATUS,
+    CONF_RESOLUTION,
+    CONF_RESOLUTION_ENTITY,
+    CONF_TOMORROW_ENTITY,
+    DEFAULT_MATRIX,
+    DEFAULT_PLUG_LABEL,
+    DEFAULT_PRINTER_IDLE,
+    DOMAIN,
+    FORBIDDEN_DOMAINS,
+    HP_CLIMATE,
+    HP_NAME,
+    LEVEL_AUTO,
+    LEVEL_FULD,
+    LEVEL_MELLEM,
+    LEVEL_OPTIONS,
+    LEVELS,
+    LIGHT_DIM,
+    LIGHT_NORMAL,
+    LIGHT_OFF,
+    LIGHT_OPTIONS,
+    MATRIX_KEYS,
+    NOTIFY_COLOR,
+    NOTIFY_ICON,
+    NUMBERS,
+    PART_EXHAUST,
+    PART_HEAT,
+    PART_LIGHT,
+    PART_ORDER,
+    PART_PLUGS,
+    PART_SCREEN,
+    PART_VENT,
+    RES_ENTITY,
+    RES_HOUR,
+    SIGNAL_UPDATE,
+    SOURCE_MANUAL,
+    SOURCE_MANUAL_OFF,
+    SOURCE_PLAN,
+    SOURCE_PLAN_END,
+    STORAGE_VERSION,
+    WHEN_OPTIONS,
+    WHEN_OVER,
+    WHEN_TOP,
+)
+from .parts import PART_CLASSES, Part
+
+_LOGGER = logging.getLogger(__name__)
+
+NO_DAY = "2000-01-01"
+
+
+def default_data() -> dict[str, Any]:
+    return {
+        "on": False,
+        "auto": False,
+        "varsel": True,
+        "dry_run": True,  # safe start: compute and log only, until the user switches it off
+        "level": LEVEL_MELLEM,
+        "light": LIGHT_DIM,
+        "when": WHEN_OVER,
+        "numbers": {k: v[0] for k, v in NUMBERS.items()},
+        "matrix": json.loads(json.dumps(DEFAULT_MATRIX)),
+        "source": SOURCE_MANUAL_OFF,
+        "pause_until": 0.0,
+        "skip_day": NO_DAY,
+        "force_day": NO_DAY,
+        "notified_for": NO_DAY,
+        "active_level": None,
+        "active_since": 0.0,
+        "light_since": 0.0,
+        "saved": {},
+        "saved_today": 0.0,
+        "saved_today_date": "",
+        "saved_total": 0.0,
+    }
+
+
+def normalise_matrix(raw: Any) -> dict[str, dict[str, Any]]:
+    """Same rule as st_niveau_dele: unknown keys/values fall back to the default."""
+    g = raw if isinstance(raw, dict) else {}
+    out: dict[str, dict[str, Any]] = {}
+    for lvl, std in DEFAULT_MATRIX.items():
+        x = g.get(lvl) if isinstance(g.get(lvl), dict) else {}
+        row: dict[str, Any] = {}
+        for k, v in std.items():
+            val = x.get(k, v)
+            if k == "l":
+                row[k] = val if val in LIGHT_OPTIONS else v
+            else:
+                row[k] = 1 if val in (1, "1", True) else 0
+        out[lvl] = row
+    return out
+
+
+class Engine:
+    """One per config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.options: dict[str, Any] = {**entry.data, **entry.options}
+        self.store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self.data: dict[str, Any] = default_data()
+        self.parts: dict[str, Part] = {cls.key: cls(self) for cls in PART_CLASSES}
+        self.slots: list[P.Slot] = []
+        self.plan: dict[str, list[dict[str, Any]]] = {"perioder": [], "dyre": []}
+        self.dry_log: deque[str] = deque(maxlen=60)
+        self._lock = asyncio.Lock()
+        self._dirty = False
+        self._unsubs: list[Any] = []
+        self._dim_timer: Any = None
+        self._started = False
+        self._last_minute = 0.0
+
+    # ------------------------------------------------------------------ persistence
+    async def async_load(self) -> None:
+        stored = await self.store.async_load()
+        if isinstance(stored, dict):
+            base = default_data()
+            base.update(stored)
+            base["numbers"] = {**default_data()["numbers"], **(stored.get("numbers") or {})}
+            base["matrix"] = normalise_matrix(stored.get("matrix"))
+            self.data = base
+        self.compute_plan()
+
+    def save(self) -> None:
+        self.store.async_delay_save(lambda: self.data, 1)
+
+    async def async_save_now(self) -> None:
+        await self.store.async_save(self.data)
+
+    # ------------------------------------------------------------------ start/stop
+    async def async_start(self) -> None:
+        hass = self.hass
+
+        async def _go(_now: Any = None) -> None:
+            self._started = True
+            await self.async_run(reason="start", periodic=True)
+
+        if hass.state is CoreState.running:
+            self._unsubs.append(async_call_later(hass, 30, _go))
+        else:
+            @callback
+            def _on_started(_ev: Event) -> None:
+                self._unsubs.append(async_call_later(hass, 60, _go))
+
+            self._unsubs.append(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started))
+
+        async def _tick(_now: Any) -> None:
+            if self._started:
+                await self.async_run(reason="tick", periodic=True)
+                self._count_savings()
+
+        self._unsubs.append(async_track_time_interval(hass, _tick, timedelta(minutes=1)))
+        self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_action))
+        self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call))
+        watch = [e for e in self.watch_entities() if e]
+        if watch:
+            self._unsubs.append(async_track_state_change_event(hass, watch, self._on_watched))
+
+    async def async_stop(self) -> None:
+        for u in self._unsubs:
+            try:
+                u()
+            except Exception:  # noqa: BLE001
+                pass
+        self._unsubs.clear()
+        if self._dim_timer:
+            self._dim_timer()
+            self._dim_timer = None
+        await self.async_save_now()
+
+    def watch_entities(self) -> list[str]:
+        o = self.options
+        out = [o.get(CONF_PRICE_ENTITY), o.get(CONF_TOMORROW_ENTITY), o.get(CONF_RESOLUTION_ENTITY),
+               o.get(CONF_EXHAUST_CO2), *o.get(CONF_PRINTER_STATUS, [])]
+        return list(dict.fromkeys(e for e in out if e))
+
+    @callback
+    def _on_watched(self, event: Event) -> None:
+        self.request_run("state")
+
+    @callback
+    def request_run(self, reason: str = "change") -> None:
+        if not self._started:
+            self.compute_plan()
+            self.notify_entities()
+            return
+        self.hass.async_create_task(self.async_run(reason=reason))
+
+    # ------------------------------------------------------------------ helpers
+    @property
+    def dry_run(self) -> bool:
+        return bool(self.data.get("dry_run"))
+
+    def number(self, key: str) -> float:
+        try:
+            return float(self.data["numbers"].get(key, NUMBERS[key][0]))
+        except (TypeError, ValueError):
+            return float(NUMBERS[key][0])
+
+    def log(self, text: str) -> None:
+        stamp = dt_util.now().strftime("%d/%m %H.%M.%S")
+        self.dry_log.appendleft(f"{stamp} {text}")
+
+    async def call(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        ids = data.get("entity_id")
+        ids_l = ids if isinstance(ids, list) else [ids] if ids else []
+        if any(str(e).split(".")[0] in FORBIDDEN_DOMAINS for e in ids_l):
+            _LOGGER.error("Sparetilstand refused to touch %s (forbidden domain)", ids_l)
+            return
+        if not ids_l and "entity_id" in data:
+            return
+        text = f"{domain}.{service} {json.dumps(data, ensure_ascii=False, default=str)}"
+        if self.dry_run:
+            self.log(f"(prøvekørsel) ville kalde {text}")
+            _LOGGER.info("Sparetilstand dry run: would call %s", text)
+            return
+        self.log(text)
+        try:
+            await self.hass.services.async_call(domain, service, data, blocking=True)
+        except Exception as err:  # noqa: BLE001 - one failing device must not stop the rest
+            _LOGGER.warning("Sparetilstand: %s.%s failed: %s", domain, service, err)
+
+    async def sleep(self, seconds: float) -> None:
+        if not self.dry_run:
+            await asyncio.sleep(seconds)
+
+    def power_entity(self, entity_id: str) -> str | None:
+        """sensor.<object_id>_power, else a power sensor on the same device."""
+        guess = f"sensor.{entity_id.split('.', 1)[1]}_power"
+        if self.hass.states.get(guess) is not None:
+            return guess
+        reg = er.async_get(self.hass)
+        ent = reg.async_get(entity_id)
+        if ent and ent.device_id:
+            for e in er.async_entries_for_device(reg, ent.device_id):
+                if e.domain != "sensor":
+                    continue
+                st = self.hass.states.get(e.entity_id)
+                if st and st.attributes.get("device_class") == "power":
+                    return e.entity_id
+        return None
+
+    def power_of(self, entity_id: str) -> float:
+        p = self.power_entity(entity_id)
+        if not p:
+            return 0.0
+        try:
+            return float(self.hass.states.get(p).state)
+        except (TypeError, ValueError, AttributeError):
+            return 0.0
+
+    def plug_candidates(self) -> list[str]:
+        o = self.options
+        out = list(o.get(CONF_PLUGS, [])) + list(o.get(CONF_PRINTER_PLUGS, []))
+        label = o.get(CONF_PLUG_LABEL, DEFAULT_PLUG_LABEL)
+        if label:
+            reg = er.async_get(self.hass)
+            for e in er.async_entries_for_label(reg, label) if hasattr(er, "async_entries_for_label") else []:
+                out.append(e.entity_id)
+        return sorted(
+            dict.fromkeys(e for e in out if e.split(".")[0] in ("switch", "light") and e.split(".")[0] not in FORBIDDEN_DOMAINS)
+        )
+
+    def printer_free(self) -> bool:
+        o = self.options
+        idle = [s.strip() for s in (o.get(CONF_PRINTER_IDLE_STATES) or DEFAULT_PRINTER_IDLE)]
+        for e in o.get(CONF_PRINTER_STATUS, []):
+            st = self.hass.states.get(e)
+            if (st.state if st else "unavailable") not in idle:
+                return False
+        if o.get(CONF_PRINTER_POWER):
+            st = self.hass.states.get(o[CONF_PRINTER_POWER])
+            try:
+                if float(st.state) >= float(o.get(CONF_PRINTER_POWER_MAX, 30)):
+                    return False
+            except (TypeError, ValueError, AttributeError):
+                pass
+        return True
+
+    def _value(self, ent_key: str, val_key: str, default: float) -> float:
+        ent = self.options.get(ent_key)
+        if ent:
+            st = self.hass.states.get(ent)
+            try:
+                return float(st.state)
+            except (TypeError, ValueError, AttributeError):
+                pass
+        try:
+            return float(self.options.get(val_key, default))
+        except (TypeError, ValueError):
+            return default
+
+    # ------------------------------------------------------------------ prices and plan
+    def read_slots(self) -> list[P.Slot]:
+        o = self.options
+        lists: list[list[P.Slot]] = []
+        for ent, tomorrow in ((o.get(CONF_PRICE_ENTITY), False), (o.get(CONF_TOMORROW_ENTITY), True)):
+            st = self.hass.states.get(ent) if ent else None
+            if st is None:
+                continue
+            if tomorrow and st.domain == "binary_sensor" and st.state != STATE_ON:
+                continue
+            attrs = st.attributes
+            for key in ("prices", "raw_today", "today_prices", "forecast"):
+                if key in attrs and not (tomorrow and key == "raw_today" and ent == o.get(CONF_PRICE_ENTITY)):
+                    lists.append(P.parse_price_list(attrs.get(key)))
+            if attrs.get("tomorrow_valid", True) is not False:
+                for key in ("raw_tomorrow", "tomorrow_prices"):
+                    if key in attrs:
+                        lists.append(P.parse_price_list(attrs.get(key)))
+        slots = P.merge_slots(*lists)
+        res = o.get(CONF_RESOLUTION)
+        hour = res == RES_HOUR
+        if res == RES_ENTITY and o.get(CONF_RESOLUTION_ENTITY):
+            st = self.hass.states.get(o[CONF_RESOLUTION_ENTITY])
+            hour = bool(st and st.state in ("hour", "time", "60"))
+        return P.to_hours(slots) if hour else slots
+
+    def settings(self) -> P.PlanSettings:
+        n = self.number
+        return P.PlanSettings(
+            limit=n("pris_graense"), min_hours=n("mindste_timer"), always=n("altid_over"), gap_min=n("hul_minutter"),
+            when=self.data["when"], level=self.data["level"], auto_mellem=n("auto_mellem"), auto_fuld=n("auto_fuld"),
+            hold_min=n("auto_hold_min"),
+        )
+
+    def compute_plan(self) -> None:
+        self.slots = self.read_slots()
+        try:
+            self.plan = P.build_plan(self.slots, self.settings(), dt_util.get_default_time_zone())
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: could not compute the plan")
+            self.plan = {"perioder": [], "dyre": []}
+
+    def price_now(self) -> float:
+        p = P.price_at(self.slots, time.time())
+        if p is None:
+            st = self.hass.states.get(self.options.get(CONF_PRICE_ENTITY, ""))
+            try:
+                p = float(st.state)
+            except (TypeError, ValueError, AttributeError):
+                p = 0.0
+        return round(p, 3)
+
+    def runs(self, p: dict[str, Any]) -> bool:
+        return P.runs(p, bool(self.data["auto"]), self.data["skip_day"], self.data["force_day"])
+
+    def blocks(self) -> list[dict[str, str]]:
+        return [{"start": p["start"], "end": p["slut"]} for p in self.plan["perioder"] if self.runs(p)]
+
+    def current_block(self) -> dict[str, Any] | None:
+        now = time.time()
+        for p in self.plan["perioder"]:
+            if self.runs(p) and P.ts(p["start"]) <= now < P.ts(p["slut"]):
+                return p
+        return None
+
+    def period_end_now(self) -> str | None:
+        now = time.time()
+        out = None
+        for p in self.plan["perioder"]:
+            if P.ts(p["start"]) <= now < P.ts(p["slut"]):
+                out = p["slut"]
+        return out
+
+    def plan_active(self) -> bool:
+        return self.current_block() is not None and time.time() >= float(self.data.get("pause_until") or 0)
+
+    def expensive_now(self) -> bool:
+        now = time.time()
+        return any(P.ts(p["start"]) <= now < P.ts(p["slut"]) for p in self.plan["dyre"])
+
+    def matrix_row(self, level: str | None) -> dict[str, Any]:
+        m = self.data["matrix"]
+        return m.get(level or "", m.get("Let", DEFAULT_MATRIX["Let"]))
+
+    def target_level(self) -> str:
+        lvl = self.data["level"]
+        if lvl in LEVELS:
+            return lvl
+        return P.level_for_price(self.price_now(), self.number("auto_mellem"), self.number("auto_fuld"))
+
+    # ------------------------------------------------------------------ user actions (entities/services)
+    async def set_on(self, on: bool, source: str = SOURCE_MANUAL) -> None:
+        d = self.data
+        if bool(d["on"]) == on:
+            return
+        if source == SOURCE_MANUAL:
+            if on:
+                d["source"] = SOURCE_MANUAL
+            else:
+                d["source"] = SOURCE_MANUAL_OFF
+                if self.current_block() is not None:
+                    end = self.period_end_now()
+                    if end:
+                        d["pause_until"] = P.ts(end)
+        else:
+            d["source"] = source
+        d["on"] = on
+        if on:
+            d["light_since"] = time.time()
+        self.save()
+        self.request_run("on")
+
+    async def set_option(self, key: str, value: Any) -> None:
+        d = self.data
+        if key == "level" and value in LEVEL_OPTIONS:
+            d["level"] = value
+            # The level sets the default light choice (it can be changed afterwards).
+            lvl = value if value in LEVELS else self.target_level()
+            d["light"] = self.matrix_row(lvl).get("l", LIGHT_NORMAL)
+            d["light_since"] = time.time()
+        elif key == "light" and value in LIGHT_OPTIONS:
+            d["light"] = value
+            d["light_since"] = time.time()
+        elif key == "when" and value in WHEN_OPTIONS:
+            d["when"] = value
+        elif key in ("auto", "varsel"):
+            d[key] = bool(value)
+        elif key == "dry_run":
+            await self.set_dry_run(bool(value))
+            return
+        else:
+            return
+        self.save()
+        self.request_run(key)
+
+    async def set_number(self, key: str, value: float) -> None:
+        self.data["numbers"][key] = float(value)
+        self.save()
+        self.request_run(key)
+
+    async def set_matrix(self, raw: Any) -> None:
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw) if raw.strip() else {}
+            except ValueError:
+                raw = {}
+        self.data["matrix"] = normalise_matrix(raw)
+        self.save()
+        self.request_run("matrix")
+
+    async def set_dry_run(self, dry: bool) -> None:
+        async with self._lock:
+            d = self.data
+            if dry == self.dry_run:
+                return
+            if dry:
+                # Going to dry run: put back what was really changed first.
+                for key in reversed(PART_ORDER):
+                    saved = d["saved"].get(key)
+                    if saved and not saved.get("_dry"):
+                        await self.parts[key].restore(self._ctx(), saved)
+                        d["saved"].pop(key, None)
+                d["dry_run"] = True
+                self.log("Prøvekørsel slået til")
+            else:
+                # Leaving dry run: forget the pretend saves; the next run applies for real.
+                d["saved"] = {k: v for k, v in d["saved"].items() if not v.get("_dry")}
+                d["dry_run"] = False
+                self.log("Prøvekørsel slået fra – sparetilstanden styrer nu for alvor")
+            self.save()
+        self.request_run("dry_run")
+
+    async def answer(self, action: str, day: str | None) -> None:
+        """Answer from the notification (or the service): JA / NEJ / SPRING / TVING / OK."""
+        d = self.data
+        action = action.upper()
+        day = day or (dt_util.now().date() + timedelta(days=1)).isoformat()
+        if action == "JA":
+            d["auto"] = True
+            if d["skip_day"] == day:
+                d["skip_day"] = NO_DAY
+        elif action == "SPRING":
+            d["skip_day"] = day
+        elif action == "TVING":
+            d["force_day"] = day
+        d["notified_for"] = max(d.get("notified_for") or NO_DAY, day)
+        self.log(f"Svar: {action} for {day}")
+        self.save()
+        self.request_run("answer")
+
+    @callback
+    def _on_action(self, event: Event) -> None:
+        a = str(event.data.get("action") or "")
+        if not a.startswith(ACTION_PREFIX):
+            return
+        rest = a[len(ACTION_PREFIX):]
+        act, _, day = rest.partition("_")
+        self.hass.async_create_task(self.answer(act, day or None))
+
+    # ------------------------------------------------------------------ main run
+    def _ctx(self, periodic: bool = False) -> dict[str, Any]:
+        return {"light": self.data["light"], "periodic": periodic, "level": self.data.get("active_level")}
+
+    async def async_run(self, reason: str = "", periodic: bool = False) -> None:
+        if self._lock.locked():
+            self._dirty = True
+            return
+        async with self._lock:
+            try:
+                await self._run(periodic)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Sparetilstand: run failed (%s)", reason)
+        self.notify_entities()
+        if self._dirty:
+            self._dirty = False
+            self.hass.async_create_task(self.async_run(reason="again"))
+
+    async def _run(self, periodic: bool) -> None:
+        d = self.data
+        self.compute_plan()
+
+        # 1. Plan control (manual has priority: a manual off inside a period pauses the rest of it).
+        active = self.plan_active()
+        if active and not d["on"]:
+            d["source"] = SOURCE_PLAN
+            d["on"] = True
+            d["light_since"] = time.time()
+            self.log("Planen slog sparetilstand til")
+        elif not active and d["on"] and d["source"] == SOURCE_PLAN:
+            d["source"] = SOURCE_PLAN_END
+            d["on"] = False
+            self.log("Planen slog sparetilstand fra")
+
+        # 2. Active level (Automatisk: by the price, held at least hold minutes, except a jump up to Fuld).
+        target = self.target_level()
+        cur = d.get("active_level")
+        held = (time.time() - float(d.get("active_since") or 0)) / 60
+        if target != cur and (
+            d["level"] != LEVEL_AUTO or not d["on"] or target == LEVEL_FULD or cur not in LEVELS
+            or held >= self.number("auto_hold_min")
+        ):
+            d["active_level"] = target
+            d["active_since"] = time.time()
+            if d["level"] == LEVEL_AUTO and cur in LEVELS:
+                d["light"] = self.matrix_row(target).get("l", d["light"])
+                d["light_since"] = time.time()
+                self.log(f"Niveau skiftet automatisk til {target}")
+        level = d["active_level"]
+        row = self.matrix_row(level)
+
+        # 3. Which parts are wanted now.
+        on = bool(d["on"])
+        wanted: dict[str, bool] = {PART_LIGHT: on and d["light"] != LIGHT_NORMAL}
+        for k, part in MATRIX_KEYS.items():
+            wanted[part] = on and bool(row.get(k))
+        wanted[PART_VENT] = wanted[PART_VENT] and self.expensive_now()
+
+        # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
+        ctx = self._ctx(periodic)
+        order = PART_ORDER
+        for key in order:
+            part = self.parts[key]
+            saved = d["saved"].get(key)
+            want = wanted.get(key, False) and part.configured()
+            if want and saved is None:
+                new = await part.apply(ctx)
+                if new is not None:
+                    new["_dry"] = self.dry_run
+                    new["_t"] = time.time()
+                    d["saved"][key] = new
+                    self.log(f"Del slået til: {key}")
+            elif want and saved is not None:
+                new = await part.keep(ctx, saved)
+                if new is not saved:
+                    d["saved"][key] = new
+            elif not want and saved is not None:
+                if saved.get("_dry") and not self.dry_run:
+                    d["saved"].pop(key, None)
+                    continue
+                await part.restore(ctx, saved)
+                d["saved"].pop(key, None)
+                self.log(f"Del sat tilbage: {key}")
+            self.save()
+
+        # 5. Dimming, notification, repairs.
+        if on and d["light"] == LIGHT_DIM:
+            await self._dim()
+        await self._maybe_notify()
+        self._check_repairs()
+        self.save()
+
+    # ------------------------------------------------------------------ dimming (lights "Svagt")
+    @callback
+    def _on_service_call(self, event: Event) -> None:
+        dom, srv = event.data.get("domain"), event.data.get("service")
+        if (dom, srv) not in (("light", "turn_on"), ("scene", "turn_on"), ("adaptive_lighting", "apply")):
+            return
+        if not (self.data["on"] and self.data["light"] == LIGHT_DIM and self.options.get(CONF_DIM_AREAS)):
+            return
+        if self._dim_timer:
+            self._dim_timer()
+
+        async def _later(_now: Any) -> None:
+            self._dim_timer = None
+            await self._dim()
+
+        self._dim_timer = async_call_later(self.hass, 2, _later)
+
+    def dim_lights(self) -> list[str]:
+        o = self.options
+        areas = set(o.get(CONF_DIM_AREAS, []))
+        if not areas:
+            return []
+        exclude = set(o.get(CONF_DIM_EXCLUDE, []))
+        pat = o.get(CONF_DIM_EXCLUDE_PATTERN) or ""
+        try:
+            rx = re.compile(pat) if pat else None
+        except re.error:
+            rx = None
+        ereg = er.async_get(self.hass)
+        dreg = dr.async_get(self.hass)
+        out = []
+        for ent in ereg.entities.values():
+            if ent.domain != "light" or ent.entity_id in exclude or (rx and rx.search(ent.entity_id)):
+                continue
+            area = ent.area_id
+            if not area and ent.device_id:
+                dev = dreg.async_get(ent.device_id)
+                area = dev.area_id if dev else None
+            if area in areas:
+                out.append(ent.entity_id)
+        return out
+
+    async def _dim(self) -> None:
+        d = self.data
+        if not (d["on"] and d["light"] == LIGHT_DIM):
+            return
+        pct = int(self.number("svagt_procent"))
+        limit = round(pct * 255 / 100) + 3
+        since = float(d.get("light_since") or 0)
+        todo = []
+        for e in self.dim_lights():
+            st = self.hass.states.get(e)
+            if st is None or st.state != STATE_ON:
+                continue
+            b = st.attributes.get("brightness")
+            # Only lights an automation/script switched on or up after the mode started; never a person.
+            if (
+                isinstance(b, (int, float)) and b > limit
+                and st.context.parent_id is not None and st.context.user_id is None
+                and st.last_updated.timestamp() > since
+            ):
+                todo.append(e)
+        if todo:
+            await self.call("light", "turn_on", {"entity_id": todo, "brightness_pct": pct, "transition": 1})
+
+    # ------------------------------------------------------------------ savings
+    def saved_watts(self) -> tuple[float, float]:
+        w = wd = 0.0
+        for key, saved in self.data["saved"].items():
+            if saved.get("_dry") or key not in self.parts:
+                continue
+            a, b = self.parts[key].watts(saved)
+            w += a
+            wd += b
+        return round(w, 1), round(wd, 1)
+
+    def kr_per_hour(self) -> float:
+        w, wd = self.saved_watts()
+        price = self.price_now()
+        dh = self._value(CONF_DH_PRICE, CONF_DH_PRICE_VALUE, 0.6)
+        cop = self._value(CONF_COP, CONF_COP_VALUE, 3.0)
+        # Heat pumps that were heating: that heat now comes from the other source, so its cost is subtracted.
+        return round(((w - wd) * price + wd * max(price - cop * dh, 0.0)) / 1000, 3)
+
+    def _count_savings(self) -> None:
+        d = self.data
+        today = dt_util.now().date().isoformat()
+        if d.get("saved_today_date") != today:
+            d["saved_today"] = 0.0
+            d["saved_today_date"] = today
+        per_min = self.kr_per_hour() / 60
+        if per_min > 0:
+            d["saved_today"] = round(d["saved_today"] + per_min, 3)
+            d["saved_total"] = round(d["saved_total"] + per_min, 3)
+            self.save()
+
+    # ------------------------------------------------------------------ notification the day before
+    def tomorrow_has_prices(self) -> bool:
+        tomorrow = dt_util.now().date() + timedelta(days=1)
+        tz = dt_util.get_default_time_zone()
+        return any(datetime.fromtimestamp(x.s, tz).date() == tomorrow for x in self.slots)
+
+    def build_message(self, day: str) -> tuple[str, str, list[dict[str, str]]] | None:
+        pp = [p for p in self.plan["perioder"] if p["dag"] == day]
+        if not pp:
+            return None
+        dyre = [p for p in self.plan["dyre"] if p["dag"] == day]
+        limit = P.kr(self.number("pris_graense")).replace(",00", "")
+        maks = P.kr(max([p["dag_maks"] for p in dyre] + [pp[0]["dag_maks"]]))
+        kor = [p for p in pp if p["kor"]]
+        auto = bool(self.data["auto"])
+        times = []
+        for p in pp:
+            span = P.time_span(p["start"], p["slut"])
+            times.append("hele dagen" if span == "hele dagen" else f"fra kl. {P.hhmm(p['start'])} til {P.hhmm(p['slut'])}")
+        tider = " og ".join(times)
+        dyr_tid = " og ".join(f"kl. {P.hhmm(p['start'])}–{P.hhmm(p['slut'])}" for p in dyre)
+        lvl = self.data["level"]
+        texts = {
+            "Let": "Let (pynt, skærm og standby-stik slukkes)",
+            "Mellem": "Mellem (også varmepumper og ventilation ned; lyset tænder svagt)",
+            "Fuld": "Fuld (også varmepumper og ventilation ned; lyset tænder ikke selv)",
+        }
+        if lvl == LEVEL_AUTO:
+            parts = " · ".join(P.level_text(p["niveauer"]) for p in kor or pp)
+            niveau = f"automatisk efter prisen ({parts})"
+        else:
+            niveau = texts.get(lvl, lvl)
+        m = pp[0]["dag_min"]
+        timer = (f"{m // 60} timer" + (f" og {m % 60} min" if m % 60 else "")) if m >= 60 else f"{m} min"
+        head = f"I morgen bliver strømmen dyr: over {limit} kr {dyr_tid} (op til {maks} kr)."
+        if kor and auto:
+            msg = f"{head} Sparetilstand kører automatisk {tider}, niveau {niveau}."
+            actions = [{"action": f"{ACTION_PREFIX}OK_{day}", "title": "OK"},
+                       {"action": f"{ACTION_PREFIX}SPRING_{day}", "title": "Nej, ikke i morgen"}]
+        elif kor:
+            msg = f"{head} Sparetilstand kører {tider}, hvis du siger ja – niveau {niveau}."
+            actions = [{"action": f"{ACTION_PREFIX}JA_{day}", "title": "Ja, følg planen"},
+                       {"action": f"{ACTION_PREFIX}NEJ_{day}", "title": "Nej tak"}]
+        else:
+            if self.data["when"] == WHEN_TOP:
+                msg = (f"Strømmen er over {limit} kr i morgen {dyr_tid} (op til {maks} kr), men ikke over "
+                       f"{P.kr(self.number('altid_over'))} kr, så sparetilstand er ikke nødvendig.")
+            else:
+                msg = (f"Strømmen er over {limit} kr i morgen {dyr_tid} (op til {maks} kr). Det er kun {timer}, "
+                       "så sparetilstand er ikke nødvendig.")
+            actions = [{"action": f"{ACTION_PREFIX}TVING_{day}", "title": "Kør alligevel"},
+                       {"action": f"{ACTION_PREFIX}OK_{day}", "title": "OK"}]
+        title = "Dyr strøm i morgen" if kor else "Strømpris i morgen"
+        return title, msg, actions
+
+    async def _maybe_notify(self, force: bool = False) -> None:
+        d = self.data
+        targets = self.options.get(CONF_NOTIFY) or []
+        if not targets or not d.get("varsel"):
+            return
+        now = dt_util.now()
+        day = (now.date() + timedelta(days=1)).isoformat()
+        if not force and (d.get("notified_for") or NO_DAY) >= day:
+            return
+        if not force and now.hour < int(self.options.get(CONF_NOTIFY_AFTER, 13)):
+            return
+        if not self.tomorrow_has_prices():
+            return
+        built = self.build_message(day)
+        if built is None:
+            return
+        title, msg, actions = built
+        data = {
+            "tag": "sparetilstand_i_morgen",
+            "group": "sparetilstand",
+            "notification_icon": NOTIFY_ICON,
+            "notification_icon_color": "white",
+            "color": NOTIFY_COLOR,
+            "actions": actions,
+        }
+        if self.options.get(CONF_NOTIFY_URL):
+            data["url"] = self.options[CONF_NOTIFY_URL]
+            data["clickAction"] = self.options[CONF_NOTIFY_URL]
+        for target in targets:
+            svc = target.split(".", 1)[1] if target.startswith("notify.") else target
+            await self.call("notify", svc, {"title": title, "message": msg, "data": data})
+        d["notified_for"] = day
+        self.log(f"Besked for {day}: {msg}")
+
+    # ------------------------------------------------------------------ repairs
+    def configured_entities(self) -> list[str]:
+        o = self.options
+        out = [o.get(CONF_PRICE_ENTITY)]
+        for part in self.parts.values():
+            out += part.entities()
+        return [e for e in dict.fromkeys(out) if e]
+
+    def _check_repairs(self) -> None:
+        reg = er.async_get(self.hass)
+        missing = [e for e in self.configured_entities() if self.hass.states.get(e) is None and reg.async_get(e) is None]
+        issue = f"missing_entities_{self.entry.entry_id}"
+        if missing:
+            ir.async_create_issue(
+                self.hass, DOMAIN, issue, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                translation_key="missing_entities", translation_placeholders={"entities": ", ".join(missing)},
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, issue)
+
+    # ------------------------------------------------------------------ for the entities
+    @callback
+    def notify_entities(self) -> None:
+        async_dispatcher_send(self.hass, f"{SIGNAL_UPDATE}_{self.entry.entry_id}")
+
+    def light_blocked(self) -> bool:
+        return not self.dry_run and bool(self.data["on"]) and self.data["light"] == LIGHT_OFF
+
+    def screen_blocked(self) -> bool:
+        return not self.dry_run and bool(self.data["on"]) and bool(self.matrix_row(self.data.get("active_level")).get("s"))
+
+    def status_text(self) -> str:
+        d = self.data
+        now = time.time()
+        kr = float(d.get("saved_today") or 0) if d.get("saved_today_date") == dt_util.now().date().isoformat() else 0.0
+        sparet = f" · sparet ca. {P.kr(kr)} kr" if kr >= 0.01 else ""
+        cur = nxt = None
+        for p in self.plan["perioder"]:
+            if not self.runs(p):
+                continue
+            if cur is None and P.ts(p["start"]) <= now < P.ts(p["slut"]):
+                cur = p
+            if nxt is None and P.ts(p["start"]) > now:
+                nxt = p
+        today = dt_util.now().date()
+        tz = dt_util.get_default_time_zone()
+
+        def _tomorrow(p: dict[str, Any]) -> str:
+            return "i morgen " if datetime.fromisoformat(p["start"]).astimezone(tz).date() != today else ""
+
+        if d["on"]:
+            auto = " (automatisk)" if d["level"] == LEVEL_AUTO else ""
+            what = f"sparer {P.time_span(cur['start'], cur['slut'])}" if cur else "slået til"
+            text = f"{d.get('active_level') or d['level']}{auto} · {what}{sparet}"
+        elif nxt:
+            text = f"Næste sparing {_tomorrow(nxt)}{P.time_span(nxt['start'], nxt['slut'])}{sparet}"
+        else:
+            coming = [p for p in self.plan["perioder"] if P.ts(p["slut"]) > now]
+            if coming:
+                p = coming[0]
+                state = "ikke slået til" if p["kor"] else "ikke nødvendig"
+                text = f"Dyrt {_tomorrow(p)}{P.time_span(p['start'], p['slut'])} · {state}{sparet}"
+            else:
+                text = f"Ingen dyre perioder{sparet}"
+        if self.dry_run:
+            text = f"Prøvekørsel · {text}"
+        return text[:255]
+
+    def parts_list(self) -> list[dict[str, Any]]:
+        """Same shape as the YAML sensor.sparetilstand_dele 'dele' attribute (read by ha-power-save-card)."""
+        d = self.data
+        on = bool(d["on"])
+        saved = d["saved"]
+        light = d["light"]
+        pct = int(self.number("svagt_procent"))
+        standby = int(self.number("standby_watt"))
+        out: list[dict[str, Any]] = []
+        st = ("Svagt nu" if light == LIGHT_DIM else "Tænder ikke selv nu") if on and light != LIGHT_NORMAL else ""
+        out.append({
+            "id": "lys", "navn": self.options.get("light_name") or "Lys i rummene", "ikon": "mdi:lightbulb-outline",
+            "del": "l",
+            "gor_lys": {"Normalt": "Kører normalt", "Svagt": f"Tænder svagt {pct} %", "Slukket": "Tænder ikke selv"},
+            "info_lys": {"Normalt": "Lyset tænder og slukker som det plejer",
+                         "Svagt": f"Lyset tænder højst {pct} %. Kontakter og appen virker som altid",
+                         "Slukket": "Lyset tænder ikke af sig selv. Kontakter og appen virker som altid"},
+            "status": st, "tone": "ok" if st else "",
+        })
+        if self.parts["pynt"].configured():
+            st = "Slukket nu" if "pynt" in saved else ""
+            out.append({"id": "pynt", "navn": self.options.get("decor_name") or "Pynt og udendørslys",
+                        "ikon": "mdi:string-lights", "del": "p", "gor": "Slukkes",
+                        "info": "Pyntens automatik holder pause", "status": st, "tone": "ok" if st else ""})
+        if self.parts[PART_SCREEN].configured():
+            st = ""
+            if PART_SCREEN in saved:
+                scr = self.options.get("screen_entities", [])
+                st = "Slukket nu" if all((self.hass.states.get(e) and self.hass.states.get(e).state) != STATE_ON for e in scr) else "Tændt – er i brug"
+            out.append({"id": "skaerm", "navn": self.options.get("screen_name") or "Skærm", "ikon": "mdi:monitor",
+                        "del": "s", "gor": "Tænder ikke selv",
+                        "info": "Slukkes, når ingen er der. Tryk på skærmen virker stadig",
+                        "status": st, "tone": "ok" if st == "Slukket nu" else ""})
+        hv = saved.get(PART_HEAT)
+        for i, u in enumerate(self.options.get(CONF_HEAT_PUMPS, [])):
+            st = ""
+            if hv and i < len(hv.get("u", [])):
+                row = hv["u"][i]
+                was_on = row.get("q") == STATE_ON if u.get("supply") else row.get("c") not in ("off", None)
+                st = "Slukket nu" if was_on else "Var slukket i forvejen"
+            name = u.get(HP_NAME) or (self.hass.states.get(u[HP_CLIMATE]).name if self.hass.states.get(u[HP_CLIMATE]) else u[HP_CLIMATE])
+            out.append({"id": f"varme{i}", "navn": name, "ikon": "mdi:heat-pump-outline", "del": "v",
+                        "gor": "Slukkes", "info": "Den anden varmekilde varmer i stedet", "status": st,
+                        "tone": "ok" if st == "Slukket nu" else ""})
+        if self.parts[PART_VENT].configured():
+            row = self.matrix_row(d.get("active_level"))
+            if PART_VENT in saved:
+                st = "Ét trin ned nu"
+            elif on and row.get("e"):
+                st = "Venter på en dyr time"
+            else:
+                st = ""
+            out.append({"id": "ventilation", "navn": "Ventilation", "ikon": "mdi:fan", "del": "e",
+                        "gor": "Ét trin ned i dyre timer", "info": "Aldrig under det laveste trin", "status": st,
+                        "tone": "ok" if PART_VENT in saved else ("wait" if st else "")})
+        ex = saved.get(PART_EXHAUST)
+        if self.parts[PART_EXHAUST].configured():
+            if ex and ex.get("gp"):
+                st = "På pause nu"
+            elif ex:
+                st = "Kører – sikkerheden kræver det"
+            else:
+                st = ""
+            out.append({"id": "udsugning", "navn": self.options.get("exhaust_name") or "Udsugning",
+                        "ikon": "mdi:fan-off", "del": "u", "gor": "Holder pause",
+                        "info": "Kører alligevel, når sikkerheden kræver det", "status": st,
+                        "tone": "ok" if ex and ex.get("gp") else ("wait" if st else "")})
+        pl = saved.get(PART_PLUGS)
+        waiting = [x.rstrip("*") for x in (pl or {}).get("wait", [])]
+        printers = set(self.options.get(CONF_PRINTER_PLUGS, []))
+        for e in self.plug_candidates():
+            s = self.hass.states.get(e)
+            p_ent = self.power_entity(e)
+            pw = self.hass.states.get(p_ent).state if p_ent and self.hass.states.get(p_ent) else None
+            if pl and e in pl.get("off", []):
+                st = "Slukket nu"
+            elif on and e in waiting:
+                try:
+                    st = f"Venter – i brug {round(float(pw))} W"
+                except (TypeError, ValueError):
+                    st = "Venter – i brug"
+            elif pl and not (s and s.state == STATE_ON):
+                st = "Var slukket i forvejen"
+            elif pl:
+                st = "Tændt"
+            else:
+                st = ""
+            printer = e in printers
+            out.append({"id": e, "navn": (s.name if s else e), "ikon": "mdi:printer-3d" if printer else
+                        ((s.attributes.get("icon") if s else None) or "mdi:power-plug-outline"),
+                        "del": "k", "gor": "Slukkes",
+                        "info": "Kun når printeren ikke printer" if printer else f"Kun når det ikke er i brug (under {standby} W)",
+                        "status": st, "tone": "ok" if st == "Slukket nu" else ("wait" if st.startswith("Venter") else "")})
+        return out
+
+
+def area_names(hass: HomeAssistant, ids: list[str]) -> list[str]:
+    reg = ar.async_get(hass)
+    return [(reg.async_get_area(a).name if reg.async_get_area(a) else a) for a in ids]

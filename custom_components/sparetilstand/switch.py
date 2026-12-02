@@ -1,0 +1,56 @@
+"""Switches: Sparetilstand on/off, follow the plan, notification the day before, dry run."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.switch import SwitchEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .entity import SpareEntity
+
+ICONS = {"main": "mdi:leaf", "auto": "mdi:calendar-clock", "varsel": "mdi:bell-ring-outline", "provekorsel": "mdi:test-tube"}
+KEYS = {"main": "on", "auto": "auto", "varsel": "varsel", "provekorsel": "dry_run"}
+
+
+async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
+    eng = entry.runtime_data
+    async_add_entities(SpareSwitch(eng, k) for k in KEYS)
+
+
+class SpareSwitch(SpareEntity, SwitchEntity):
+    def __init__(self, engine, key: str) -> None:
+        super().__init__(engine, key, "switch")
+        self._attr_icon = ICONS[key]
+        if key in ("varsel", "provekorsel"):
+            self._attr_entity_category = EntityCategory.CONFIG
+        if key == "main":
+            self._attr_name = None
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.engine.data.get(KEYS[self._key]))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self._key == "main":
+            d = self.engine.data
+            return {"kilde": d.get("source"), "aktivt_niveau": d.get("active_level"), "provekorsel": d.get("dry_run")}
+        if self._key == "provekorsel":
+            return {"log": list(self.engine.dry_log)[:30]}
+        return None
+
+    async def _set(self, on: bool) -> None:
+        if self._key == "main":
+            await self.engine.set_on(on)
+        else:
+            await self.engine.set_option(KEYS[self._key], on)
+        self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._set(False)
