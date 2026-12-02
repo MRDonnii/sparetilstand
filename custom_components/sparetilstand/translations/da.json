@@ -747,30 +747,42 @@
   },
   "selector": {
     "resolution": {
-      "quarter": "Kvarter",
-      "hour": "Timer",
-      "entity": "Følg en entitet"
+      "options": {
+        "quarter": "Kvarter",
+        "hour": "Timer",
+        "entity": "Følg en entitet"
+      }
     },
     "vent_save_mode": {
-      "step": "Ét trin ned",
-      "lowest": "Laveste trin"
+      "options": {
+        "step": "Ét trin ned",
+        "lowest": "Laveste trin"
+      }
     },
     "custom_onoff": {
-      "off": "Slukket",
-      "on": "Tændt"
+      "options": {
+        "off": "Slukket",
+        "on": "Tændt"
+      }
     },
     "custom_light": {
-      "off": "Slukket",
-      "on": "Tændt",
-      "pct": "Dæmpet til en procent"
+      "options": {
+        "off": "Slukket",
+        "on": "Tændt",
+        "pct": "Dæmpet til en procent"
+      }
     },
     "custom_fan": {
-      "off": "Slukket",
-      "pct": "Kør med en procent"
+      "options": {
+        "off": "Slukket",
+        "pct": "Kør med en procent"
+      }
     },
     "custom_climate": {
-      "off": "Slukket",
-      "temp": "Sæt en temperatur"
+      "options": {
+        "off": "Slukket",
+        "temp": "Sæt en temperatur"
+      }
     }
   },
   "issues": {
