@@ -737,9 +737,20 @@ class ExtrasMixin:
         if test:
             self.log(f"(test) taend_rum {area}: {json.dumps(res, ensure_ascii=False)}")
             return res
-        if dark and lights:
-            await self._al_manual(lights, True)
-            await self.call("light", "turn_on", {"entity_id": lights, "brightness_pct": pct, "transition": 1})
+        # Only lamps that are off or clearly brighter: a flapping presence sensor must not re-send commands
+        # (some LED strips flicker when they get the same command again).
+        todo = []
+        for e in lights if dark else []:
+            st = self.hass.states.get(e)
+            b = st.attributes.get("brightness") if st else None
+            if st is None or st.state != STATE_ON or not isinstance(b, (int, float)) or abs(b - pct * 2.55) > 8:
+                todo.append(e)
+        if todo:
+            new_manual = [e for e in todo if e not in set(self.data.get("al_manual") or [])]
+            if new_manual:
+                await self._al_manual(new_manual, True)
+            await self.call("light", "turn_on", {"entity_id": todo, "brightness_pct": pct, "transition": 1})
+        res["sendt"] = todo
         return res
 
     async def release_profiles(self) -> None:
