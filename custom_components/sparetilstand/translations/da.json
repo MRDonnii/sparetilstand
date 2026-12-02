@@ -3,17 +3,25 @@
     "step": {
       "user": {
         "title": "Sparetilstand",
+        "description": "Vælg sensoren med elprisen (kr/kWh med alt). Strømligning, Energi Data Service, Nord Pool og lignende læses fra deres prislister. Resten sættes op bagefter under Konfigurer. Sparetilstand starter i prøvekørsel: den skriver kun ned, hvad den ville gøre, indtil du slår prøvekørsel fra.",
         "data": {
-          "price_entity": "Elpris-sensor (kr/kWh inkl. alt)",
-          "tomorrow_entity": "Morgendagens priser (hvis de ligger på en anden entitet)",
-          "resolution": "Prisopløsning",
-          "resolution_entity": "Entitet der vælger opløsningen (tilstand 'hour' = timepriser)"
+          "price_entity": "Prissensor",
+          "tomorrow_entity": "Morgendagens priser (kun hvis de ligger på en anden sensor)",
+          "resolution": "Planlæg i trin af",
+          "resolution_entity": "Følg denne entitet"
         },
-        "description": "Vælg elprisen. Strømligning, Energi Data Service og Nord Pool læses fra deres attributter. Resten sættes under Konfigurer. Integrationen starter i prøvekørsel: den skriver kun, hvad den ville gøre."
+        "data_description": {
+          "price_entity": "Skal have en liste med dagens priser (og morgendagens, når de er kommet).",
+          "tomorrow_entity": "Lad stå tom, hvis prissensoren også har morgendagens priser.",
+          "resolution": "Kvarter følger prisen præcist; time er roligere.",
+          "resolution_entity": "Kun til 'Følg en entitet': tilstanden 'hour' betyder time, alt andet kvarter."
+        }
       }
     },
     "error": {
-      "entity_not_found": "Entiteten findes ikke"
+      "entity_not_found": "Den entitet findes ikke (endnu).",
+      "no_price_list": "Der er ingen prisliste på den sensor. Vælg sensoren fra Strømligning, Energi Data Service, Nord Pool eller en anden, der har dagens priser som en liste.",
+      "resolution_entity_missing": "Vælg den entitet, der skal følges, eller en anden trinstørrelse."
     },
     "abort": {
       "single_instance_allowed": "Er allerede sat op"
@@ -21,79 +29,196 @@
   },
   "options": {
     "step": {
+      "init": {
+        "title": "Sparetilstand",
+        "description": "Hvad vil du sætte op? Ændringer gemmes først, når du vælger 'Gem og luk'.",
+        "menu_options": {
+          "price": "Elpris",
+          "lights_menu": "Lys",
+          "devices": "Pynt, skærm, stik og udsugning",
+          "climate_menu": "Varmepumper og ventilation",
+          "custom": "Egne dele (alle slags enheder)",
+          "notify": "Besked",
+          "savings_menu": "Besparelse og målere",
+          "extras": "Ekstra",
+          "preview": "Se hvad hvert niveau gør",
+          "save": "Gem og luk"
+        }
+      },
+      "lights_menu": {
+        "title": "Lys",
+        "menu_options": {
+          "lights": "Dæmp og bloker lys",
+          "lightprofiles": "Lys pr. rum",
+          "init": "Tilbage"
+        }
+      },
+      "devices": {
+        "title": "Pynt, skærm, stik og udsugning",
+        "menu_options": {
+          "decor": "Pynt og udendørslys",
+          "screen": "Skærm",
+          "plugs": "Standby-stik og 3D-printer",
+          "exhaust": "Udsugning",
+          "init": "Tilbage"
+        }
+      },
+      "climate_menu": {
+        "title": "Varmepumper og ventilation",
+        "menu_options": {
+          "heat": "Varmepumper",
+          "ventilation": "Ventilation",
+          "init": "Tilbage"
+        }
+      },
+      "savings_menu": {
+        "title": "Besparelse og målere",
+        "menu_options": {
+          "savings": "Pris på den anden varme",
+          "estimate": "Målere pr. del",
+          "init": "Tilbage"
+        }
+      },
+      "heat": {
+        "title": "Varmepumper",
+        "description": "Varmepumper slukkes i de dyre timer, så den anden varmekilde (fx fjernvarme) tager over. Tilstand, temperatur og flag sættes præcis tilbage bagefter – når enheden svarer igen.",
+        "menu_options": {
+          "heat_add": "Tilføj eller ret en varmepumpe",
+          "heat_remove": "Fjern varmepumper",
+          "heat_extra": "Hjælpere der også slukkes",
+          "climate_menu": "Tilbage"
+        }
+      },
       "price": {
-        "title": "Pris",
+        "title": "Elpris",
+        "description": "Vælg sensoren med elprisen (kr/kWh med alt). Strømligning, Energi Data Service, Nord Pool og lignende læses fra deres prislister. Resten sættes op bagefter under Konfigurer. Sparetilstand starter i prøvekørsel: den skriver kun ned, hvad den ville gøre, indtil du slår prøvekørsel fra.",
         "data": {
-          "price_entity": "Elpris-sensor (kr/kWh inkl. alt)",
-          "tomorrow_entity": "Morgendagens priser (hvis de ligger på en anden entitet)",
-          "resolution": "Prisopløsning",
-          "resolution_entity": "Entitet der vælger opløsningen (tilstand 'hour' = timepriser)"
+          "price_entity": "Prissensor",
+          "tomorrow_entity": "Morgendagens priser (kun hvis de ligger på en anden sensor)",
+          "resolution": "Planlæg i trin af",
+          "resolution_entity": "Følg denne entitet"
+        },
+        "data_description": {
+          "price_entity": "Skal have en liste med dagens priser (og morgendagens, når de er kommet).",
+          "tomorrow_entity": "Lad stå tom, hvis prissensoren også har morgendagens priser.",
+          "resolution": "Kvarter følger prisen præcist; time er roligere.",
+          "resolution_entity": "Kun til 'Følg en entitet': tilstanden 'hour' betyder time, alt andet kvarter."
         }
       },
       "lights": {
-        "title": "Lys",
+        "title": "Dæmp og bloker lys",
+        "description": "På 'Svagt' bliver lys, som en automation tænder, holdt nede på svag-procenten. Kontakter og appen virker som altid. Til 'Slukket' lægger du denne betingelse i dine egne lys-automationer (på de triggere, der tænder lys): binary_sensor.sparetilstand_lys_blokeret er slukket. Eksempler står i README.",
         "data": {
-          "light_ambient": "Hjælpere der slås fra ved lys Svagt/Slukket (fx ambientlys)",
-          "dim_areas": "Rum hvor automatisk lys skrues ned (Svagt)",
-          "dim_exclude": "Lys der aldrig skrues ned",
-          "dim_exclude_pattern": "Skru aldrig ned for lys der matcher (regex)",
-          "light_automations": "Automationer der slås fra ved lys Slukket (valgfrit)"
+          "light_ambient": "Hjælpere der slukkes, mens lyset er svagt eller slukket",
+          "dim_areas": "Rum hvor automatisk lys dæmpes",
+          "dim_exclude": "Lys der aldrig dæmpes",
+          "dim_exclude_pattern": "Dæmp aldrig lys, hvis id passer med",
+          "light_automations": "Automationer der slås fra, mens lyset er slukket"
         },
-        "description": "Til 'Slukket': læg betingelsen binary_sensor.sparetilstand_lys_blokeret er slukket i dine egne lys-automationer (kun på de triggere, der tænder)."
+        "data_description": {
+          "light_ambient": "Fx en kontakt til stemningslys. Tændes igen bagefter, hvis den var tændt.",
+          "dim_areas": "Kun lys, som en automation tænder, dæmpes – aldrig lys, en person tænder.",
+          "dim_exclude": "Fx udendørslys eller natlys.",
+          "dim_exclude_pattern": "Valgfri. Et tekstmønster (regulært udtryk), fx 'udendors|nat'.",
+          "light_automations": "Valgfri – betingelsen ovenfor er som regel bedre. De slås til igen bagefter."
+        }
       },
       "decor": {
-        "title": "Pynt",
+        "title": "Pynt og udendørslys",
+        "description": "Slukkes, mens der spares, og tændes igen bagefter (kun det, der var tændt).",
         "data": {
-          "decor_controllers": "Pyntens automatik/hjælpere der holder pause",
-          "decor_entities": "Pynt og udendørslys/kontakter",
+          "decor_controllers": "Automationer eller hjælpere der styrer pynten",
+          "decor_entities": "Pynt og udendørslys",
           "decor_name": "Navn på kortet"
+        },
+        "data_description": {
+          "decor_controllers": "Sættes på pause, så de ikke tænder pynten igen.",
+          "decor_entities": "Lys eller kontakter.",
+          "decor_name": "Valgfri."
         }
       },
       "screen": {
         "title": "Skærm",
+        "description": "Skærmen slukkes, når ingen er der, og tænder ikke af sig selv. Tryk virker stadig. Læg denne betingelse i den automation, der tænder skærmen: binary_sensor.sparetilstand_skaerm_blokeret er slukket.",
         "data": {
           "screen_entities": "Skærme",
           "screen_presence": "Tilstedeværelse ved skærmen",
           "screen_busy": "Hold skærmen tændt, mens en af disse er tændt",
-          "screen_automations": "Skærm-automationer der slås fra (valgfrit)",
+          "screen_automations": "Skærm-automationer der slås fra",
           "screen_name": "Navn på kortet"
         },
-        "description": "Læg betingelsen binary_sensor.sparetilstand_skaerm_blokeret er slukket i den automation, der tænder skærmen."
+        "data_description": {
+          "screen_entities": "En kontakt, et lys eller en medieafspiller, der tænder og slukker skærmen.",
+          "screen_presence": "Valgfri. Skærmen slukkes kun, når ingen er der.",
+          "screen_busy": "Valgfri, fx 'musik spiller'.",
+          "screen_automations": "Valgfri. Slås til igen bagefter.",
+          "screen_name": "Valgfri."
+        }
       },
       "plugs": {
-        "title": "Standby-stik",
+        "title": "Standby-stik og 3D-printer",
+        "description": "Et stik slukkes kun, når det, der sidder i det, ikke er i brug (forbrug under standby-grænsen et stykke tid). Kun stik, der var tændt, tændes igen bagefter. Et 3D-printer-stik slukkes kun, når printeren ikke printer.",
         "data": {
           "plugs": "Standby-stik",
           "plug_label": "Også stik med dette mærke",
-          "printer_plugs": "3D-printerens stik (kun når printeren ikke arbejder)",
-          "printer_status": "Printerens status-sensorer",
-          "printer_idle_states": "Tilstande der betyder i hvile",
+          "printer_plugs": "3D-printer-stik",
+          "printer_status": "Printerens status",
+          "printer_idle_states": "Tilstande der betyder 'printer ikke'",
           "printer_power": "Printerens effekt-sensor",
-          "printer_power_max": "Printeren arbejder over"
+          "printer_power_max": "Printeren er i gang over"
+        },
+        "data_description": {
+          "plugs": "Smarte stik med en effekt-sensor virker bedst.",
+          "plug_label": "Sæt mærket 'Sparetilstand sluk' på et stik i HA, så er det med uden at komme herind igen. Lad stå tom for ikke at bruge et mærke.",
+          "printer_plugs": "Valgfri.",
+          "printer_status": "Fx printstatus-sensoren fra printerens integration.",
+          "printer_idle_states": "Stikket må slukkes i disse tilstande.",
+          "printer_power": "Valgfri. Ekstra sikkerhed: aldrig slukket, mens den bruger mere end grænsen nedenfor.",
+          "printer_power_max": "Watt."
         }
       },
       "exhaust": {
         "title": "Udsugning",
+        "description": "Udsugningen holder pause, mens der spares. Sikkerhed først: den kører igen med det samme, når CO2 bliver for høj, printeren printer, eller en af 'bliv ved'-entiteterne er tændt.",
         "data": {
-          "exhaust_auto": "Udsugningens automatik (hjælper)",
+          "exhaust_auto": "Automation eller hjælper der styrer udsugningen",
           "exhaust_switch": "Udsugningens blæser",
-          "exhaust_co2": "CO2-sensor (sikkerhed)",
-          "exhaust_co2_limit": "CO2-grænse (entitet)",
-          "exhaust_co2_limit_value": "CO2-grænse (hvis ingen entitet)",
-          "exhaust_printer": "Kør, mens printeren arbejder",
-          "exhaust_keep": "Kør, mens en af disse er tændt",
+          "exhaust_co2": "CO2-sensor",
+          "exhaust_co2_limit": "CO2-grænse fra en entitet",
+          "exhaust_co2_limit_value": "CO2-grænse",
+          "exhaust_printer": "Bliv ved, mens 3D-printeren printer",
+          "exhaust_keep": "Bliv ved, mens en af disse er tændt",
           "exhaust_name": "Navn på kortet"
+        },
+        "data_description": {
+          "exhaust_auto": "Sættes på pause og slås til igen bagefter.",
+          "exhaust_switch": "Valgfri. Slukkes med pausen og tændes igen bagefter, hvis den var tændt.",
+          "exhaust_co2": "Valgfri, men anbefales.",
+          "exhaust_co2_limit": "Valgfri. Bruges i stedet for tallet nedenfor.",
+          "exhaust_co2_limit_value": "ppm.",
+          "exhaust_printer": "Bruger printer-indstillingerne under Standby-stik.",
+          "exhaust_keep": "Valgfri.",
+          "exhaust_name": "Valgfri."
         }
       },
       "heat_add": {
-        "title": "Tilføj varmepumpe",
+        "title": "Varmepumpe",
+        "description": "Vælger du en varmepumpe, der allerede er med, bliver den rettet.",
         "data": {
           "climate": "Varmepumpe",
           "name": "Navn",
-          "supply": "Strømafbryder (slukker helt)",
+          "supply": "Kontakt der slukker for strømmen",
           "power": "Effekt-sensor",
-          "available": "Forbindelses-sensor (der ventes på den før gendannelse)",
-          "flags": "Flag der gemmes og sættes tilbage"
+          "available": "'Svarer'-sensor",
+          "flags": "Indstillinger der gemmes og sættes tilbage"
+        },
+        "data_description": {
+          "climate": "Varmepumpens termostat.",
+          "name": "Valgfri.",
+          "supply": "Valgfri. Sparer også standby-strømmen. Den tændes først igen, og indstillingerne kommer tilbage, når enheden svarer.",
+          "power": "Valgfri. Bruges til besparelsen.",
+          "available": "Valgfri. Tændt = enheden svarer. Uden den bruges termostatens egen tilstand.",
+          "flags": "Valgfri, fx 'stille drift'."
         }
       },
       "heat_remove": {
@@ -103,122 +228,225 @@
         }
       },
       "heat_extra": {
-        "title": "Varmepumper: ekstra hjælpere",
+        "title": "Hjælpere der også slukkes",
         "data": {
-          "heat_extra_off": "Slå også disse hjælpere fra (fx automatisk varmekilde)"
+          "heat_extra_off": "Sluk også disse"
+        },
+        "data_description": {
+          "heat_extra_off": "Fx en automation, der vælger den billigste varmekilde. Slås til igen bagefter."
         }
       },
       "ventilation": {
         "title": "Ventilation",
+        "description": "I de dyre timer går ventilationen ét trin ned (eller helt ned på laveste trin). Den går selv op igen, mens CO2 eller fugt er høj, og kører normalt, mens anlæggets egen boost eller køl kører. Den slukkes aldrig, intet andet på anlægget røres, og trinene sættes præcis tilbage bagefter.",
         "data": {
           "vent_mode": "Driftstilstand",
-          "vent_auto_modes": "Tilstande der betyder automatik",
+          "vent_auto_modes": "Tilstande der betyder automatisk",
           "vent_manual_modes": "Tilstande der betyder manuel",
-          "vent_normal": "Automatikkens normaltrin",
-          "vent_max": "Automatikkens maksimumtrin",
-          "vent_min": "Laveste trin (entitet)",
-          "vent_min_value": "Laveste trin (hvis ingen entitet)",
-          "vent_level": "Manuelt trin",
-          "vent_power": "Ventilationens effekt-sensor",
-          "vent_save_mode": "Hvor langt ned i dyre perioder",
-          "vent_lowest": "Laveste trin",
-          "vent_co2": "CO2-følere (går op ved høj CO2)",
+          "vent_normal": "Trin i automatisk: normal",
+          "vent_max": "Trin i automatisk: højeste",
+          "vent_min": "Trin i automatisk: laveste",
+          "vent_min_value": "Laveste tilladte trin",
+          "vent_level": "Trin i manuel",
+          "vent_power": "Effekt-sensor",
+          "vent_save_mode": "Hvor langt ned",
+          "vent_lowest": "Laveste trin mens der spares",
+          "vent_co2": "CO2-sensorer",
           "vent_co2_limit": "CO2-grænse",
-          "vent_hum": "Fugtfølere, fx bad/køkken (går op ved høj fugt)",
+          "vent_hum": "Fugt-sensorer",
           "vent_hum_limit": "Fugtgrænse",
-          "vent_boost": "Ventilationens egen boost/køl kører (føler > 0 eller tændt = kør normalt)"
+          "vent_boost": "Anlæggets egen boost eller køl"
         },
-        "description": "Ét trin ned (eller helt ned på laveste trin) i dyre perioder. Går selv op igen, mens CO2 eller fugt er over grænsen (med lidt luft, så den ikke hopper), og kører normalt, mens ventilationens egen boost/køl kører. Slukker aldrig, rører intet andet på anlægget, og alt sættes præcis tilbage bagefter."
+        "data_description": {
+          "vent_mode": "Valgfri. Uden den bruges det manuelle trin.",
+          "vent_auto_modes": "Som tilstands-entiteten viser dem.",
+          "vent_manual_modes": "Som tilstands-entiteten viser dem.",
+          "vent_normal": "Kræver også det højeste trin.",
+          "vent_max": "Kræver også det normale trin.",
+          "vent_min": "Valgfri.",
+          "vent_min_value": "Bruges, når der ikke er en 'laveste'-entitet. Går aldrig under dette.",
+          "vent_level": "Til anlæg uden automatiske trin.",
+          "vent_power": "Valgfri. Bruges til besparelsen.",
+          "vent_save_mode": "Ét trin ned er det skånsomme valg.",
+          "vent_lowest": "Kun til 'Laveste trin'.",
+          "vent_co2": "Valgfri. Over grænsen går den ét trin op.",
+          "vent_co2_limit": "ppm.",
+          "vent_hum": "Valgfri, fx bad og køkken.",
+          "vent_hum_limit": "% relativ fugt.",
+          "vent_boost": "Tændt, eller et tal over 0, betyder: kør normalt."
+        }
       },
       "notify": {
         "title": "Besked",
+        "description": "Når morgendagens priser er kommet, får du en besked, hvis det bliver dyrt i morgen – med knapper til at følge planen eller springe dagen over.",
         "data": {
-          "notify": "Besked-tjenester (fx notify.mobile_app_telefon)",
-          "notify_url": "Link der åbnes fra beskeden",
-          "notify_after": "Send dagen før, tidligst kl."
+          "notify": "Send til",
+          "notify_url": "Åbn denne side fra beskeden",
+          "notify_after": "Ikke før (klokken)"
+        },
+        "data_description": {
+          "notify": "Beskedtjenester, fx notify.mobile_app_<telefon>.",
+          "notify_url": "Valgfri, fx stien til et dashboard.",
+          "notify_after": "Priserne kommer som regel omkring kl. 13."
         }
       },
       "savings": {
-        "title": "Besparelse",
+        "title": "Pris på den anden varme",
+        "description": "Når en varmepumpe stopper, varmer den anden varmekilde i stedet. Dens pris trækkes fra besparelsen.",
         "data": {
-          "district_heat_price": "Pris på den anden varmekilde (entitet)",
-          "district_heat_price_value": "Pris på den anden varmekilde",
-          "cop": "Varmepumpens COP (entitet)",
-          "cop_value": "Varmepumpens COP"
-        }
-      },
-      "init": {
-        "title": "Sparetilstand",
-        "menu_options": {
-          "price": "Pris",
-          "lights": "Lys",
-          "decor": "Pynt",
-          "screen": "Skærm",
-          "plugs": "Standby-stik",
-          "exhaust": "Udsugning",
-          "heat": "Varmepumper",
-          "ventilation": "Ventilation",
-          "notify": "Besked",
-          "savings": "Varmepriser",
-          "save": "Gem",
-          "lightprofiles": "Lysprofiler pr. rum",
-          "estimate": "Besparelse pr. del",
-          "extras": "Ekstra (forvarmning, maskiner, tomt hus)"
-        }
-      },
-      "heat": {
-        "title": "Varmepumper",
-        "menu_options": {
-          "heat_add": "Tilføj varmepumpe",
-          "heat_remove": "Fjern varmepumper",
-          "heat_extra": "Ekstra hjælpere",
-          "init": "Tilbage"
+          "district_heat_price": "Pris fra en entitet",
+          "district_heat_price_value": "Pris",
+          "cop": "Varmepumpens effektivitet fra en entitet",
+          "cop_value": "Varmepumpens effektivitet (COP)"
+        },
+        "data_description": {
+          "district_heat_price": "Valgfri. Bruges i stedet for tallet nedenfor.",
+          "district_heat_price_value": "kr pr. kWh varme, fx fjernvarme.",
+          "cop": "Valgfri.",
+          "cop_value": "Hvor mange kWh varme pr. kWh strøm. 3 er typisk."
         }
       },
       "estimate": {
-        "title": "Besparelse pr. del",
-        "description": "Sparetilstand regner ud, hvad hver del plejer at bruge i de samme timer (midterværdien af de sidste 14 dage fra HA's statistik), og viser forventet og sparet pr. del. Måleren findes selv på enheden (energi i kWh først, ellers effekt i W). Vælg kun en her, hvis den skal være en anden. Til lyset vælges en måler for alt lys (fx \"Lys Total\") – det tal er et skøn.",
+        "title": "Målere pr. del",
+        "description": "Sparetilstand regner ud, hvad hver del plejer at bruge i de samme timer (midterværdien af de sidste 14 dage fra HA's statistik), og viser forventet og sparet pr. del. Måleren findes selv på enheden. Vælg kun en her, hvis det skal være en anden. Til lyset vælges én måler for alt lys – det tal er et skøn.",
         "data": {
-          "light_energy": "Måler for alt lys (kWh eller W)",
+          "light_energy": "Måler for alt lys",
           "same_weekday": "Sammenlign med samme ugedag"
+        },
+        "data_description": {
+          "light_energy": "kWh eller W. Valgfri.",
+          "same_weekday": "Bedre, når ugedagene er meget forskellige (kræver mere historik)."
         }
       },
       "extras": {
         "title": "Ekstra",
         "description": "Hver funktion slås til med sin egen kontakt på Sparetilstand-enheden (alle starter slået fra).",
         "data": {
-          "away_entity": "Alle er væk (ellers zone.home = 0)",
-          "machines": "Maskiner til starttids-forslag (effektfølere: opvasker, vaskemaskine, tørretumbler)",
-          "preheat_climates": "Forvarm med disse termostater/varmepumper",
-          "preheat_degrees": "Hæv med",
+          "away_entity": "Alle er væk",
+          "machines": "Maskiner til tip om starttid",
+          "preheat_climates": "Forvarm disse",
+          "preheat_degrees": "Forvarm med",
           "preheat_hours": "Timer før perioden",
-          "preheat_max": "Aldrig over (komfortgrænse)"
+          "preheat_max": "Aldrig over"
+        },
+        "data_description": {
+          "away_entity": "Valgfri. Uden den: ingen i zonen Hjem. Bruges af 'Fuld når alle er væk'.",
+          "machines": "Effekt-sensorer på opvaskemaskine, vaskemaskine, tørretumbler.",
+          "preheat_climates": "Termostater eller varmepumper, der varmer lidt ekstra før en dyr periode.",
+          "preheat_degrees": "°C.",
+          "preheat_hours": "Timer.",
+          "preheat_max": "Komfortgrænse i °C."
         }
       },
       "lightprofiles": {
-        "title": "Lysprofiler",
-        "description": "Vælg et rum. På næste side vælger du, hvilke lamper der må tænde, mens Sparetilstand skruer ned for lyset.",
+        "title": "Lys pr. rum",
+        "description": "Vælg et rum. På næste side vælger du, hvilke lamper der må tænde, mens Sparetilstand sparer på lyset.",
         "data": {
           "area": "Rum"
         }
       },
       "lightprofile_room": {
-        "title": "Lysprofil",
-        "description": "Mellem: kun disse lamper tænder, svagt (og kun når det er mørkt, hvis valgt). Fuld: kun rum med \"altid svagt\" tænder. Let: som normalt.",
+        "title": "Lys i {area}",
+        "description": "På de valgte niveauer tænder kun disse lamper, svagt (og kun når det er mørkt, hvis valgt). Rum med 'altid svagt' tænder også svagt på Fuld.",
         "data": {
           "lys": "Lamper der må tænde",
           "pct": "Lysstyrke",
           "mork": "Kun når det er mørkt",
-          "altid": "Tænder altid svagt (også på Fuld) – bad/toilet",
+          "altid": "Altid svagt, også på Fuld (fx badeværelse)",
           "niveauer": "Niveauer",
-          "lux": "Lysføler (valgfri)",
+          "lux": "Lyssensor",
           "lux_max": "Mørkt under",
-          "delete": "Slet profilen"
+          "delete": "Slet profilen for dette rum"
+        },
+        "data_description": {
+          "lux": "Valgfri. Uden den bruges solens stilling.",
+          "lux_max": "lux."
         }
+      },
+      "custom": {
+        "title": "Egne dele",
+        "description": "Enhver kontakt, lampe, blæser, valgliste, talværdi eller termostat kan være en del: vælg den værdi, den får, mens der spares, og på hvilke niveauer. Den sættes præcis tilbage, som den var, bagefter. Nu: {parts}",
+        "menu_options": {
+          "custom_add": "Tilføj en del",
+          "custom_edit": "Ret en del",
+          "custom_remove": "Fjern dele",
+          "init": "Tilbage"
+        }
+      },
+      "custom_edit": {
+        "title": "Ret en del",
+        "data": {
+          "part": "Del"
+        }
+      },
+      "custom_remove": {
+        "title": "Fjern dele",
+        "description": "En del, der sparer lige nu, sættes tilbage først.",
+        "data": {
+          "remove": "Fjern"
+        }
+      },
+      "custom_entity": {
+        "title": "Egen del (1/2)",
+        "description": "Hvad skal ændres, mens der spares?",
+        "data": {
+          "entity": "Enhed",
+          "name": "Navn på kortet",
+          "levels": "Spar på disse niveauer"
+        },
+        "data_description": {
+          "entity": "En kontakt, lampe, blæser, valgliste, talværdi, hjælper eller termostat.",
+          "name": "Valgfri. Uden den bruges enhedens eget navn.",
+          "levels": "Let er det mildeste, Fuld sparer mest."
+        }
+      },
+      "custom_value": {
+        "title": "Egen del (2/2)",
+        "description": "Hvad skal {entity} være, mens der spares? (Den er '{now}' nu.) Bagefter sættes den præcis tilbage, som den var.",
+        "data": {
+          "value": "Mens der spares",
+          "mode": "Mens der spares",
+          "pct": "Procent",
+          "temperature": "Temperatur",
+          "busy_entity": "Vent mens denne er i brug",
+          "busy_states": "I brug i disse tilstande",
+          "busy_above": "I brug over"
+        },
+        "data_description": {
+          "pct": "Kun til 'dæmp' eller 'kør med'.",
+          "temperature": "Kun til 'sæt temperatur'.",
+          "busy_entity": "Valgfri. Fx en printerstatus eller en effekt-sensor. Mens den er i brug, venter delen – og bliver den brugt, mens der spares, sættes delen tilbage, til den har været fri i 5 minutter.",
+          "busy_states": "Fx 'printing' eller 'playing'.",
+          "busy_above": "Til et tal eller en effekt-sensor, fx 20 (W)."
+        }
+      },
+      "preview": {
+        "title": "Hvad hvert niveau gør",
+        "description": "Med de gemte indstillinger (gem først for at se nye ændringer). Ventilationen går kun ned i de dyreste timer.\n\n{preview}"
       }
     },
     "error": {
-      "forbidden_domain": "Låse, alarmer og lignende kan aldrig bruges."
+      "entity_not_found": "Den entitet findes ikke (endnu).",
+      "no_price_list": "Der er ingen prisliste på den sensor. Vælg sensoren fra Strømligning, Energi Data Service, Nord Pool eller en anden, der har dagens priser som en liste.",
+      "resolution_entity_missing": "Vælg den entitet, der skal følges, eller en anden trinstørrelse.",
+      "forbidden_domain": "Låse, alarmer, kameraer og lignende kan aldrig bruges.",
+      "bad_pattern": "Det mønster er ikke gyldigt. Prøv en enkel tekst som 'udendors|nat'.",
+      "vent_need_both": "Vælg både det normale og det højeste trin (eller ingen af dem).",
+      "vent_same_entity": "Det laveste trin skal være en anden entitet end normal og højeste.",
+      "notify_unknown": "En af beskedtjenesterne findes ikke. Tjek navnet (fx notify.mobile_app_telefon).",
+      "custom_domain": "Den slags enhed kan ikke bruges her.",
+      "custom_duplicate": "Den enhed er allerede en del.",
+      "levels_missing": "Vælg mindst ét niveau.",
+      "value_missing": "Vælg en værdi.",
+      "value_on_off": "Vælg tændt eller slukket.",
+      "value_light": "Vælg slukket, tændt eller en procent fra 1 til 100.",
+      "value_fan": "Vælg slukket eller en procent fra 0 til 100.",
+      "value_option": "Den mulighed er ikke på listen.",
+      "value_number": "Skriv et tal.",
+      "value_range": "Værdien er uden for det, enheden tillader.",
+      "value_mode": "Termostaten har ikke den tilstand.",
+      "value_domain": "Den slags enhed kan ikke bruges her.",
+      "busy_needs_rule": "Skriv også de tilstande, der betyder 'i brug', eller en grænse."
     }
   },
   "entity": {
@@ -322,11 +550,53 @@
       "sparet_kwh_i_alt": {
         "name": "Sparet energi i alt"
       },
-      "sparet_del_kr": {
-        "name": "Sparet {del} (kr)"
+      "sparet_lys_kr": {
+        "name": "Sparet på lys (kr)"
       },
-      "sparet_del_kwh": {
-        "name": "Sparet {del} (kWh)"
+      "sparet_lys_kwh": {
+        "name": "Sparet på lys (kWh)"
+      },
+      "sparet_pynt_kr": {
+        "name": "Sparet på pynt (kr)"
+      },
+      "sparet_pynt_kwh": {
+        "name": "Sparet på pynt (kWh)"
+      },
+      "sparet_skaerm_kr": {
+        "name": "Sparet på skærm (kr)"
+      },
+      "sparet_skaerm_kwh": {
+        "name": "Sparet på skærm (kWh)"
+      },
+      "sparet_varme_kr": {
+        "name": "Sparet på varmepumper (kr)"
+      },
+      "sparet_varme_kwh": {
+        "name": "Sparet på varmepumper (kWh)"
+      },
+      "sparet_ventilation_kr": {
+        "name": "Sparet på ventilation (kr)"
+      },
+      "sparet_ventilation_kwh": {
+        "name": "Sparet på ventilation (kWh)"
+      },
+      "sparet_stik_kr": {
+        "name": "Sparet på standby-stik (kr)"
+      },
+      "sparet_stik_kwh": {
+        "name": "Sparet på standby-stik (kWh)"
+      },
+      "sparet_udsugning_kr": {
+        "name": "Sparet på udsugning (kr)"
+      },
+      "sparet_udsugning_kwh": {
+        "name": "Sparet på udsugning (kWh)"
+      },
+      "sparet_egne_kr": {
+        "name": "Sparet på egne dele (kr)"
+      },
+      "sparet_egne_kwh": {
+        "name": "Sparet på egne dele (kWh)"
       }
     },
     "binary_sensor": {
@@ -477,23 +747,47 @@
   },
   "selector": {
     "resolution": {
-      "options": {
-        "quarter": "Kvarter",
-        "hour": "Time",
-        "entity": "Følg en entitet"
-      }
+      "quarter": "Kvarter",
+      "hour": "Timer",
+      "entity": "Følg en entitet"
     },
     "vent_save_mode": {
-      "options": {
-        "step": "Ét trin ned",
-        "lowest": "Laveste trin"
-      }
+      "step": "Ét trin ned",
+      "lowest": "Laveste trin"
+    },
+    "custom_onoff": {
+      "off": "Slukket",
+      "on": "Tændt"
+    },
+    "custom_light": {
+      "off": "Slukket",
+      "on": "Tændt",
+      "pct": "Dæmpet til en procent"
+    },
+    "custom_fan": {
+      "off": "Slukket",
+      "pct": "Kør med en procent"
+    },
+    "custom_climate": {
+      "off": "Slukket",
+      "temp": "Sæt en temperatur"
     }
   },
   "issues": {
     "missing_entities": {
-      "title": "Sparetilstand: entiteter mangler",
-      "description": "Disse valgte entiteter findes ikke: {entities}. Ret dem under Konfigurer."
+      "title": "Sparetilstand: enheder mangler",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Enheder mangler",
+            "description": "Disse enheder i Sparetilstands opsætning findes ikke længere: {entities}. Tryk Send for at fjerne dem fra opsætningen (en varmepumpe eller egen del, hvis enhed er væk, fjernes helt). Er en enhed kun omdøbt, følger Sparetilstand selv det nye navn."
+          }
+        }
+      }
+    },
+    "no_prices": {
+      "title": "Sparetilstand: ingen elpriser",
+      "description": "Prissensoren {entity} har ikke haft priser i over 30 minutter. Planen starter ikke uden priser, og en periode, der kører, slutter, når den skulle. Tjek pris-integrationen."
     }
   }
 }

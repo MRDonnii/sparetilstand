@@ -3,17 +3,25 @@
     "step": {
       "user": {
         "title": "Sparetilstand",
+        "description": "Choose the sensor with the electricity price (kr/kWh, everything included). Strømligning, Energi Data Service, Nord Pool and similar are read from their price lists. The rest is set up later under Configure. Sparetilstand starts in dry run: it only writes down what it would do, until you switch dry run off.",
         "data": {
-          "price_entity": "Price sensor (kr/kWh incl. everything)",
-          "tomorrow_entity": "Tomorrow's prices (if on another entity)",
-          "resolution": "Price resolution",
-          "resolution_entity": "Entity that chooses the resolution (state 'hour' = hourly)"
+          "price_entity": "Price sensor",
+          "tomorrow_entity": "Tomorrow's prices (only if they are on another sensor)",
+          "resolution": "Plan in steps of",
+          "resolution_entity": "Follow this entity"
         },
-        "description": "Choose the electricity price. Strømligning, Energi Data Service and Nord Pool are read from their attributes. Everything else is set under Configure. The integration starts in dry run: it only logs what it would do."
+        "data_description": {
+          "price_entity": "Must have a list of today's prices (and tomorrow's, once they are out).",
+          "tomorrow_entity": "Leave empty if the price sensor also has tomorrow's prices.",
+          "resolution": "Quarter hour follows the price exactly; hour is calmer.",
+          "resolution_entity": "Only for 'Follow an entity': state 'hour' means hourly, anything else quarter hours."
+        }
       }
     },
     "error": {
-      "entity_not_found": "Entity not found"
+      "entity_not_found": "This entity does not exist (yet).",
+      "no_price_list": "No price list found on this sensor. Choose the sensor from Strømligning, Energi Data Service, Nord Pool or another that has today's prices as a list.",
+      "resolution_entity_missing": "Choose the entity to follow, or another step size."
     },
     "abort": {
       "single_instance_allowed": "Already set up"
@@ -21,79 +29,196 @@
   },
   "options": {
     "step": {
+      "init": {
+        "title": "Sparetilstand",
+        "description": "What do you want to set up? Changes are kept until you choose 'Save and close'.",
+        "menu_options": {
+          "price": "Electricity price",
+          "lights_menu": "Lights",
+          "devices": "Decoration, screen, plugs and exhaust",
+          "climate_menu": "Heat pumps and ventilation",
+          "custom": "Your own parts (any device)",
+          "notify": "Notification",
+          "savings_menu": "Savings and meters",
+          "extras": "Extras",
+          "preview": "See what each level does",
+          "save": "Save and close"
+        }
+      },
+      "lights_menu": {
+        "title": "Lights",
+        "menu_options": {
+          "lights": "Dim and block lights",
+          "lightprofiles": "Light per room",
+          "init": "Back"
+        }
+      },
+      "devices": {
+        "title": "Decoration, screen, plugs and exhaust",
+        "menu_options": {
+          "decor": "Decoration and outdoor lights",
+          "screen": "Screen",
+          "plugs": "Standby plugs and 3D printer",
+          "exhaust": "Exhaust fan",
+          "init": "Back"
+        }
+      },
+      "climate_menu": {
+        "title": "Heat pumps and ventilation",
+        "menu_options": {
+          "heat": "Heat pumps",
+          "ventilation": "Ventilation",
+          "init": "Back"
+        }
+      },
+      "savings_menu": {
+        "title": "Savings and meters",
+        "menu_options": {
+          "savings": "Price of the other heat",
+          "estimate": "Meters per part",
+          "init": "Back"
+        }
+      },
+      "heat": {
+        "title": "Heat pumps",
+        "description": "Heat pumps are switched off in the expensive hours, so the other heat source (e.g. district heating) takes over. Mode, temperature and flags are put back exactly afterwards – when the unit answers again.",
+        "menu_options": {
+          "heat_add": "Add or change a heat pump",
+          "heat_remove": "Remove heat pumps",
+          "heat_extra": "Helpers that are switched off too",
+          "climate_menu": "Back"
+        }
+      },
       "price": {
-        "title": "Price",
+        "title": "Electricity price",
+        "description": "Choose the sensor with the electricity price (kr/kWh, everything included). Strømligning, Energi Data Service, Nord Pool and similar are read from their price lists. The rest is set up later under Configure. Sparetilstand starts in dry run: it only writes down what it would do, until you switch dry run off.",
         "data": {
-          "price_entity": "Price sensor (kr/kWh incl. everything)",
-          "tomorrow_entity": "Tomorrow's prices (if on another entity)",
-          "resolution": "Price resolution",
-          "resolution_entity": "Entity that chooses the resolution (state 'hour' = hourly)"
+          "price_entity": "Price sensor",
+          "tomorrow_entity": "Tomorrow's prices (only if they are on another sensor)",
+          "resolution": "Plan in steps of",
+          "resolution_entity": "Follow this entity"
+        },
+        "data_description": {
+          "price_entity": "Must have a list of today's prices (and tomorrow's, once they are out).",
+          "tomorrow_entity": "Leave empty if the price sensor also has tomorrow's prices.",
+          "resolution": "Quarter hour follows the price exactly; hour is calmer.",
+          "resolution_entity": "Only for 'Follow an entity': state 'hour' means hourly, anything else quarter hours."
         }
       },
       "lights": {
-        "title": "Lights",
+        "title": "Dim and block lights",
+        "description": "On 'Dim', lights that an automation turns on are capped at the dim percentage. Switches and the app work as always. For 'Off', add this condition to your own light automations (on the triggers that turn lights on): binary_sensor.sparetilstand_lys_blokeret is off. Examples are in the README.",
         "data": {
-          "light_ambient": "Helpers switched off while lights are Dim/Off (e.g. ambient light)",
-          "dim_areas": "Areas where automatic lights are capped (Dim)",
-          "dim_exclude": "Lights never dimmed",
-          "dim_exclude_pattern": "Never dim lights matching this pattern (regex)",
-          "light_automations": "Automations switched off while lights are Off (optional)"
+          "light_ambient": "Helpers to switch off while lights are dim or off",
+          "dim_areas": "Rooms where automatic lights are dimmed",
+          "dim_exclude": "Lights that are never dimmed",
+          "dim_exclude_pattern": "Never dim lights whose id matches",
+          "light_automations": "Automations to switch off while lights are off"
         },
-        "description": "For 'Off' add the condition binary_sensor.sparetilstand_lys_blokeret is off to your own light automations (only on the triggers that turn lights on)."
+        "data_description": {
+          "light_ambient": "E.g. an 'ambient light' switch. Switched back on afterwards if it was on.",
+          "dim_areas": "Only lights an automation turns on are dimmed – never lights a person turns on.",
+          "dim_exclude": "E.g. outdoor lights or night lights.",
+          "dim_exclude_pattern": "Optional. A text pattern (regular expression), e.g. 'udendors|nat'.",
+          "light_automations": "Optional – the condition above is usually better. They are switched back on afterwards."
+        }
       },
       "decor": {
-        "title": "Decoration",
+        "title": "Decoration and outdoor lights",
+        "description": "Switched off during the saving and back on afterwards (only what was on).",
         "data": {
-          "decor_controllers": "Decoration automations/helpers to pause",
-          "decor_entities": "Decoration and outdoor lights/switches",
-          "decor_name": "Name shown on the card"
+          "decor_controllers": "Automations or helpers that control the decoration",
+          "decor_entities": "Decoration and outdoor lights",
+          "decor_name": "Name on the card"
+        },
+        "data_description": {
+          "decor_controllers": "Paused so they do not switch the decoration on again.",
+          "decor_entities": "Lights or switches.",
+          "decor_name": "Optional."
         }
       },
       "screen": {
         "title": "Screen",
+        "description": "The screen is switched off when nobody is there and does not switch on by itself. Touch still works. Add this condition to the automation that switches the screen on: binary_sensor.sparetilstand_skaerm_blokeret is off.",
         "data": {
           "screen_entities": "Screens",
-          "screen_presence": "Presence sensor at the screen",
-          "screen_busy": "Keep the screen on while any of these is on",
-          "screen_automations": "Screen automations to switch off (optional)",
-          "screen_name": "Name shown on the card"
+          "screen_presence": "Presence at the screen",
+          "screen_busy": "Keep the screen on while one of these is on",
+          "screen_automations": "Screen automations to switch off",
+          "screen_name": "Name on the card"
         },
-        "description": "Add the condition binary_sensor.sparetilstand_skaerm_blokeret is off to the automation that turns the screen on."
+        "data_description": {
+          "screen_entities": "A switch, light or media player that turns the screen on and off.",
+          "screen_presence": "Optional. The screen is only switched off when nobody is there.",
+          "screen_busy": "Optional, e.g. 'music is playing'.",
+          "screen_automations": "Optional. Switched back on afterwards.",
+          "screen_name": "Optional."
+        }
       },
       "plugs": {
-        "title": "Standby plugs",
+        "title": "Standby plugs and 3D printer",
+        "description": "A plug is only switched off when what is on it is not in use (power under the standby limit for a while). Only plugs that were on are switched on again afterwards. A 3D printer plug is only switched off when the printer is not printing.",
         "data": {
           "plugs": "Standby plugs",
           "plug_label": "Also plugs with this label",
-          "printer_plugs": "3D printer plugs (only off when the printer is idle)",
-          "printer_status": "Printer status sensors",
-          "printer_idle_states": "States that mean idle",
+          "printer_plugs": "3D printer plugs",
+          "printer_status": "Printer status",
+          "printer_idle_states": "States that mean 'not printing'",
           "printer_power": "Printer power sensor",
           "printer_power_max": "Printer is busy above"
+        },
+        "data_description": {
+          "plugs": "Smart plugs with a power sensor work best.",
+          "plug_label": "Put the label 'Sparetilstand sluk' on a plug in HA, and it is included without coming back here. Leave empty to not use a label.",
+          "printer_plugs": "Optional.",
+          "printer_status": "E.g. the print status sensor from the printer's integration.",
+          "printer_idle_states": "The plug may be switched off in these states.",
+          "printer_power": "Optional. Extra safety: never off while it uses more than the limit below.",
+          "printer_power_max": "Watt."
         }
       },
       "exhaust": {
-        "title": "Exhaust",
+        "title": "Exhaust fan",
+        "description": "The exhaust pauses during the saving. Safety first: it runs again at once when CO2 gets too high, the printer is printing, or one of the 'keep running' entities is on.",
         "data": {
-          "exhaust_auto": "Exhaust automation (helper)",
+          "exhaust_auto": "Automation or helper that runs the exhaust",
           "exhaust_switch": "Exhaust fan",
-          "exhaust_co2": "CO2 sensor (safety)",
-          "exhaust_co2_limit": "CO2 limit entity",
-          "exhaust_co2_limit_value": "CO2 limit (if no entity)",
-          "exhaust_printer": "Keep running while the printer works",
-          "exhaust_keep": "Keep running while any of these is on",
-          "exhaust_name": "Name shown on the card"
+          "exhaust_co2": "CO2 sensor",
+          "exhaust_co2_limit": "CO2 limit from an entity",
+          "exhaust_co2_limit_value": "CO2 limit",
+          "exhaust_printer": "Keep running while the 3D printer prints",
+          "exhaust_keep": "Keep running while one of these is on",
+          "exhaust_name": "Name on the card"
+        },
+        "data_description": {
+          "exhaust_auto": "Paused, and switched back on afterwards.",
+          "exhaust_switch": "Optional. Switched off with the pause, and on again afterwards if it was on.",
+          "exhaust_co2": "Optional, but recommended.",
+          "exhaust_co2_limit": "Optional. Used instead of the number below.",
+          "exhaust_co2_limit_value": "ppm.",
+          "exhaust_printer": "Uses the printer settings under Standby plugs.",
+          "exhaust_keep": "Optional.",
+          "exhaust_name": "Optional."
         }
       },
       "heat_add": {
-        "title": "Add heat pump",
+        "title": "Heat pump",
+        "description": "Choosing a heat pump that is already listed changes it.",
         "data": {
           "climate": "Heat pump",
           "name": "Name",
-          "supply": "Supply switch (cuts the power)",
+          "supply": "Switch that cuts its power",
           "power": "Power sensor",
-          "available": "Reachable sensor (wait for it before restoring)",
-          "flags": "Flags saved and restored"
+          "available": "'Answers' sensor",
+          "flags": "Settings saved and put back"
+        },
+        "data_description": {
+          "climate": "The heat pump's thermostat.",
+          "name": "Optional.",
+          "supply": "Optional. Saves the standby power too. It is switched on again first, and the settings come back once the unit answers.",
+          "power": "Optional. Used for the saving.",
+          "available": "Optional. On = the unit answers. Without it the thermostat's own state is used.",
+          "flags": "Optional, e.g. 'quiet mode'."
         }
       },
       "heat_remove": {
@@ -103,122 +228,225 @@
         }
       },
       "heat_extra": {
-        "title": "Heat pumps: extra helpers",
+        "title": "Helpers that are switched off too",
         "data": {
-          "heat_extra_off": "Also switch off these helpers (e.g. automatic heat source)"
+          "heat_extra_off": "Switch these off as well"
+        },
+        "data_description": {
+          "heat_extra_off": "E.g. an automation that picks the cheapest heat source. Switched back on afterwards."
         }
       },
       "ventilation": {
         "title": "Ventilation",
+        "description": "In the expensive hours the ventilation goes one step down (or to the lowest step). It goes up again by itself while CO2 or humidity is high, and runs as normal while the unit's own boost or cooling runs. It is never switched off, nothing else on the unit is touched, and the steps are put back exactly afterwards.",
         "data": {
-          "vent_mode": "Operating mode entity",
+          "vent_mode": "Operating mode",
           "vent_auto_modes": "Modes that mean automatic",
           "vent_manual_modes": "Modes that mean manual",
-          "vent_normal": "Automatic normal step",
-          "vent_max": "Automatic maximum step",
-          "vent_min": "Minimum step entity",
-          "vent_min_value": "Minimum step (if no entity)",
-          "vent_level": "Manual step",
-          "vent_power": "Ventilation power sensor",
-          "vent_save_mode": "How far down in expensive periods",
-          "vent_lowest": "Lowest step",
-          "vent_co2": "CO2 sensors (go up when high)",
+          "vent_normal": "Step in automatic: normal",
+          "vent_max": "Step in automatic: highest",
+          "vent_min": "Step in automatic: lowest",
+          "vent_min_value": "Lowest allowed step",
+          "vent_level": "Step in manual",
+          "vent_power": "Power sensor",
+          "vent_save_mode": "How far down",
+          "vent_lowest": "Lowest step while saving",
+          "vent_co2": "CO2 sensors",
           "vent_co2_limit": "CO2 limit",
-          "vent_hum": "Humidity sensors, e.g. bathroom/kitchen (go up when high)",
+          "vent_hum": "Humidity sensors",
           "vent_hum_limit": "Humidity limit",
-          "vent_boost": "The unit's own boost/cooling running (sensor > 0 or on = run normally)"
+          "vent_boost": "The unit's own boost or cooling"
         },
-        "description": "One step down (or to the lowest step) in expensive periods. It goes up again by itself while CO2 or humidity is over the limit (with a margin, so it does not hop) and runs normally while the unit's own boost/cooling runs. Never off, nothing else on the unit is touched, and everything is put back exactly afterwards."
+        "data_description": {
+          "vent_mode": "Optional. Without it the manual step is used.",
+          "vent_auto_modes": "As the mode entity shows them.",
+          "vent_manual_modes": "As the mode entity shows them.",
+          "vent_normal": "Needs the highest step too.",
+          "vent_max": "Needs the normal step too.",
+          "vent_min": "Optional.",
+          "vent_min_value": "Used when there is no 'lowest' entity. Never goes below this.",
+          "vent_level": "For units without automatic steps.",
+          "vent_power": "Optional. Used for the saving.",
+          "vent_save_mode": "One step down is the gentle choice.",
+          "vent_lowest": "Only for 'Lowest step'.",
+          "vent_co2": "Optional. Above the limit it goes up one step.",
+          "vent_co2_limit": "ppm.",
+          "vent_hum": "Optional, e.g. bathroom and kitchen.",
+          "vent_hum_limit": "% relative humidity.",
+          "vent_boost": "On, or a number above 0, means: run as normal."
+        }
       },
       "notify": {
         "title": "Notification",
+        "description": "When tomorrow's prices are out, a message tells you if tomorrow gets expensive – with buttons to follow the plan or skip the day.",
         "data": {
-          "notify": "Notify services (e.g. notify.mobile_app_phone)",
-          "notify_url": "Link opened from the notification",
-          "notify_after": "Send the day before, not before (hour)"
+          "notify": "Send to",
+          "notify_url": "Open this page from the message",
+          "notify_after": "Not before (hour)"
+        },
+        "data_description": {
+          "notify": "Notify services, e.g. notify.mobile_app_<phone>.",
+          "notify_url": "Optional, e.g. a dashboard path.",
+          "notify_after": "Prices usually come around 13."
         }
       },
       "savings": {
-        "title": "Savings estimate",
+        "title": "Price of the other heat",
+        "description": "When a heat pump stops, the other heat source heats instead. Its price is subtracted from the saving.",
         "data": {
-          "district_heat_price": "Price of the other heat source (entity)",
-          "district_heat_price_value": "Price of the other heat source",
-          "cop": "Heat pump COP (entity)",
-          "cop_value": "Heat pump COP"
-        }
-      },
-      "init": {
-        "title": "Sparetilstand",
-        "menu_options": {
-          "price": "Price",
-          "lights": "Lights",
-          "decor": "Decoration",
-          "screen": "Screen",
-          "plugs": "Standby plugs",
-          "exhaust": "Exhaust",
-          "heat": "Heat pumps",
-          "ventilation": "Ventilation",
-          "notify": "Notification",
-          "savings": "Heat costs",
-          "save": "Save",
-          "lightprofiles": "Light profiles per room",
-          "estimate": "Savings per part",
-          "extras": "Extras (pre-heat, machines, empty house)"
-        }
-      },
-      "heat": {
-        "title": "Heat pumps",
-        "menu_options": {
-          "heat_add": "Add heat pump",
-          "heat_remove": "Remove heat pumps",
-          "heat_extra": "Extra helpers",
-          "init": "Back"
+          "district_heat_price": "Price from an entity",
+          "district_heat_price_value": "Price",
+          "cop": "Heat pump efficiency from an entity",
+          "cop_value": "Heat pump efficiency (COP)"
+        },
+        "data_description": {
+          "district_heat_price": "Optional. Used instead of the number below.",
+          "district_heat_price_value": "kr per kWh of heat, e.g. district heating.",
+          "cop": "Optional.",
+          "cop_value": "How many kWh of heat per kWh of power. 3 is typical."
         }
       },
       "estimate": {
-        "title": "Savings per part",
-        "description": "Sparetilstand estimates what each part usually uses in the same hours (median of the last 14 days, from the recorder's statistics) and shows the expected and the real saving per part. A meter is found by itself on the device (energy in kWh first, else power in W). Choose one here only to override. For the lights, choose a sensor for all lights (e.g. \"Lights total\"); that number is an estimate.",
+        "title": "Meters per part",
+        "description": "Sparetilstand works out what each part usually uses in the same hours (the middle value of the last 14 days from HA's statistics) and shows the expected and the real saving per part. The meter is found by itself on the device. Choose one here only if it should be another. For lights, choose one meter for all lights – that number is an estimate.",
         "data": {
-          "light_energy": "Meter for all lights (kWh or W)",
+          "light_energy": "Meter for all lights",
           "same_weekday": "Compare with the same weekday"
+        },
+        "data_description": {
+          "light_energy": "kWh or W. Optional.",
+          "same_weekday": "Better when weekdays differ a lot (needs more history)."
         }
       },
       "extras": {
         "title": "Extras",
         "description": "Each function is switched on with its own switch on the Sparetilstand device (all start off).",
         "data": {
-          "away_entity": "Everybody away (else zone.home = 0)",
-          "machines": "Machines for start-time tips (power sensors: dishwasher, washer, dryer)",
-          "preheat_climates": "Pre-heat these thermostats/heat pumps",
+          "away_entity": "Everybody is away",
+          "machines": "Machines for start-time tips",
+          "preheat_climates": "Pre-heat these",
           "preheat_degrees": "Pre-heat by",
           "preheat_hours": "Hours before the period",
-          "preheat_max": "Never above (comfort limit)"
+          "preheat_max": "Never above"
+        },
+        "data_description": {
+          "away_entity": "Optional. Without it: nobody in zone Home. Used by 'Fuld when everybody is away'.",
+          "machines": "Power sensors of the dishwasher, washer, dryer.",
+          "preheat_climates": "Thermostats or heat pumps that heat a bit extra before an expensive period.",
+          "preheat_degrees": "°C.",
+          "preheat_hours": "Hours.",
+          "preheat_max": "Comfort limit in °C."
         }
       },
       "lightprofiles": {
-        "title": "Light profiles",
-        "description": "Choose a room. On the next page you choose which lamps may turn on while Sparetilstand dims the light.",
+        "title": "Light per room",
+        "description": "Choose a room. On the next page you choose which lamps may turn on while Sparetilstand saves on light.",
         "data": {
           "area": "Room"
         }
       },
       "lightprofile_room": {
-        "title": "Light profile",
-        "description": "Mellem: only these lamps turn on, dimmed (and only when dark, if chosen). Fuld: only rooms marked \"always dim\" turn on. Let: as usual.",
+        "title": "Light in {area}",
+        "description": "On the chosen levels only these lamps turn on, dimmed (and only when it is dark, if chosen). Rooms marked 'always dim' also turn on dimmed on Fuld.",
         "data": {
           "lys": "Lamps that may turn on",
           "pct": "Brightness",
           "mork": "Only when it is dark",
-          "altid": "Always dim (also on Fuld) – bathroom/toilet",
+          "altid": "Always dim, also on Fuld (e.g. bathroom)",
           "niveauer": "Levels",
-          "lux": "Light sensor (optional)",
+          "lux": "Light sensor",
           "lux_max": "Dark below",
-          "delete": "Delete the profile"
+          "delete": "Delete the profile for this room"
+        },
+        "data_description": {
+          "lux": "Optional. Without it the sun's position is used.",
+          "lux_max": "lux."
         }
+      },
+      "custom": {
+        "title": "Your own parts",
+        "description": "Any switch, light, fan, select, number or thermostat can be a part: choose the value it gets while saving, and on which levels. It is put back exactly as it was afterwards. Now: {parts}",
+        "menu_options": {
+          "custom_add": "Add a part",
+          "custom_edit": "Change a part",
+          "custom_remove": "Remove parts",
+          "init": "Back"
+        }
+      },
+      "custom_edit": {
+        "title": "Change a part",
+        "data": {
+          "part": "Part"
+        }
+      },
+      "custom_remove": {
+        "title": "Remove parts",
+        "description": "A part that is saving right now is put back first.",
+        "data": {
+          "remove": "Remove"
+        }
+      },
+      "custom_entity": {
+        "title": "Your own part (1/2)",
+        "description": "What should be changed while saving?",
+        "data": {
+          "entity": "Device",
+          "name": "Name on the card",
+          "levels": "Save on these levels"
+        },
+        "data_description": {
+          "entity": "A switch, light, fan, select, number, helper or thermostat.",
+          "name": "Optional. Without it the device's own name is used.",
+          "levels": "Let is the mildest, Fuld saves the most."
+        }
+      },
+      "custom_value": {
+        "title": "Your own part (2/2)",
+        "description": "What should {entity} be while saving? (It is '{now}' now.) Afterwards it is put back exactly as it was.",
+        "data": {
+          "value": "While saving",
+          "mode": "While saving",
+          "pct": "Percent",
+          "temperature": "Temperature",
+          "busy_entity": "Wait while this is in use",
+          "busy_states": "In use in these states",
+          "busy_above": "In use above"
+        },
+        "data_description": {
+          "pct": "Only for 'dim' or 'run at'.",
+          "temperature": "Only for 'set temperature'.",
+          "busy_entity": "Optional. E.g. a printer status or a power sensor. While it is in use, the part waits – and if it gets used while saving, the part is put back until it has been free for 5 minutes.",
+          "busy_states": "E.g. 'printing' or 'playing'.",
+          "busy_above": "For a number or power sensor, e.g. 20 (W)."
+        }
+      },
+      "preview": {
+        "title": "What each level does",
+        "description": "With the saved settings (save first to see new changes). Ventilation only goes down in the most expensive hours.\n\n{preview}"
       }
     },
     "error": {
-      "forbidden_domain": "Locks, alarms and similar can never be used."
+      "entity_not_found": "This entity does not exist (yet).",
+      "no_price_list": "No price list found on this sensor. Choose the sensor from Strømligning, Energi Data Service, Nord Pool or another that has today's prices as a list.",
+      "resolution_entity_missing": "Choose the entity to follow, or another step size.",
+      "forbidden_domain": "Locks, alarms, cameras and similar can never be used.",
+      "bad_pattern": "That pattern is not valid. Try a simple text such as 'outdoor|night'.",
+      "vent_need_both": "Choose both the normal and the highest step (or neither).",
+      "vent_same_entity": "The lowest step must be another entity than normal and highest.",
+      "notify_unknown": "One of the notify services does not exist. Check the name (e.g. notify.mobile_app_phone).",
+      "custom_domain": "This kind of device cannot be used here.",
+      "custom_duplicate": "This device is already a part.",
+      "levels_missing": "Choose at least one level.",
+      "value_missing": "Choose a value.",
+      "value_on_off": "Choose on or off.",
+      "value_light": "Choose off, on or a percent from 1 to 100.",
+      "value_fan": "Choose off or a percent from 0 to 100.",
+      "value_option": "That option is not on the list.",
+      "value_number": "Write a number.",
+      "value_range": "The value is outside what the device allows.",
+      "value_mode": "The thermostat does not have that mode.",
+      "value_domain": "This kind of device cannot be used here.",
+      "busy_needs_rule": "Also write the states that mean 'in use', or a limit."
     }
   },
   "entity": {
@@ -322,11 +550,53 @@
       "sparet_kwh_i_alt": {
         "name": "Saved energy in total"
       },
-      "sparet_del_kr": {
-        "name": "Saved {del} (kr)"
+      "sparet_lys_kr": {
+        "name": "Saved on lights (kr)"
       },
-      "sparet_del_kwh": {
-        "name": "Saved {del} (kWh)"
+      "sparet_lys_kwh": {
+        "name": "Saved on lights (kWh)"
+      },
+      "sparet_pynt_kr": {
+        "name": "Saved on decoration (kr)"
+      },
+      "sparet_pynt_kwh": {
+        "name": "Saved on decoration (kWh)"
+      },
+      "sparet_skaerm_kr": {
+        "name": "Saved on screen (kr)"
+      },
+      "sparet_skaerm_kwh": {
+        "name": "Saved on screen (kWh)"
+      },
+      "sparet_varme_kr": {
+        "name": "Saved on heat pumps (kr)"
+      },
+      "sparet_varme_kwh": {
+        "name": "Saved on heat pumps (kWh)"
+      },
+      "sparet_ventilation_kr": {
+        "name": "Saved on ventilation (kr)"
+      },
+      "sparet_ventilation_kwh": {
+        "name": "Saved on ventilation (kWh)"
+      },
+      "sparet_stik_kr": {
+        "name": "Saved on standby plugs (kr)"
+      },
+      "sparet_stik_kwh": {
+        "name": "Saved on standby plugs (kWh)"
+      },
+      "sparet_udsugning_kr": {
+        "name": "Saved on exhaust (kr)"
+      },
+      "sparet_udsugning_kwh": {
+        "name": "Saved on exhaust (kWh)"
+      },
+      "sparet_egne_kr": {
+        "name": "Saved on own parts (kr)"
+      },
+      "sparet_egne_kwh": {
+        "name": "Saved on own parts (kWh)"
       }
     },
     "binary_sensor": {
@@ -477,23 +747,47 @@
   },
   "selector": {
     "resolution": {
-      "options": {
-        "quarter": "Quarter hour",
-        "hour": "Hour",
-        "entity": "Follow an entity"
-      }
+      "quarter": "Quarter hours",
+      "hour": "Hours",
+      "entity": "Follow an entity"
     },
     "vent_save_mode": {
-      "options": {
-        "step": "One step down",
-        "lowest": "Lowest step"
-      }
+      "step": "One step down",
+      "lowest": "Lowest step"
+    },
+    "custom_onoff": {
+      "off": "Off",
+      "on": "On"
+    },
+    "custom_light": {
+      "off": "Off",
+      "on": "On",
+      "pct": "Dim to a percent"
+    },
+    "custom_fan": {
+      "off": "Off",
+      "pct": "Run at a percent"
+    },
+    "custom_climate": {
+      "off": "Off",
+      "temp": "Set a temperature"
     }
   },
   "issues": {
     "missing_entities": {
-      "title": "Sparetilstand: entities missing",
-      "description": "These configured entities do not exist: {entities}. Fix them under Configure."
+      "title": "Sparetilstand: devices are missing",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Devices are missing",
+            "description": "These devices in the Sparetilstand settings do not exist any more: {entities}. Press Submit to remove them from the settings (a heat pump or your own part whose device is gone is removed as a whole). If a device was only renamed, Sparetilstand follows the new name by itself."
+          }
+        }
+      }
+    },
+    "no_prices": {
+      "title": "Sparetilstand: no electricity prices",
+      "description": "The price sensor {entity} has had no prices for more than 30 minutes. The plan does not start without prices, and a running period ends at its planned end. Check the price integration."
     }
   }
 }

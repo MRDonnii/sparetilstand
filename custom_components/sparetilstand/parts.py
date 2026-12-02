@@ -3,7 +3,6 @@ back when the part ends. A part is "applied" when engine.data["saved"][key] exis
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from typing import TYPE_CHECKING, Any
@@ -36,6 +35,7 @@ from .const import (
     CONF_VENT_HUM,
     CONF_VENT_HUM_LIMIT,
     CONF_VENT_LEVEL,
+    CONF_VENT_LOWEST,
     CONF_VENT_MANUAL_MODES,
     CONF_VENT_MAX,
     CONF_VENT_MIN,
@@ -43,7 +43,6 @@ from .const import (
     CONF_VENT_MODE,
     CONF_VENT_NORMAL,
     CONF_VENT_POWER,
-    CONF_VENT_LOWEST,
     CONF_VENT_SAVE_MODE,
     DEFAULT_VENT_AUTO,
     DEFAULT_VENT_MANUAL,
@@ -72,6 +71,8 @@ _LOGGER = logging.getLogger(__name__)
 
 RUNNING_HVAC = ["heat", "heat_cool", "cool", "dry", "fan_only", "auto"]
 RESTORABLE_HVAC = [*RUNNING_HVAC, "off"]
+HEAT_START_S = 20.0  # a heat pump gets this long to start up after it is reachable again
+HEAT_RESTORE_MAX_S = 600.0  # after this, put the settings back anyway
 BAD = (STATE_UNAVAILABLE, STATE_UNKNOWN, None)
 
 
@@ -275,6 +276,9 @@ class HeatPart(Part):
                 w += power or 0.0
             units.append(
                 {
+                    # The unit's own entity ids are kept with the saved state, so it is put back right even if the
+                    # settings change (or a unit is removed) while the mode is on.
+                    "id": c, "sup": sup, "av": u.get(HP_AVAILABLE),
                     "c": mode,
                     # When the house was pre-heated, the set point to go back to is the one from before that.
                     "t": self.engine.preheat_original(c, st.attributes.get("temperature")) if st else None,
@@ -284,67 +288,94 @@ class HeatPart(Part):
             )
         saved = {"extra": extra, "u": units, "w": round(w, 1), "wd": round(wd, 1)}
         await self._off([e for e, s in extra.items() if s == STATE_ON])
-        running = [u[HP_CLIMATE] for u in self.units() if self.state(u[HP_CLIMATE]) not in ("off", *BAD)]
+        await self._switch_off(units)
+        return saved
+
+    async def _switch_off(self, rows: list[dict[str, Any]]) -> None:
+        running = [r["id"] for r in rows if self.state(r["id"]) not in ("off", *BAD)]
         if running:
             await self.engine.call("climate", "set_hvac_mode", {"entity_id": running, "hvac_mode": "off"})
-            if any(u.get(HP_SUPPLY) for u in self.units()):
+            if any(r.get("sup") for r in rows):
                 await self.engine.sleep(10)
-        await self._off([u[HP_SUPPLY] for u in self.units() if u.get(HP_SUPPLY) and self.state(u[HP_SUPPLY]) == STATE_ON])
-        return saved
+        await self._off([r["sup"] for r in rows if r.get("sup") and r.get("q") == STATE_ON and self.state(r["sup"]) == STATE_ON])
+
+    def _rows(self, saved: dict[str, Any]) -> list[dict[str, Any]]:
+        """Saved rows with their entity ids (older saves only had the position in the settings)."""
+        out = []
+        units = self.units()
+        for i, r in enumerate(saved.get("u", [])):
+            if r.get("id"):
+                out.append(r)
+            elif i < len(units):
+                u = units[i]
+                out.append({**r, "id": u[HP_CLIMATE], "sup": u.get(HP_SUPPLY), "av": u.get(HP_AVAILABLE)})
+        return out
 
     async def keep(self, ctx, saved):
+        rows = self._rows(saved)
+        if saved.get("rs"):
+            # The period started again while the units were being switched back on: off again (nothing is
+            # saved again – the saved state is still the one from before the mode).
+            await self._switch_off(rows)
+            return {k: v for k, v in saved.items() if k != "rs"}
         # Keep the supply off (a smart plug may switch itself on after a power cut). Only on the periodic run.
         if ctx.get("periodic"):
-            again = [
-                u[HP_SUPPLY]
-                for u, s in zip(self.units(), saved.get("u", []))
-                if u.get(HP_SUPPLY) and s.get("q") == STATE_ON and self.state(u[HP_SUPPLY]) == STATE_ON
-            ]
-            await self._off(again)
+            await self._off([r["sup"] for r in rows if r.get("sup") and r.get("q") == STATE_ON and self.state(r["sup"]) == STATE_ON])
         return saved
 
+    def _reachable(self, r: dict[str, Any]) -> bool:
+        if r.get("av"):
+            return self.state(r["av"]) == STATE_ON
+        return self.state(r["id"]) not in BAD
+
     async def restore(self, ctx, saved):
-        units = self.units()
-        rows = saved.get("u", [])
-        back = [u for u, s in zip(units, rows) if u.get(HP_SUPPLY) and s.get("q") == STATE_ON and self.state(u[HP_SUPPLY]) != STATE_ON]
-        if back:
-            await self._on([u[HP_SUPPLY] for u in back])
-            await self._wait_available(back, 300)
-            await self.engine.sleep(20)
-        for u, s in zip(units, rows):
-            c = u[HP_CLIMATE]
+        """Step by step, never waiting inside the run: 1) the supply switches on, 2) each unit gets its mode,
+        set point and flags back once it is reachable again (and has had 20 s to start up), or after 10 minutes
+        at the latest, 3) the extra helpers. Returns the remaining work (the engine calls again) or None."""
+        rows = self._rows(saved)
+        now = time.time()
+        rs = saved.get("rs")
+        if rs is None:
+            back = [r for r in rows if r.get("sup") and r.get("q") == STATE_ON and self.state(r["sup"]) != STATE_ON]
+            await self._on([r["sup"] for r in back])
+            rs = {"t0": now, "todo": [r["id"] for r in rows], "seen": {}, "sup": [r["id"] for r in back]}
+        rs = {**rs, "seen": dict(rs.get("seen", {})), "todo": list(rs.get("todo", []))}
+        dry = self.engine.simulating
+        late = now - float(rs.get("t0", now)) >= HEAT_RESTORE_MAX_S
+        for r in rows:
+            c = r["id"]
+            if c not in rs["todo"]:
+                continue
+            if not dry and not late:
+                if not self._reachable(r):
+                    rs["seen"].pop(c, None)
+                    continue
+                first = rs["seen"].setdefault(c, now)
+                if c in rs.get("sup", []) and now - first < HEAT_START_S:
+                    continue
+            if late and not self._reachable(r):
+                _LOGGER.warning("Sparetilstand: %s still not reachable after %s s; restoring anyway", c, HEAT_RESTORE_MAX_S)
             st = self.hass.states.get(c)
-            t = s.get("t")
+            t = r.get("t")
             if isinstance(t, (int, float)) and st is not None and st.attributes.get("temperature") != t:
                 await self.engine.call("climate", "set_temperature", {"entity_id": c, "temperature": t})
-            mode = s.get("c")
+            mode = r.get("c")
             if mode in RESTORABLE_HVAC and self.state(c) != mode:
                 await self.engine.call("climate", "set_hvac_mode", {"entity_id": c, "hvac_mode": mode})
-            for flag, val in s.get("fl", {}).items():
+            for flag, val in r.get("fl", {}).items():
                 if val in ("on", "off") and self.state(flag) != val:
                     await self.engine.call("homeassistant", f"turn_{val}", {"entity_id": flag})
+            rs["todo"].remove(c)
+        if rs["todo"]:
+            self.engine.run_later(HEAT_START_S + 5)
+            return {**saved, "rs": rs}
         extra = saved.get("extra", {})
         await self._on([e for e, s in extra.items() if s == STATE_ON and self.state(e) != STATE_ON])
-
-    async def _wait_available(self, units: list[dict[str, Any]], timeout: float) -> None:
-        if self.engine.dry_run:
-            return
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            waiting = []
-            for u in units:
-                ent = u.get(HP_AVAILABLE)
-                if ent:
-                    if self.state(ent) != STATE_ON:
-                        waiting.append(ent)
-                elif self.state(u[HP_CLIMATE]) in BAD:
-                    waiting.append(u[HP_CLIMATE])
-            if not waiting:
-                return
-            await asyncio.sleep(5)
-        _LOGGER.warning("Sparetilstand: heat pumps still not reachable after %s s; restoring anyway", timeout)
+        return None
 
     def watts(self, saved):
+        if saved.get("rs"):
+            return 0.0, 0.0
         w = _f(saved.get("w"), 0.0) or 0.0
         wd = _f(saved.get("wd"), 0.0) or 0.0
         return w + wd, wd
@@ -419,18 +450,28 @@ class VentPart(Part):
     def lowest_mode(self) -> bool:
         return self.opts.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST
 
-    def _read(self) -> dict[str, Any]:
+    def _ids(self, saved: dict[str, Any] | None = None) -> dict[str, str | None]:
+        """The unit's entities: from the saved state when there is one (so it is put back right even if the
+        settings change while the mode is on), else from the settings."""
+        if saved and isinstance(saved.get("ids"), dict):
+            return saved["ids"]
         o = self.opts
-        mini = self.num(o.get(CONF_VENT_MIN), None) if o.get(CONF_VENT_MIN) else None
+        return {"mode": o.get(CONF_VENT_MODE), "n": o.get(CONF_VENT_NORMAL), "x": o.get(CONF_VENT_MAX),
+                "mi": o.get(CONF_VENT_MIN), "l": o.get(CONF_VENT_LEVEL)}
+
+    def _read(self, ids: dict[str, str | None] | None = None) -> dict[str, Any]:
+        o = self.opts
+        ids = ids or self._ids()
+        mini = self.num(ids.get("mi"), None) if ids.get("mi") else None
         if mini is None:
             mini = _f(o.get(CONF_VENT_MIN_VALUE), 1.0)
         return {
-            "mode": self.state(o.get(CONF_VENT_MODE)) if o.get(CONF_VENT_MODE) else "manual",
+            "mode": self.state(ids.get("mode")) if ids.get("mode") else "manual",
             "mini": int(mini or 1),
-            "norm": int(self.num(o.get(CONF_VENT_NORMAL), 0) or 0) if o.get(CONF_VENT_NORMAL) else 0,
-            "maks": int(self.num(o.get(CONF_VENT_MAX), 0) or 0) if o.get(CONF_VENT_MAX) else 0,
-            "mi": int(self.num(o.get(CONF_VENT_MIN), 0) or 0) if o.get(CONF_VENT_MIN) else 0,
-            "trin": int(self.num(o.get(CONF_VENT_LEVEL), 0) or 0) if o.get(CONF_VENT_LEVEL) else 0,
+            "norm": int(self.num(ids.get("n"), 0) or 0) if ids.get("n") else 0,
+            "maks": int(self.num(ids.get("x"), 0) or 0) if ids.get("x") else 0,
+            "mi": int(self.num(ids.get("mi"), 0) or 0) if ids.get("mi") else 0,
+            "trin": int(self.num(ids.get("l"), 0) or 0) if ids.get("l") else 0,
         }
 
     def _auto_modes(self) -> list[str]:
@@ -463,8 +504,7 @@ class VentPart(Part):
             int(saved.get("esc", ESC_SAVE)), str(saved.get("why", "")), float(saved.get("esc_t", 0)), time.time(),
         )
 
-    async def _set_level(self, value: int) -> None:
-        ent = self.opts[CONF_VENT_LEVEL]
+    async def _set_level(self, ent: str, value: int) -> None:
         if ent.startswith("select."):
             await self.engine.call("select", "select_option", {"entity_id": ent, "option": str(value)})
         else:
@@ -476,10 +516,10 @@ class VentPart(Part):
     async def _write(self, saved: dict[str, Any], t: dict[str, int]) -> None:
         """Set the auto levels in a safe order, so the unit never sees min > max (some units then reset both):
         going up: max, normal, min; going down: min, normal, max."""
-        o = self.opts
-        r = self._read()
+        ids = self._ids(saved)
+        r = self._read(ids)
         if saved.get("m") in self._auto_modes():
-            ne, xe, me = o.get(CONF_VENT_NORMAL), o.get(CONF_VENT_MAX), o.get(CONF_VENT_MIN)
+            ne, xe, me = ids.get("n"), ids.get("x"), ids.get("mi")
             if xe and t["x"] and t["x"] > r["maks"]:
                 await self._set_num(xe, t["x"])
             if me and t["mi"] and t["mi"] < r["mi"]:
@@ -490,8 +530,8 @@ class VentPart(Part):
                 await self._set_num(me, t["mi"])
             if xe and t["x"] and t["x"] < r["maks"]:
                 await self._set_num(xe, t["x"])
-        elif o.get(CONF_VENT_LEVEL) and saved.get("m") == r["mode"] and t["l"] > 0 and t["l"] != r["trin"]:
-            await self._set_level(t["l"])
+        elif ids.get("l") and saved.get("m") == r["mode"] and t["l"] > 0 and t["l"] != r["trin"]:
+            await self._set_level(ids["l"], t["l"])
 
     async def apply(self, ctx):
         o = self.opts
@@ -504,6 +544,7 @@ class VentPart(Part):
         if not is_auto and not (is_manual and trin > 0):
             return None
         saved = {
+            "ids": self._ids(),
             "m": mode, "n": norm, "x": maks, "l": trin, "mi": r["mi"], "mini": r["mini"],
             "w": self.num(o.get(CONF_VENT_POWER), 0.0) if o.get(CONF_VENT_POWER) else 0.0,
             "esc": ESC_SAVE, "why": "", "esc_t": 0.0,
@@ -641,40 +682,284 @@ class ExhaustPart(Part):
             return True
         return any(self.state(e) == STATE_ON for e in o.get(CONF_EXHAUST_KEEP, []))
 
-    async def _pause(self) -> None:
-        o = self.opts
-        if o.get(CONF_EXHAUST_AUTO):
-            await self._off([o[CONF_EXHAUST_AUTO]])
-        if o.get(CONF_EXHAUST_SWITCH):
-            await self._off([o[CONF_EXHAUST_SWITCH]])
+    async def _pause(self, saved: dict[str, Any]) -> None:
+        await self._off([e for e in (saved.get("auto_id"), saved.get("sw_id")) if e])
 
     def _auto_state(self) -> str | None:
         o = self.opts
         return self.state(o[CONF_EXHAUST_AUTO]) if o.get(CONF_EXHAUST_AUTO) else STATE_ON
 
+    async def _resume(self, saved: dict[str, Any]) -> None:
+        """Back as before the pause: the automation helper on (if it was), and the fan itself on if it was on."""
+        if saved.get("ga") == STATE_ON and saved.get("auto_id"):
+            await self._on([saved["auto_id"]])
+        if saved.get("gs") == STATE_ON and saved.get("sw_id") and self.state(saved["sw_id"]) != STATE_ON:
+            await self._on([saved["sw_id"]])
+
     async def apply(self, ctx):
+        o = self.opts
         ga = self._auto_state()
-        gp = ga == STATE_ON and not self.needed()
-        if gp:
-            await self._pause()
-        return {"ga": ga, "gp": gp}
+        saved = {"ga": ga, "auto_id": o.get(CONF_EXHAUST_AUTO), "sw_id": o.get(CONF_EXHAUST_SWITCH),
+                 "gs": self.state(o.get(CONF_EXHAUST_SWITCH)) if o.get(CONF_EXHAUST_SWITCH) else None}
+        saved["gp"] = ga == STATE_ON and not self.needed()
+        if saved["gp"]:
+            await self._pause(saved)
+        return saved
 
     async def keep(self, ctx, saved):
-        o = self.opts
+        saved = {"auto_id": self.opts.get(CONF_EXHAUST_AUTO), "sw_id": self.opts.get(CONF_EXHAUST_SWITCH), **saved}
         need = self.needed()
         if saved.get("gp") and need:
-            if saved.get("ga") == STATE_ON and o.get(CONF_EXHAUST_AUTO):
-                await self._on([o[CONF_EXHAUST_AUTO]])
+            # Safety first: running again at once – the automation back on, and the fan itself on (an automation
+            # that is switched back on does not notice a CO2 limit that was crossed while it was off).
+            if saved.get("ga") == STATE_ON and saved.get("auto_id"):
+                await self._on([saved["auto_id"]])
+            if saved.get("sw_id") and self.state(saved["sw_id"]) != STATE_ON:
+                await self._on([saved["sw_id"]])
             return dict(saved, gp=False)
         if not saved.get("gp") and saved.get("ga") == STATE_ON and not need and self._auto_state() == STATE_ON:
-            await self._pause()
+            await self._pause(saved)
             return dict(saved, gp=True)
         return saved
 
     async def restore(self, ctx, saved):
-        o = self.opts
-        if saved.get("gp") and saved.get("ga") == STATE_ON and o.get(CONF_EXHAUST_AUTO):
-            await self._on([o[CONF_EXHAUST_AUTO]])
+        saved = {"auto_id": self.opts.get(CONF_EXHAUST_AUTO), "sw_id": self.opts.get(CONF_EXHAUST_SWITCH), **saved}
+        if saved.get("gp"):
+            await self._resume(saved)
+        # Not paused (safety made it run): left running, its own automation takes over again.
+
+
+# ---------------------------------------------------------------------------------------------- custom parts
+SWITCH_LIKE = ("switch", "input_boolean", "automation")
+CUSTOM_DOMAINS = [*SWITCH_LIKE, "light", "fan", "select", "input_select", "number", "input_number", "climate"]
+CUSTOM_HOLD_S = 300.0  # after "in use" ends, wait this long before saving again
+CUSTOM_RESTORE_MAX_S = 6 * 3600.0  # keep trying to put back an unavailable entity this long
+
+
+def custom_value_text(domain: str, value: Any, unit: str | None = None) -> str:
+    """What a custom part does, in plain Danish (shown on the card)."""
+    v = str(value)
+    if v == "off":
+        return "Slukkes"
+    if v == "on":
+        return "Tændes"
+    num = _f(v, None)
+    if domain == "light" and num is not None:
+        return f"Dæmpes til {round(num)} %"
+    if domain == "fan" and num is not None:
+        return f"Kører {round(num)} %"
+    if domain == "climate" and num is not None:
+        return f"Sættes til {v.replace('.', ',')} °C"
+    if num is not None:
+        return f"Sættes til {v.replace('.', ',')}{(' ' + unit) if unit else ''}"
+    return f"Sættes til {v}"
+
+
+def custom_value_error(domain: str, value: Any, st: Any) -> str | None:
+    """None when the value fits the entity, else an error key (shown in the options flow)."""
+    v = str(value if value is not None else "").strip()
+    if not v:
+        return "value_missing"
+    num = _f(v, None)
+    attrs = st.attributes if st is not None else {}
+    if domain in SWITCH_LIKE:
+        return None if v in ("on", "off") else "value_on_off"
+    if domain == "light":
+        return None if v in ("on", "off") or (num is not None and 1 <= num <= 100) else "value_light"
+    if domain == "fan":
+        return None if v in ("on", "off") or (num is not None and 0 <= num <= 100) else "value_fan"
+    if domain in ("select", "input_select"):
+        opts = attrs.get("options") or []
+        return None if not opts or v in opts else "value_option"
+    if domain in ("number", "input_number"):
+        if num is None:
+            return "value_number"
+        lo, hi = _f(attrs.get("min"), None), _f(attrs.get("max"), None)
+        return "value_range" if (lo is not None and num < lo) or (hi is not None and num > hi) else None
+    if domain == "climate":
+        modes = attrs.get("hvac_modes") or []
+        if num is not None:
+            lo, hi = _f(attrs.get("min_temp"), None), _f(attrs.get("max_temp"), None)
+            return "value_range" if (lo is not None and num < lo) or (hi is not None and num > hi) else None
+        return None if v == "off" or not modes or v in modes else "value_mode"
+    return "value_domain"
+
+
+class CustomPart(Part):
+    """Any switch/light/fan/select/number/climate entity: set to "the value while saving", and put back exactly
+    as it was afterwards. Optional "in use" guard: it waits while the entity/sensor says it is in use, and if it
+    gets used while saving, it is put back until it has been free for 5 minutes. Everything needed to put it back
+    is kept with the saved state, so it is restored even if the part is deleted while the mode is on."""
+
+    def __init__(self, engine: Engine, cfg: dict[str, Any]) -> None:
+        super().__init__(engine)
+        self.cfg = dict(cfg)
+        self.key = f"custom_{cfg.get('id')}"
+        self.waiting = False
+
+    @property
+    def entity(self) -> str:
+        return str(self.cfg.get("entity") or "")
+
+    @property
+    def domain(self) -> str:
+        return self.entity.split(".", 1)[0]
+
+    def configured(self) -> bool:
+        return bool(self.entity) and self.domain in CUSTOM_DOMAINS
+
+    def levels(self) -> list[str]:
+        lv = self.cfg.get("levels")
+        return list(lv) if isinstance(lv, list) and lv else ["Let", "Mellem", "Fuld"]
+
+    def entities(self) -> list[str]:
+        return [e for e in (self.entity, self.cfg.get("busy_entity")) if e]
+
+    def busy(self) -> bool:
+        b = self.cfg.get("busy_entity")
+        if not b:
+            return False
+        st = self.state(b)
+        states = [str(x).strip() for x in self.cfg.get("busy_states") or [] if str(x).strip()]
+        if states and st in states:
+            return True
+        above = _f(self.cfg.get("busy_above"), None)
+        v = self.num(b, None)
+        return above is not None and v is not None and v >= above
+
+    def snapshot(self) -> dict[str, Any] | None:
+        st = self.hass.states.get(self.entity)
+        if st is None or st.state in BAD:
+            return None
+        if self.domain == "light":
+            return {"s": st.state, "b": st.attributes.get("brightness")}
+        if self.domain == "fan":
+            return {"s": st.state, "pct": st.attributes.get("percentage")}
+        if self.domain == "climate":
+            return {"s": st.state, "t": st.attributes.get("temperature")}
+        return {"s": st.state}
+
+    async def _set(self, value: Any) -> None:
+        e, dom, v = self.entity, self.domain, str(value)
+        cur = self.hass.states.get(e)
+        num = _f(v, None)
+        call = self.engine.call
+        if dom in SWITCH_LIKE:
+            if self.state(e) != v:
+                await call("homeassistant", f"turn_{v}", {"entity_id": e})
+        elif dom == "light":
+            if v == "off":
+                if self.state(e) != "off":
+                    await call("light", "turn_off", {"entity_id": e})
+            elif v == "on":
+                if self.state(e) != STATE_ON:
+                    await call("light", "turn_on", {"entity_id": e})
+            elif num is not None:
+                await call("light", "turn_on", {"entity_id": e, "brightness_pct": round(num)})
+        elif dom == "fan":
+            if v in ("on", "off"):
+                if self.state(e) != v:
+                    await call("fan", f"turn_{v}", {"entity_id": e})
+            elif num is not None:
+                await call("fan", "set_percentage", {"entity_id": e, "percentage": round(num)})
+        elif dom in ("select", "input_select"):
+            if self.state(e) != v:
+                await call(dom, "select_option", {"entity_id": e, "option": v})
+        elif dom in ("number", "input_number"):
+            if num is not None and self.num(e, None) != num:
+                await call(dom, "set_value", {"entity_id": e, "value": num})
+        elif dom == "climate":
+            if num is not None:
+                if cur is None or _f(cur.attributes.get("temperature"), None) != num:
+                    await call("climate", "set_temperature", {"entity_id": e, "temperature": num})
+            elif self.state(e) != v:
+                await call("climate", "set_hvac_mode", {"entity_id": e, "hvac_mode": v})
+
+    async def _put_back(self, prev: dict[str, Any]) -> None:
+        e, dom = self.entity, self.domain
+        st = self.hass.states.get(e)
+        s = prev.get("s")
+        call = self.engine.call
+        if dom == "light":
+            if s == "off":
+                if self.state(e) != "off":
+                    await call("light", "turn_off", {"entity_id": e})
+            elif s == STATE_ON:
+                b = prev.get("b")
+                if isinstance(b, (int, float)) and (st is None or st.attributes.get("brightness") != b or st.state != STATE_ON):
+                    await call("light", "turn_on", {"entity_id": e, "brightness": b})
+                elif self.state(e) != STATE_ON:
+                    await call("light", "turn_on", {"entity_id": e})
+        elif dom == "fan":
+            if s == "off":
+                if self.state(e) != "off":
+                    await call("fan", "turn_off", {"entity_id": e})
+            elif s == STATE_ON:
+                pct = prev.get("pct")
+                if isinstance(pct, (int, float)) and (st is None or st.attributes.get("percentage") != pct):
+                    await call("fan", "set_percentage", {"entity_id": e, "percentage": pct})
+                elif self.state(e) != STATE_ON:
+                    await call("fan", "turn_on", {"entity_id": e})
+        elif dom == "climate":
+            t = prev.get("t")
+            if isinstance(t, (int, float)) and st is not None and st.attributes.get("temperature") != t:
+                await call("climate", "set_temperature", {"entity_id": e, "temperature": t})
+            if s in RESTORABLE_HVAC and self.state(e) != s:
+                await call("climate", "set_hvac_mode", {"entity_id": e, "hvac_mode": s})
+        elif s is not None:
+            await self._set(s)
+
+    async def apply(self, ctx):
+        if self.busy():
+            self.waiting = True
+            return None
+        self.waiting = False
+        prev = self.snapshot()
+        if prev is None:
+            return None  # unavailable now – try again on the next run
+        await self._set(self.cfg.get("value", "off"))
+        return {"cfg": dict(self.cfg), "prev": prev}
+
+    async def keep(self, ctx, saved):
+        if saved.get("rs"):
+            await self._set(self.cfg.get("value", "off"))
+            return {k: v for k, v in saved.items() if k != "rs"}
+        now = time.time()
+        if saved.get("paused"):
+            if self.busy():
+                return dict(saved, pt=now)
+            if now - float(saved.get("pt") or 0) >= CUSTOM_HOLD_S:
+                await self._set(self.cfg.get("value", "off"))
+                return {k: v for k, v in saved.items() if k not in ("paused", "pt")}
+            return saved
+        if self.busy():
+            await self._put_back(saved.get("prev") or {})
+            return dict(saved, paused=True, pt=now)
+        return saved
+
+    async def restore(self, ctx, saved):
+        if self.snapshot() is None and not ctx.get("now"):
+            rs = saved.get("rs") or {"t0": time.time()}
+            if time.time() - float(rs.get("t0", 0)) < CUSTOM_RESTORE_MAX_S:
+                return {**saved, "rs": rs}  # unavailable: put back when it is reachable again
+            _LOGGER.warning("Sparetilstand: %s was not reachable for %s h; gave up putting it back", self.entity,
+                            round(CUSTOM_RESTORE_MAX_S / 3600))
+            return None
+        if not saved.get("paused"):
+            await self._put_back(saved.get("prev") or {})
+        return None
+
+    def status(self, saved: dict[str, Any] | None, on: bool) -> tuple[str, str]:
+        """(status text, tone) for the card."""
+        if saved:
+            if saved.get("rs"):
+                return "Sættes tilbage, når den svarer igen", "wait"
+            if saved.get("paused"):
+                return "I brug – sat tilbage så længe", "wait"
+            return ("Slukket nu" if str(self.cfg.get("value")) == "off" else "Sparer nu"), "ok"
+        if on and self.waiting:
+            return "Venter – i brug", "wait"
+        return "", ""
 
 
 PART_CLASSES = [LightPart, ScreenPart, DecorPart, HeatPart, VentPart, PlugsPart, ExhaustPart]
