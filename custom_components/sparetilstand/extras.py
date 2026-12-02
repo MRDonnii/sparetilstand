@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from datetime import datetime, timedelta
 from statistics import median
@@ -68,7 +69,12 @@ _LOGGER = logging.getLogger(__name__)
 
 ENERGY_UNITS = {"kWh": 1.0, "Wh": 0.001, "MWh": 1000.0}
 POWER_UNITS = {"W": 1.0, "kW": 1000.0}
-NOT_TOTAL = ("returned", "daily", "daglig", "monthly", "maned", "hourly", "i_dag", "today", "weekly", "yearly", "_dag")
+NOT_TOTAL = ("returned", "daily", "daglig", "monthly", "maned", "hourly", "i_dag", "today", "weekly", "yearly", "_dag", "this_month", "this_week", "this_year")
+# A relay's own consumption (e.g. Powercalc "Device Energy" on a Shelly), not the load it switches.
+SELF_USE = ("device_energy", "device_power", "self_consumption", "self_usage", "selfconsumption")
+SELF_WORDS = {"self", "internal"}
+CHANNEL_ENERGY = {"energy", "energi"}
+
 GROUP_NAMES = {
     PART_LIGHT: "lyset", PART_DECOR: "pynten", PART_SCREEN: "skærmen", PART_HEAT: "varmepumperne",
     PART_VENT: "ventilationen", PART_EXHAUST: "udsugningen", PART_PLUGS: "standby-stikkene",
@@ -87,6 +93,29 @@ def _is_energy(st: Any) -> bool:
         and st.attributes.get("unit_of_measurement") in ENERGY_UNITS
         and st.attributes.get("state_class") in ("total", "total_increasing")
     )
+
+
+def _norm(text: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")
+
+
+def is_self_use(entity_id: str, entry: Any = None) -> bool:
+    """True for a sensor that measures a device's own consumption (the relay itself), not the switched load."""
+    texts = [entity_id]
+    if entry is not None:
+        texts += [entry.unique_id, entry.translation_key, entry.original_name, entry.name]
+    for t in texts:
+        n = _norm(t)
+        if n and (any(x in n for x in SELF_USE) or SELF_WORDS & set(n.split("_"))):
+            return True
+    return False
+
+
+def _channel(uid: Any) -> str:
+    """The channel part of a unique id: "MAC-switch:0-power" -> "MAC-switch:0" (Shelly style)."""
+    uid = str(uid or "")
+    head, sep, tail = uid.rpartition("-")
+    return head if sep and head and re.search(r"power|effekt|energy|energi", tail) else uid
 
 
 def _is_power(st: Any) -> bool:
@@ -115,6 +144,9 @@ class ExtrasMixin:
         self._mach_busy = False
         self._sources: dict[str, dict[str, Any]] = {}
         self._sources_t = 0.0
+        self._meter_use: dict[str, float] = {}
+        self._use_wanted: set[str] = set()
+        self._use_t = 0.0
 
     # ------------------------------------------------------------------ names
     def place_name(self, entity_id: str) -> str:
@@ -138,17 +170,23 @@ class ExtrasMixin:
         Light groups (and Hue zones) are expanded to their members."""
         st = self.hass.states.get(entity_id)
         if entity_id.startswith("sensor."):
-            if _is_energy(st):
+            own = self._self_use(entity_id)
+            if _is_energy(st) and not own:
                 return [(entity_id, "energy")]
-            if _is_power(st):
+            if _is_power(st) or (own and _is_energy(st)):
                 obj = entity_id.split(".", 1)[1]
                 for suf in ("_power", "_effekt", "_current_power"):
-                    if obj.endswith(suf):
-                        guess = f"sensor.{obj[: -len(suf)]}_energy"
-                        if _is_energy(self.hass.states.get(guess)):
+                    if obj.endswith(suf) and not own:
+                        guess = self._energy_guess(obj[: -len(suf)])
+                        if guess:
                             return [(guess, "energy")]
                 dev = self._device_energy(entity_id)
-                return [(dev, "energy")] if dev else [(entity_id, "power")]
+                if dev:
+                    return [(dev, "energy")]
+                if own:  # the relay's own use is no measure of the load: a real power sensor on the device or none
+                    p = self.power_entity(entity_id)
+                    return [(p, "power")] if p and not self._self_use(p) else []
+                return [(entity_id, "power")]
             return []
         members = st.attributes.get("entity_id") if st is not None else None
         if isinstance(members, (list, tuple)) and members and depth < 3:
@@ -159,9 +197,8 @@ class ExtrasMixin:
                     return []  # one lamp without a meter: the group sum would be wrong
                 out += found
             return list(dict.fromkeys(out))
-        obj = entity_id.split(".", 1)[1]
-        guess = f"sensor.{obj}_energy"
-        if _is_energy(self.hass.states.get(guess)):
+        guess = self._energy_guess(entity_id.split(".", 1)[1])
+        if guess:
             return [(guess, "energy")]
         dev = self._device_energy(entity_id)
         if dev:
@@ -169,21 +206,77 @@ class ExtrasMixin:
         p = self.power_entity(entity_id)
         return [(p, "power")] if p else []
 
+    def _self_use(self, entity_id: str) -> bool:
+        return is_self_use(entity_id, er.async_get(self.hass).async_get(entity_id))
+
+    def _energy_guess(self, obj: str) -> str | None:
+        """sensor.<obj>_energy (or the Danish _energi) when it is a real energy total of the load."""
+        for suf in ("_energy", "_energi"):
+            guess = f"sensor.{obj}{suf}"
+            if _is_energy(self.hass.states.get(guess)) and not self._self_use(guess):
+                return guess
+        return None
+
     def _device_energy(self, entity_id: str) -> str | None:
+        """The energy total on the same device that measures the switched load.
+
+        Skips period meters (daily/monthly…), returned energy and the device's own consumption
+        (e.g. Powercalc "Device Energy" on a Shelly relay). Ranks the rest: same channel as entity_id
+        (unique id prefix), then the channel's plain "Energy" sensor. Several equally good ones: the one that used
+        the most in the last 14 days (recorder statistics, read with the baselines). No sensor that looks like the
+        channel energy: the old rule (exactly one *_energy), else none."""
         reg = er.async_get(self.hass)
         ent = reg.async_get(entity_id)
         if not ent or not ent.device_id:
             return None
-        cands = []
+        chan = _channel(ent.unique_id)
+        ranked: list[tuple[tuple[int, int], str]] = []
         for e in er.async_entries_for_device(reg, ent.device_id):
-            if e.domain != "sensor" or any(x in e.entity_id for x in NOT_TOTAL):
+            if e.domain != "sensor" or e.disabled_by or any(x in e.entity_id for x in NOT_TOTAL):
                 continue
-            if _is_energy(self.hass.states.get(e.entity_id)):
-                cands.append(e.entity_id)
-        if len(cands) == 1:
-            return cands[0]
-        named = [c for c in cands if c.endswith("_energy")]
-        return named[0] if len(named) == 1 else None
+            if any(x in _norm(e.translation_key) for x in NOT_TOTAL) or is_self_use(e.entity_id, e):
+                continue
+            if not _is_energy(self.hass.states.get(e.entity_id)):
+                continue
+            uid = str(e.unique_id or "")
+            same = int(bool(chan) and uid != chan and uid.startswith(chan) and _channel(uid) == chan)
+            plain = e.translation_key in (None, "energy") and (
+                ("-" in uid and _norm(uid.rpartition("-")[2]) in CHANNEL_ENERGY)
+                or _norm(e.original_name) in CHANNEL_ENERGY
+            )
+            ranked.append(((same, int(plain)), e.entity_id))
+        if not ranked:
+            return None
+        if len(ranked) == 1:
+            return ranked[0][1]
+        best = max(r for r, _ in ranked)
+        top = sorted(i for r, i in ranked if r == best)
+        if best == (0, 0):  # nothing looks like the channel's energy: keep the old, careful rule
+            named = [i for _, i in ranked if i.endswith("_energy")]
+            return named[0] if len(named) == 1 else None
+        if len(top) == 1:
+            return top[0]
+        self._use_wanted.update(top)
+        known = [i for i in top if i in self._meter_use]
+        if known:
+            return max(known, key=lambda i: (self._meter_use[i], i.endswith(("_energy", "_energi")), -len(i)))
+        return min(top, key=lambda i: (not i.endswith(("_energy", "_energi")), len(i), i))
+
+    async def async_refresh_meter_use(self) -> bool:
+        """kWh used in the last 14 days by candidate meters that tied (used to pick between them).
+        Returns True when something new was read."""
+        want = self._use_wanted - set(self._meter_use) if time.time() - self._use_t < 86400 else set(self._use_wanted)
+        if not want or "recorder" not in self.hass.config.components:
+            return False
+        try:
+            stats = await self._stats(want, timedelta(days=BASELINE_DAYS), "day", {"change"})
+        except Exception:  # noqa: BLE001 - only a tie-break
+            _LOGGER.debug("Sparetilstand: could not read meter use", exc_info=True)
+            return False
+        for i in want:
+            self._meter_use[i] = sum(max(float(r.get("change") or 0), 0.0) for r in stats.get(i, []))
+        self._use_t = time.time()
+        return True
 
     def _row_targets(self) -> list[tuple[str, str, list[str], bool]]:
         """(row id, part key, entities to find meters for, heat pump?) – same ids as parts_list()."""
@@ -280,6 +373,13 @@ class ExtrasMixin:
         if self._base_busy:
             return
         srcs = self.row_sources(fresh=True)
+        if self._use_wanted:
+            self._base_busy = True
+            try:
+                if await self.async_refresh_meter_use():
+                    srcs = self.row_sources(fresh=True)  # a tie between meters may now be settled by their use
+            finally:
+                self._base_busy = False
         key = json.dumps({r: v["ids"] for r, v in srcs.items()}, sort_keys=True)
         if not force and key == self._base_key and time.time() - self._base_t < 3600:
             return
