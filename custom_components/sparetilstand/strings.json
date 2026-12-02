@@ -285,7 +285,7 @@
           "notify_after": "Not before (hour)"
         },
         "data_description": {
-          "notify": "Notify services, e.g. notify.mobile_app_<phone>.",
+          "notify": "Notify services, e.g. notify.mobile_app_phone.",
           "notify_url": "Optional, e.g. a dashboard path.",
           "notify_after": "Prices usually come around 13."
         }
