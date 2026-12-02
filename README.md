@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/MRDonnii/sparetilstand/main/custom_components/sparetilstand/brand/icon.png" alt="Sparetilstand" width="128"></p>
+
 # Sparetilstand
 
 **Dansk** · [English below](#english)
