@@ -5,10 +5,9 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
-
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
 from custom_components.sparetilstand.const import DOMAIN
 
@@ -129,7 +128,8 @@ async def test_let_on_off_exact_restore(hass, calls, monkeypatch):
     # Printer idle -> off at once; console (3 W) not stable for 3 min yet -> waits; tv plug was off -> untouched.
     assert ["switch.printer"] in off
     assert eng.data["saved"]["stik"]["wait"] == ["switch.console*"]
-    assert ["input_boolean.exhaust_auto"] in off
+    # The exhaust pause switches off its automation helper and the fan together.
+    assert ["input_boolean.exhaust_auto", "switch.exhaust_fan"] in off
     # A check seconds later does not count; one a minute later (still at rest) switches it off.
     await eng.async_run(periodic=True)
     assert eng.data["saved"]["stik"]["wait"] == ["switch.console*"]
@@ -184,8 +184,13 @@ async def test_level_up_and_down_stepwise(hass, calls, monkeypatch):
     hass.states.async_set("input_boolean.heat_pump_living_flag", "off")
     hass.states.async_set("climate.heat_pump_living", "off", {"temperature": 22})
 
-    # Down to Let: heat + ventilation restored, decor stays off.
+    # Down to Let: heat + ventilation restored, decor stays off. The heat pump is put back in steps: supply on
+    # first, the settings once it answers and has had 20 s to start.
     await eng.set_option("level", "Let")
+    await eng.async_run()
+    assert eng.data["saved"]["varme"].get("_restoring") is True
+    assert "ventilation" not in eng.data["saved"]
+    eng.data["saved"]["varme"]["rs"]["seen"] = {"climate.heat_pump_living": 1.0}
     await eng.async_run()
     assert "varme" not in eng.data["saved"] and "ventilation" not in eng.data["saved"]
     assert "pynt" in eng.data["saved"]
@@ -232,10 +237,11 @@ async def test_plan_control_and_manual_override(hass, calls, monkeypatch):
     assert eng.data["on"] is False and eng.data["source"] == "manuel_fra"
     assert eng.data["pause_until"] > now.timestamp()
     assert not eng.plan_active()
-    # Manual on again: stays on (manual has priority) and the plan does not turn it off.
+    # Manual on again inside the period: it follows the plan again (so it also ends with the period).
     await eng.set_on(True)
     await eng.async_run()
-    assert eng.data["on"] is True and eng.data["source"] == "manuel"
+    assert eng.data["on"] is True and eng.data["source"] == "plan" and eng.data["pause_until"] == 0
+    assert eng.plan_active()
 
 
 async def test_plan_turns_off_at_end_only_if_plan_turned_on(hass, calls, monkeypatch):

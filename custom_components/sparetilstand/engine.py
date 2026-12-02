@@ -20,18 +20,18 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
-from .extras import ExtrasMixin, default_est, is_self_use
 from .const import (
     ACTION_PREFIX,
-    CONF_VENT_LOWEST,
     CONF_COP,
     CONF_COP_VALUE,
+    CONF_CUSTOM_PARTS,
     CONF_DH_PRICE,
     CONF_DH_PRICE_VALUE,
     CONF_DIM_AREAS,
@@ -53,11 +53,17 @@ from .const import (
     CONF_RESOLUTION,
     CONF_RESOLUTION_ENTITY,
     CONF_TOMORROW_ENTITY,
+    CONF_VENT_BOOST,
+    CONF_VENT_CO2,
+    CONF_VENT_HUM,
+    CONF_VENT_LOWEST,
+    CUSTOM_PREFIX,
     DEFAULT_MATRIX,
     DEFAULT_PLUG_LABEL,
     DEFAULT_PRINTER_IDLE,
     DOMAIN,
     FORBIDDEN_DOMAINS,
+    HP_AVAILABLE,
     HP_CLIMATE,
     HP_NAME,
     LEVEL_AUTO,
@@ -70,6 +76,7 @@ from .const import (
     LIGHT_OFF,
     LIGHT_OPTIONS,
     MATRIX_KEYS,
+    MISSING_GRACE_S,
     NOTIFY_COLOR,
     NOTIFY_ICON,
     NUMBERS,
@@ -80,6 +87,7 @@ from .const import (
     PART_PLUGS,
     PART_SCREEN,
     PART_VENT,
+    PRICE_MISSING_ISSUE_S,
     RES_ENTITY,
     RES_HOUR,
     SIGNAL_UPDATE,
@@ -87,12 +95,14 @@ from .const import (
     SOURCE_MANUAL_OFF,
     SOURCE_PLAN,
     SOURCE_PLAN_END,
+    STATE_DEBOUNCE_S,
     STORAGE_VERSION,
     WHEN_OPTIONS,
     WHEN_OVER,
     WHEN_TOP,
 )
-from .parts import PART_CLASSES, Part
+from .extras import ExtrasMixin, default_est, is_self_use
+from .parts import PART_CLASSES, CustomPart, Part, custom_value_text
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -132,6 +142,10 @@ def default_data() -> dict[str, Any]:
         "machines_on": False,
         "preheat_on": False,
         "preheat": {},
+        # 0.1.0b7: the last prices seen (day-ahead prices do not change), so a price sensor that is briefly
+        # unavailable (or loads late after a restart) does not end or restart a running period.
+        "price_cache": [],
+        "no_price_since": 0.0,
     }
 
 
@@ -162,6 +176,10 @@ class Engine(ExtrasMixin):
         self.store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.data: dict[str, Any] = default_data()
         self.parts: dict[str, Part] = {cls.key: cls(self) for cls in PART_CLASSES}
+        for cfg in self.options.get(CONF_CUSTOM_PARTS) or []:
+            if isinstance(cfg, dict) and cfg.get("id") and cfg.get("entity"):
+                part = CustomPart(self, cfg)
+                self.parts[part.key] = part
         self.slots: list[P.Slot] = []
         self.plan: dict[str, list[dict[str, Any]]] = {"perioder": [], "dyre": []}
         self.dry_log: deque[str] = deque(maxlen=60)
@@ -171,6 +189,13 @@ class Engine(ExtrasMixin):
         self._dim_timer: Any = None
         self._started = False
         self._last_minute = 0.0
+        self._stopping = False
+        self._real_task: asyncio.Task | None = None
+        self._later: Any = None
+        self._prices_live = False
+        self._no_start_logged = False
+        self._start_t = time.time()
+        self._debouncer: Debouncer | None = None
         self._extras_init()
 
     # ------------------------------------------------------------------ persistence
@@ -229,7 +254,12 @@ class Engine(ExtrasMixin):
                 if self.options.get("machines") and time.time() - self._mach_t >= 6 * 3600:
                     self.hass.async_create_task(self.async_refresh_machines())
 
+        async def _state_run() -> None:
+            await self.async_run(reason="state")
+
+        self._debouncer = Debouncer(hass, _LOGGER, cooldown=STATE_DEBOUNCE_S, immediate=True, function=_state_run)
         self._unsubs.append(async_track_time_interval(hass, _tick, timedelta(minutes=1)))
+        self._unsubs.append(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry))
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_action))
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call))
         watch = [e for e in self.watch_entities() if e]
@@ -237,6 +267,12 @@ class Engine(ExtrasMixin):
             self._unsubs.append(async_track_state_change_event(hass, watch, self._on_watched))
 
     async def async_stop(self) -> None:
+        self._stopping = True
+        if self._debouncer:
+            self._debouncer.async_cancel()
+        if self._later:
+            self._later()
+            self._later = None
         for u in self._unsubs:
             try:
                 u()
@@ -246,30 +282,68 @@ class Engine(ExtrasMixin):
         if self._dim_timer:
             self._dim_timer()
             self._dim_timer = None
+        # Let a run that is busy finish first, so what it changed is saved (and can be put back after the restart).
+        try:
+            async with asyncio.timeout(30):
+                await self._lock.acquire()
+            self._lock.release()
+        except TimeoutError:
+            _LOGGER.warning("Sparetilstand: a run was still busy when stopping")
         await self.async_save_now()
 
     def watch_entities(self) -> list[str]:
+        """Entities whose changes should be acted on soon (safety and prices); the rest is read every minute."""
         o = self.options
         out = [o.get(CONF_PRICE_ENTITY), o.get(CONF_TOMORROW_ENTITY), o.get(CONF_RESOLUTION_ENTITY),
-               o.get(CONF_EXHAUST_CO2), *o.get(CONF_PRINTER_STATUS, [])]
+               o.get(CONF_EXHAUST_CO2), *o.get(CONF_PRINTER_STATUS, []), *o.get(CONF_VENT_CO2, []),
+               *o.get(CONF_VENT_HUM, []), *o.get(CONF_VENT_BOOST, [])]
+        out += [u.get(HP_AVAILABLE) or u.get(HP_CLIMATE) for u in o.get(CONF_HEAT_PUMPS, [])]
+        for part in self.parts.values():
+            if isinstance(part, CustomPart):
+                out += part.entities()
         return list(dict.fromkeys(e for e in out if e))
 
     @callback
     def _on_watched(self, event: Event) -> None:
-        self.request_run("state")
+        # Sensors such as CO2 or power can change every few seconds: at most one run per STATE_DEBOUNCE_S.
+        if self._stopping or not self._started or self._debouncer is None:
+            return
+        self.hass.async_create_task(self._debouncer.async_call())
 
     @callback
     def request_run(self, reason: str = "change") -> None:
+        if self._stopping:
+            return
         if not self._started:
             self.compute_plan()
             self.notify_entities()
             return
         self.hass.async_create_task(self.async_run(reason=reason))
 
+    @callback
+    def run_later(self, seconds: float) -> None:
+        """One extra run after this many seconds (e.g. to finish putting back a heat pump)."""
+        if self._later or self._stopping:
+            return
+
+        @callback
+        def _go(_now: Any) -> None:
+            self._later = None
+            self.request_run("later")
+
+        self._later = async_call_later(self.hass, seconds, _go)
+
     # ------------------------------------------------------------------ helpers
     @property
     def dry_run(self) -> bool:
         return bool(self.data.get("dry_run"))
+
+    @property
+    def simulating(self) -> bool:
+        """True when calls are only written down (dry run). A change that was made for real is put back for real,
+        also in dry run: only the task doing that is let through (other tasks, timers and automations that this
+        task's changes set off are never), so it cannot leak."""
+        return self.dry_run and (self._real_task is None or asyncio.current_task() is not self._real_task)
 
     def number(self, key: str) -> float:
         try:
@@ -290,7 +364,7 @@ class Engine(ExtrasMixin):
         if not ids_l and "entity_id" in data:
             return
         text = f"{domain}.{service} {json.dumps(data, ensure_ascii=False, default=str)}"
-        if self.dry_run:
+        if self.simulating:
             self.log(f"(prøvekørsel) ville kalde {text}")
             _LOGGER.info("Sparetilstand dry run: would call %s", text)
             return
@@ -389,6 +463,24 @@ class Engine(ExtrasMixin):
                     if key in attrs:
                         lists.append(P.parse_price_list(attrs.get(key)))
         slots = P.merge_slots(*lists)
+        now = time.time()
+        if slots:
+            self._prices_live = True
+            keep = [[x.s, x.e, x.p] for x in slots if x.e > now - 3600][:500]
+            if keep != self.data.get("price_cache"):
+                self.data["price_cache"] = keep
+            self.data["no_price_since"] = 0.0
+        else:
+            self._prices_live = False
+            if not self.data.get("no_price_since"):
+                self.data["no_price_since"] = now
+            cache = []
+            for x in self.data.get("price_cache") or []:
+                try:
+                    cache.append(P.Slot(float(x[0]), float(x[1]), float(x[2])))
+                except (TypeError, ValueError, IndexError):
+                    continue
+            slots = [x for x in cache if x.e > now - 3600]
         res = o.get(CONF_RESOLUTION)
         hour = res == RES_HOUR
         if res == RES_ENTITY and o.get(CONF_RESOLUTION_ENTITY):
@@ -411,6 +503,9 @@ class Engine(ExtrasMixin):
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Sparetilstand: could not compute the plan")
             self.plan = {"perioder": [], "dyre": []}
+
+    def prices_live(self) -> bool:
+        return self._prices_live
 
     def price_now(self) -> float:
         p = P.price_at(self.slots, time.time())
@@ -468,7 +563,12 @@ class Engine(ExtrasMixin):
         if bool(d["on"]) == on:
             return
         if source == SOURCE_MANUAL:
-            if on:
+            if on and self.current_block() is not None:
+                # Switched on again inside a planned period (after pausing it): it follows the plan again, so it
+                # also ends by itself when the period ends.
+                d["source"] = SOURCE_PLAN
+                d["pause_until"] = 0.0
+            elif on:
                 d["source"] = SOURCE_MANUAL
             else:
                 d["source"] = SOURCE_MANUAL_OFF
@@ -528,12 +628,7 @@ class Engine(ExtrasMixin):
             if dry == self.dry_run:
                 return
             if dry:
-                # Going to dry run: put back what was really changed first.
-                for key in reversed(PART_ORDER):
-                    saved = d["saved"].get(key)
-                    if saved and not saved.get("_dry"):
-                        await self.parts[key].restore(self._ctx(), saved)
-                        d["saved"].pop(key, None)
+                # Going to dry run: what was really changed is put back (for real) by the next run.
                 d["dry_run"] = True
                 self.log("Prøvekørsel slået til")
             else:
@@ -571,6 +666,23 @@ class Engine(ExtrasMixin):
         act, _, day = rest.partition("_")
         self.hass.async_create_task(self.answer(act, day or None))
 
+    # ------------------------------------------------------------------ parts
+    def part_order(self) -> list[str]:
+        """Built-in parts, then the custom parts, then anything still saved whose part is gone (it is put back)."""
+        keys = [*PART_ORDER, *(k for k in self.parts if k.startswith(CUSTOM_PREFIX))]
+        return keys + [k for k in self.data["saved"] if k not in keys]
+
+    def part(self, key: str) -> Part | None:
+        if key in self.parts:
+            return self.parts[key]
+        saved = self.data["saved"].get(key) or {}
+        if key.startswith(CUSTOM_PREFIX) and isinstance(saved.get("cfg"), dict):
+            return CustomPart(self, saved["cfg"])  # deleted while on: still put back from what was saved
+        return None
+
+    def custom_parts(self) -> list[CustomPart]:
+        return [p for p in self.parts.values() if isinstance(p, CustomPart)]
+
     # ------------------------------------------------------------------ main run
     def _ctx(self, periodic: bool = False) -> dict[str, Any]:
         return {"light": self.data["light"], "periodic": periodic, "level": self.data.get("active_level")}
@@ -597,7 +709,13 @@ class Engine(ExtrasMixin):
 
         # 1. Plan control (manual has priority: a manual off inside a period pauses the rest of it).
         active = self.plan_active()
-        if active and not d["on"]:
+        if active and not d["on"] and not self._prices_live:
+            # Never start from remembered prices: only a running period may continue on them.
+            if not self._no_start_logged:
+                self.log("Ingen elpriser fra prissensoren lige nu – planen starter ikke")
+                self._no_start_logged = True
+        elif active and not d["on"]:
+            self._no_start_logged = False
             d["source"] = SOURCE_PLAN
             d["on"] = True
             d["light_since"] = time.time()
@@ -630,32 +748,26 @@ class Engine(ExtrasMixin):
         for k, part in MATRIX_KEYS.items():
             wanted[part] = on and bool(row.get(k))
         wanted[PART_VENT] = wanted[PART_VENT] and self.expensive_now()
+        for cp in self.custom_parts():
+            wanted[cp.key] = on and level in cp.levels()
 
         # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
         ctx = self._ctx(periodic)
-        order = PART_ORDER
-        for key in order:
-            part = self.parts[key]
+        for key in self.part_order():
+            part = self.part(key)
             saved = d["saved"].get(key)
-            want = wanted.get(key, False) and part.configured()
-            if want and saved is None:
-                new = await part.apply(ctx)
-                if new is not None:
-                    new["_dry"] = self.dry_run
-                    new["_t"] = time.time()
-                    d["saved"][key] = new
-                    self.log(f"Del slået til: {key}")
-            elif want and saved is not None:
-                new = await part.keep(ctx, saved)
-                if new is not saved:
-                    d["saved"][key] = new
-            elif not want and saved is not None:
-                if saved.get("_dry") and not self.dry_run:
+            if part is None:
+                if saved is not None:
+                    _LOGGER.warning("Sparetilstand: cannot put back %s (unknown part)", key)
                     d["saved"].pop(key, None)
-                    continue
-                await part.restore(ctx, saved)
-                d["saved"].pop(key, None)
-                self.log(f"Del sat tilbage: {key}")
+                continue
+            want = wanted.get(key, False) and part.configured()
+            if saved is not None and self.dry_run and not saved.get("_dry"):
+                want = False  # a real change is never kept in dry run: it is put back (for real) first
+            try:
+                await self._step(key, part, saved, want, ctx)
+            except Exception:  # noqa: BLE001 - one part must never stop the others
+                _LOGGER.exception("Sparetilstand: part %s failed", key)
             self.save()
 
         # 5. Light profiles, dimming, pre-heating, day report, notification, repairs.
@@ -669,6 +781,42 @@ class Engine(ExtrasMixin):
         await self._maybe_notify()
         self._check_repairs()
         self.save()
+
+    async def _step(self, key: str, part: Part, saved: dict[str, Any] | None, want: bool, ctx: dict[str, Any]) -> None:
+        d = self.data
+        if want and saved is None:
+            new = await part.apply(ctx)
+            if new is not None:
+                new["_dry"] = self.dry_run
+                new["_t"] = time.time()
+                d["saved"][key] = new
+                self.log(f"Del slået til: {key}")
+        elif want and saved is not None:
+            if saved.get("_restoring"):
+                saved = {k: v for k, v in saved.items() if k != "_restoring"}
+                d["saved"][key] = saved
+                self.log(f"Del slået til igen: {key}")
+            new = await part.keep(ctx, saved)
+            if new is not saved:
+                d["saved"][key] = new
+        elif not want and saved is not None:
+            if saved.get("_dry") and not self.dry_run:
+                d["saved"].pop(key, None)
+                return
+            prev = self._real_task
+            self._real_task = None if saved.get("_dry") else asyncio.current_task()
+            try:
+                left = await part.restore(ctx, saved)
+            finally:
+                self._real_task = prev
+            if left:
+                d["saved"][key] = {**left, "_restoring": True, "_dry": saved.get("_dry", False), "_t": saved.get("_t")}
+            else:
+                d["saved"].pop(key, None)
+                self.log(f"Del sat tilbage: {key}")
+
+    def restoring(self) -> bool:
+        return any(v.get("_restoring") for v in self.data["saved"].values())
 
     # ------------------------------------------------------------------ dimming (lights "Svagt")
     @callback
@@ -775,9 +923,10 @@ class Engine(ExtrasMixin):
     def saved_watts(self) -> tuple[float, float]:
         w = wd = 0.0
         for key, saved in self.data["saved"].items():
-            if saved.get("_dry") or key not in self.parts:
+            part = self.part(key)
+            if saved.get("_dry") or saved.get("_restoring") or part is None:
                 continue
-            a, b = self.parts[key].watts(saved)
+            a, b = part.watts(saved)
             w += a
             wd += b
         return round(w, 1), round(wd, 1)
@@ -893,17 +1042,62 @@ class Engine(ExtrasMixin):
         out += self.extra_entities()
         return [e for e in dict.fromkeys(out) if e]
 
-    def _check_repairs(self) -> None:
+    def missing_entities(self) -> list[str]:
         reg = er.async_get(self.hass)
-        missing = [e for e in self.configured_entities() if self.hass.states.get(e) is None and reg.async_get(e) is None]
+        return [e for e in self.configured_entities() if self.hass.states.get(e) is None and reg.async_get(e) is None]
+
+    def _check_repairs(self) -> None:
+        now = time.time()
+        # Entities that are gone (deleted or renamed outside HA's registry). Only after a grace time: after a
+        # restart some integrations load later than this one.
+        missing = self.missing_entities() if now - self._start_t >= MISSING_GRACE_S else []
         issue = f"missing_entities_{self.entry.entry_id}"
         if missing:
             ir.async_create_issue(
-                self.hass, DOMAIN, issue, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                self.hass, DOMAIN, issue, is_fixable=True, is_persistent=False, severity=ir.IssueSeverity.WARNING,
                 translation_key="missing_entities", translation_placeholders={"entities": ", ".join(missing)},
+                data={"entry_id": self.entry.entry_id, "entities": missing},
             )
         else:
             ir.async_delete_issue(self.hass, DOMAIN, issue)
+        # No prices for a while: the plan cannot start (and a running period ends at its planned end).
+        since = float(self.data.get("no_price_since") or 0)
+        issue = f"no_prices_{self.entry.entry_id}"
+        if since and now - since >= PRICE_MISSING_ISSUE_S:
+            ir.async_create_issue(
+                self.hass, DOMAIN, issue, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                translation_key="no_prices",
+                translation_placeholders={"entity": str(self.options.get(CONF_PRICE_ENTITY) or "-")},
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, issue)
+
+    # ------------------------------------------------------------------ renamed entities
+    @callback
+    def _on_registry(self, event: Event) -> None:
+        """An entity that is renamed in HA (new entity id) is followed: the settings, the light profiles and what
+        is saved to put back are updated, so nothing is lost and nothing has to be set up again."""
+        data = event.data
+        old = data.get("old_entity_id")
+        new = data.get("entity_id")
+        if data.get("action") != "update" or not old or not new or old == new:
+            return
+        if old not in json.dumps({"o": self.options, "p": self.data.get("profiles"), "s": self.data["saved"]}):
+            return
+        self.hass.async_create_task(self._follow_rename(old, new))
+
+    async def _follow_rename(self, old: str, new: str) -> None:
+        async with self._lock:
+            self.data["saved"] = replace_entity(self.data["saved"], old, new)
+            self.data["profiles"] = replace_entity(self.data.get("profiles") or {}, old, new)
+            self.log(f"{old} er omdøbt til {new} – opsætningen er rettet")
+            await self.async_save_now()
+        opts = replace_entity(dict(self.entry.options), old, new)
+        if opts != dict(self.entry.options):
+            # Reloads the integration with the new settings (the saved state above survives it).
+            self.hass.config_entries.async_update_entry(self.entry, options=opts)
+        else:
+            self.options = {**self.entry.data, **self.entry.options}
 
     # ------------------------------------------------------------------ for the entities
     @callback
@@ -997,8 +1191,11 @@ class Engine(ExtrasMixin):
         hv = saved.get(PART_HEAT)
         for i, u in enumerate(self.options.get(CONF_HEAT_PUMPS, [])):
             st = ""
-            if hv and i < len(hv.get("u", [])):
-                row = hv["u"][i]
+            rows = {r.get("id"): r for r in self.parts[PART_HEAT]._rows(hv)} if hv else {}  # noqa: SLF001
+            row = rows.get(u[HP_CLIMATE])
+            if row and hv.get("rs"):
+                st = "Tænder igen – venter på at den svarer" if u[HP_CLIMATE] in hv["rs"].get("todo", []) else ""
+            elif row:
                 was_on = row.get("q") == STATE_ON if u.get("supply") else row.get("c") not in ("off", None)
                 st = "Slukket nu" if was_on else "Var slukket i forvejen"
             name = u.get(HP_NAME) or (self.hass.states.get(u[HP_CLIMATE]).name if self.hass.states.get(u[HP_CLIMATE]) else u[HP_CLIMATE])
@@ -1063,7 +1260,63 @@ class Engine(ExtrasMixin):
                         "del": "k", "gor": "Slukkes",
                         "info": "Kun når printeren ikke printer" if printer else f"Kun når det ikke er i brug (under {standby} W)",
                         "status": st, "tone": "ok" if st == "Slukket nu" else ("wait" if st.startswith("Venter") else "")})
+        out += self.custom_rows()
         return out
+
+    def custom_rows(self) -> list[dict[str, Any]]:
+        """One row per custom part. "del" is "c" (not in the level matrix); "med" says on which levels it saves."""
+        out = []
+        on = bool(self.data["on"])
+        for cp in self.custom_parts():
+            st_obj = self.hass.states.get(cp.entity)
+            unit = st_obj.attributes.get("unit_of_measurement") if st_obj else None
+            status, tone = cp.status(self.data["saved"].get(cp.key), on)
+            info = "Sættes tilbage, som den var, bagefter"
+            if cp.cfg.get("busy_entity"):
+                info += ". Venter, mens den er i brug"
+            out.append({
+                "id": cp.key, "navn": cp.cfg.get("name") or (st_obj.name if st_obj else cp.entity),
+                "ikon": cp.cfg.get("icon") or (st_obj.attributes.get("icon") if st_obj else None) or "mdi:tune-variant",
+                "del": "c", "med": {lv: lv in cp.levels() for lv in LEVELS},
+                "entity_id": cp.entity, "vaerdi": cp.cfg.get("value"),
+                "gor": custom_value_text(cp.domain, cp.cfg.get("value"), unit), "info": info,
+                "status": status, "tone": tone,
+            })
+        return out
+
+    def level_preview(self) -> dict[str, list[str]]:
+        """What each level does, in plain words (for the options flow and the card)."""
+        rows = self.parts_list(estimates=False)
+        pct = int(self.number("svagt_procent"))
+        out: dict[str, list[str]] = {}
+        for lvl in LEVELS:
+            m = self.matrix_row(lvl)
+            lines = []
+            light = m.get("l", LIGHT_NORMAL)
+            if light == LIGHT_DIM:
+                lines.append(f"Lys: tænder højst {pct} %")
+            elif light == LIGHT_OFF:
+                lines.append("Lys: tænder ikke af sig selv")
+            for r in rows:
+                if r["del"] == "l":
+                    continue
+                inc = bool(r["med"].get(lvl)) if isinstance(r.get("med"), dict) else bool(m.get(r["del"]))
+                if inc:
+                    extra = " (kun i de dyreste timer)" if r["del"] == "e" else ""
+                    lines.append(f"{r['navn']}: {str(r.get('gor') or 'Slukkes').lower()}{extra}")
+            out[lvl] = lines
+        return out
+
+
+def replace_entity(value: Any, old: str, new: str) -> Any:
+    """A copy of value with the entity id old replaced by new (in strings, lists and dict keys/values)."""
+    if isinstance(value, str):
+        return new if value == old else value
+    if isinstance(value, list):
+        return [replace_entity(v, old, new) for v in value]
+    if isinstance(value, dict):
+        return {(new if k == old else k): replace_entity(v, old, new) for k, v in value.items()}
+    return value
 
 
 def area_names(hass: HomeAssistant, ids: list[str]) -> list[str]:

@@ -2,39 +2,23 @@
 
 from __future__ import annotations
 
+import re
+import uuid
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers import selector as sel
 
 from . import lightprofiles as LP
+from . import plan as P
 from .const import (
     CONF_AWAY_ENTITY,
-    CONF_LIGHT_ENERGY,
-    CONF_LUX_MAX_DEFAULT,
-    CONF_MACHINES,
-    CONF_PREHEAT_CLIMATES,
-    CONF_PREHEAT_DEGREES,
-    CONF_PREHEAT_HOURS,
-    CONF_PREHEAT_MAX,
-    CONF_SAME_WEEKDAY,
-    CONF_SOURCES,
-    CONF_VENT_BOOST,
-    CONF_VENT_CO2,
-    CONF_VENT_CO2_LIMIT,
-    CONF_VENT_HUM,
-    CONF_VENT_HUM_LIMIT,
-    CONF_VENT_LOWEST,
-    CONF_VENT_SAVE_MODE,
-    LEVELS,
-    PROFILE_LEVELS_DEFAULT,
-    VENT_LOWEST,
-    VENT_STEP,
     CONF_COP,
     CONF_COP_VALUE,
+    CONF_CUSTOM_PARTS,
     CONF_DECOR_CONTROLLERS,
     CONF_DECOR_ENTITIES,
     CONF_DH_PRICE,
@@ -53,11 +37,18 @@ from .const import (
     CONF_HEAT_PUMPS,
     CONF_LIGHT_AMBIENT,
     CONF_LIGHT_AUTOMATIONS,
+    CONF_LIGHT_ENERGY,
+    CONF_LUX_MAX_DEFAULT,
+    CONF_MACHINES,
     CONF_NOTIFY,
     CONF_NOTIFY_AFTER,
     CONF_NOTIFY_URL,
     CONF_PLUG_LABEL,
     CONF_PLUGS,
+    CONF_PREHEAT_CLIMATES,
+    CONF_PREHEAT_DEGREES,
+    CONF_PREHEAT_HOURS,
+    CONF_PREHEAT_MAX,
     CONF_PRICE_ENTITY,
     CONF_PRINTER_IDLE_STATES,
     CONF_PRINTER_PLUGS,
@@ -66,13 +57,21 @@ from .const import (
     CONF_PRINTER_STATUS,
     CONF_RESOLUTION,
     CONF_RESOLUTION_ENTITY,
+    CONF_SAME_WEEKDAY,
     CONF_SCREEN_AUTOMATIONS,
     CONF_SCREEN_BUSY,
     CONF_SCREEN_ENTITIES,
     CONF_SCREEN_PRESENCE,
+    CONF_SOURCES,
     CONF_TOMORROW_ENTITY,
     CONF_VENT_AUTO_MODES,
+    CONF_VENT_BOOST,
+    CONF_VENT_CO2,
+    CONF_VENT_CO2_LIMIT,
+    CONF_VENT_HUM,
+    CONF_VENT_HUM_LIMIT,
     CONF_VENT_LEVEL,
+    CONF_VENT_LOWEST,
     CONF_VENT_MANUAL_MODES,
     CONF_VENT_MAX,
     CONF_VENT_MIN,
@@ -80,6 +79,7 @@ from .const import (
     CONF_VENT_MODE,
     CONF_VENT_NORMAL,
     CONF_VENT_POWER,
+    CONF_VENT_SAVE_MODE,
     DEFAULT_PLUG_LABEL,
     DEFAULT_PRINTER_IDLE,
     DEFAULT_VENT_AUTO,
@@ -92,10 +92,22 @@ from .const import (
     HP_NAME,
     HP_POWER,
     HP_SUPPLY,
+    LEVEL_FULD,
+    LEVEL_LET,
+    LEVEL_MELLEM,
+    LEVELS,
+    PLUG_LABEL_COLOR,
+    PLUG_LABEL_DESCRIPTION,
+    PLUG_LABEL_ICON,
+    PLUG_LABEL_NAME,
+    PROFILE_LEVELS_DEFAULT,
     RES_ENTITY,
     RES_HOUR,
     RES_QUARTER,
+    VENT_LOWEST,
+    VENT_STEP,
 )
+from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, custom_value_error
 
 SWITCHABLE = ["switch", "light", "input_boolean", "automation", "fan", "media_player"]
 HELPERS = ["input_boolean", "automation", "switch"]
@@ -138,6 +150,54 @@ def _forbidden(values: dict[str, Any]) -> bool:
     return False
 
 
+PRICE_KEYS = ("prices", "raw_today", "today_prices", "forecast", "raw_tomorrow", "tomorrow_prices")
+
+
+def price_list_found(hass, entity_id: str | None) -> bool:
+    """True when the sensor has a price list Sparetilstand can read (Strømligning, Energi Data Service, Nord Pool,
+    Tibber-style "prices" lists ...)."""
+    st = hass.states.get(entity_id) if entity_id else None
+    if st is None:
+        return False
+    # A known price list attribute is enough (it can be empty for a moment right after a restart).
+    return any(isinstance(st.attributes.get(k), (list, tuple)) or P.parse_price_list(st.attributes.get(k))
+               for k in PRICE_KEYS if k in st.attributes)
+
+
+def ensure_plug_label(hass, label_id: str | None) -> None:
+    """The default label "Sparetilstand sluk" is created when it is missing (a new HA does not have it, and the
+    label picker would show "unknown"). Another label chosen by the user is never created or changed."""
+    if label_id != DEFAULT_PLUG_LABEL:
+        return
+    reg = lr.async_get(hass)
+    if reg.async_get_label(label_id) is not None:
+        return
+    try:
+        reg.async_create(PLUG_LABEL_NAME, icon=PLUG_LABEL_ICON, color=PLUG_LABEL_COLOR, description=PLUG_LABEL_DESCRIPTION)
+    except ValueError:  # a label with that name exists (with another id): leave it as it is
+        pass
+
+
+def _clean_num(value: Any) -> str:
+    """18.0 -> "18", 18.5 -> "18.5"."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return ""
+    return str(int(f)) if f == int(f) else str(f)
+
+
+def _price_errors(hass, ui: dict[str, Any]) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    if hass.states.get(ui.get(CONF_PRICE_ENTITY) or "") is None:
+        errors[CONF_PRICE_ENTITY] = "entity_not_found"
+    elif not price_list_found(hass, ui.get(CONF_PRICE_ENTITY)):
+        errors[CONF_PRICE_ENTITY] = "no_price_list"
+    if ui.get(CONF_RESOLUTION) == RES_ENTITY and not ui.get(CONF_RESOLUTION_ENTITY):
+        errors[CONF_RESOLUTION_ENTITY] = "resolution_entity_missing"
+    return errors
+
+
 def _price_schema(o: dict[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
@@ -159,10 +219,12 @@ class SparetilstandConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="single_instance_allowed")
         errors: dict[str, str] = {}
         if user_input is not None:
-            if self.hass.states.get(user_input[CONF_PRICE_ENTITY]) is None:
-                errors[CONF_PRICE_ENTITY] = "entity_not_found"
-            else:
-                return self.async_create_entry(title="Sparetilstand", data={}, options=user_input)
+            errors = _price_errors(self.hass, user_input)
+            if not errors:
+                ensure_plug_label(self.hass, DEFAULT_PLUG_LABEL)
+                return self.async_create_entry(
+                    title="Sparetilstand", data={}, options={**user_input, CONF_PLUG_LABEL: DEFAULT_PLUG_LABEL}
+                )
         return self.async_show_form(step_id="user", data_schema=_price_schema(user_input or {}), errors=errors)
 
     @staticmethod
@@ -186,27 +248,49 @@ class SparetilstandOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["price", "lights", "lightprofiles", "decor", "screen", "plugs", "exhaust", "heat",
-                          "ventilation", "notify", "savings", "estimate", "extras", "save"],
+            menu_options=["price", "lights_menu", "devices", "climate_menu", "custom", "notify", "savings_menu",
+                          "extras", "preview", "save"],
         )
+
+    # Groups (each ends with "back")
+    async def async_step_lights_menu(self, user_input=None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="lights_menu", menu_options=["lights", "lightprofiles", "init"])
+
+    async def async_step_devices(self, user_input=None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="devices", menu_options=["decor", "screen", "plugs", "exhaust", "init"])
+
+    async def async_step_climate_menu(self, user_input=None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="climate_menu", menu_options=["heat", "ventilation", "init"])
+
+    async def async_step_savings_menu(self, user_input=None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="savings_menu", menu_options=["savings", "estimate", "init"])
 
     def _store(self, user_input: dict[str, Any], keys: list[str]) -> None:
         for k in keys:
-            if k in user_input and user_input[k] not in (None, ""):
-                self.o[k] = user_input[k]
+            if k in user_input and (user_input[k] not in (None, "") or k == CONF_PLUG_LABEL):
+                self.o[k] = user_input[k] or ""
             else:
                 self.o.pop(k, None)
 
-    async def _page(self, step: str, schema: vol.Schema, user_input: dict[str, Any] | None) -> ConfigFlowResult:
+    async def _page(
+        self, step: str, schema: vol.Schema, user_input: dict[str, Any] | None, back: str = "init", check=None,
+    ) -> ConfigFlowResult:
         if user_input is not None:
+            errors: dict[str, str] = {}
             if _forbidden(user_input):
-                return self.async_show_form(step_id=step, data_schema=schema, errors={"base": "forbidden_domain"})
+                errors["base"] = "forbidden_domain"
+            elif check is not None:
+                errors = check(user_input)
+            if errors:
+                return self.async_show_form(
+                    step_id=step, data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
+                )
             self._store(user_input, [str(k) for k in schema.schema])
-            return await self.async_step_init()
+            return await getattr(self, f"async_step_{back}")()
         return self.async_show_form(step_id=step, data_schema=schema)
 
     async def async_step_price(self, user_input=None) -> ConfigFlowResult:
-        return await self._page("price", _price_schema(self.o), user_input)
+        return await self._page("price", _price_schema(self.o), user_input, check=lambda ui: _price_errors(self.hass, ui))
 
     async def async_step_lights(self, user_input=None) -> ConfigFlowResult:
         o = self.o
@@ -219,7 +303,15 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_LIGHT_AUTOMATIONS, o): _ent(["automation"], True),
             }
         )
-        return await self._page("lights", schema, user_input)
+
+        def check(ui: dict[str, Any]) -> dict[str, str]:
+            try:
+                re.compile(ui.get(CONF_DIM_EXCLUDE_PATTERN) or "")
+            except re.error:
+                return {CONF_DIM_EXCLUDE_PATTERN: "bad_pattern"}
+            return {}
+
+        return await self._page("lights", schema, user_input, back="lights_menu", check=check)
 
     async def async_step_decor(self, user_input=None) -> ConfigFlowResult:
         o = self.o
@@ -230,7 +322,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt("decor_name", o): sel.TextSelector(),
             }
         )
-        return await self._page("decor", schema, user_input)
+        return await self._page("decor", schema, user_input, back="devices")
 
     async def async_step_screen(self, user_input=None) -> ConfigFlowResult:
         o = self.o
@@ -243,14 +335,19 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt("screen_name", o): sel.TextSelector(),
             }
         )
-        return await self._page("screen", schema, user_input)
+        return await self._page("screen", schema, user_input, back="devices")
 
     async def async_step_plugs(self, user_input=None) -> ConfigFlowResult:
         o = self.o
+        label = o.get(CONF_PLUG_LABEL, DEFAULT_PLUG_LABEL)
+        ensure_plug_label(self.hass, label)
+        if user_input is not None:
+            ensure_plug_label(self.hass, user_input.get(CONF_PLUG_LABEL))
         schema = vol.Schema(
             {
                 _opt(CONF_PLUGS, o): _ent(["switch", "light"], True),
-                _opt(CONF_PLUG_LABEL, o, DEFAULT_PLUG_LABEL): sel.LabelSelector(),
+                (vol.Optional(CONF_PLUG_LABEL, description={"suggested_value": label}) if label
+                 else vol.Optional(CONF_PLUG_LABEL)): sel.LabelSelector(),
                 _opt(CONF_PRINTER_PLUGS, o): _ent(["switch"], True),
                 _opt(CONF_PRINTER_STATUS, o): _ent(["sensor", "binary_sensor"], True),
                 _opt(CONF_PRINTER_IDLE_STATES, o, DEFAULT_PRINTER_IDLE): _text_list(),
@@ -258,7 +355,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_PRINTER_POWER_MAX, o, 30): _num(0, 2000, 1, "W"),
             }
         )
-        return await self._page("plugs", schema, user_input)
+        return await self._page("plugs", schema, user_input, back="devices")
 
     async def async_step_exhaust(self, user_input=None) -> ConfigFlowResult:
         o = self.o
@@ -274,10 +371,10 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt("exhaust_name", o): sel.TextSelector(),
             }
         )
-        return await self._page("exhaust", schema, user_input)
+        return await self._page("exhaust", schema, user_input, back="devices")
 
     async def async_step_heat(self, user_input=None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="heat", menu_options=["heat_add", "heat_remove", "heat_extra", "init"])
+        return self.async_show_menu(step_id="heat", menu_options=["heat_add", "heat_remove", "heat_extra", "climate_menu"])
 
     async def async_step_heat_add(self, user_input=None) -> ConfigFlowResult:
         schema = vol.Schema(
@@ -292,6 +389,9 @@ class SparetilstandOptionsFlow(OptionsFlow):
         )
         if user_input is not None:
             unit = {k: v for k, v in user_input.items() if v not in (None, "", [])}
+            if self.hass.states.get(unit[HP_CLIMATE]) is None:
+                return self.async_show_form(step_id="heat_add", data_schema=self.add_suggested_values_to_schema(
+                    schema, user_input), errors={HP_CLIMATE: "entity_not_found"})
             units = [u for u in self.o.get(CONF_HEAT_PUMPS, []) if u.get(HP_CLIMATE) != unit[HP_CLIMATE]]
             self.o[CONF_HEAT_PUMPS] = [*units, unit]
             return await self.async_step_heat()
@@ -340,7 +440,15 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_VENT_BOOST, o): _ent(["sensor", "binary_sensor", "switch", "input_boolean"], True),
             }
         )
-        return await self._page("ventilation", schema, user_input)
+
+        def check(ui: dict[str, Any]) -> dict[str, str]:
+            if bool(ui.get(CONF_VENT_NORMAL)) != bool(ui.get(CONF_VENT_MAX)):
+                return {"base": "vent_need_both"}
+            if ui.get(CONF_VENT_MIN) and ui.get(CONF_VENT_MIN) in (ui.get(CONF_VENT_NORMAL), ui.get(CONF_VENT_MAX)):
+                return {CONF_VENT_MIN: "vent_same_entity"}
+            return {}
+
+        return await self._page("ventilation", schema, user_input, back="climate_menu", check=check)
 
     # ------------------------------------------------------------------ 0.1.0b3
     def _engine(self):
@@ -381,7 +489,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 o[CONF_SOURCES] = {**keep, **new}
             else:
                 o.pop(CONF_SOURCES, None)
-            return await self.async_step_init()
+            return await self.async_step_savings_menu()
         return self.async_show_form(step_id="estimate", data_schema=schema)
 
     async def async_step_extras(self, user_input=None) -> ConfigFlowResult:
@@ -421,7 +529,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
                         "niveauer": user_input.get("niveauer") or list(PROFILE_LEVELS_DEFAULT),
                         "lux": user_input.get("lux"), "lux_max": user_input.get("lux_max", CONF_LUX_MAX_DEFAULT),
                     })
-            return await self.async_step_init()
+            return await self.async_step_lights_menu()
         if not cur and eng is not None:
             cur = eng.suggest_profiles().get(area) or {}
         cur = LP.normalise({area: cur}).get(area, {}) if cur else {}
@@ -454,7 +562,12 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_NOTIFY_AFTER, o, 13): _num(0, 23, 1, "h"),
             }
         )
-        return await self._page("notify", schema, user_input)
+        def check(ui: dict[str, Any]) -> dict[str, str]:
+            known = self.hass.services.async_services().get("notify", {})
+            bad = [t for t in ui.get(CONF_NOTIFY) or [] if (t.split(".", 1)[1] if t.startswith("notify.") else t) not in known]
+            return {CONF_NOTIFY: "notify_unknown"} if bad else {}
+
+        return await self._page("notify", schema, user_input, check=check)
 
     async def async_step_savings(self, user_input=None) -> ConfigFlowResult:
         o = self.o
@@ -466,7 +579,183 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_COP_VALUE, o, 3.0): _num(1, 8, 0.1),
             }
         )
-        return await self._page("savings", schema, user_input)
+        return await self._page("savings", schema, user_input, back="savings_menu")
+
+    # ------------------------------------------------------------------ 0.1.0b7: custom parts
+    def _customs(self) -> list[dict[str, Any]]:
+        return [dict(c) for c in self.o.get(CONF_CUSTOM_PARTS) or [] if isinstance(c, dict)]
+
+    async def async_step_custom(self, user_input=None) -> ConfigFlowResult:
+        opts = ["custom_add"]
+        if self._customs():
+            opts += ["custom_edit", "custom_remove"]
+        names = ", ".join(c.get("name") or c.get("entity", "") for c in self._customs()) or "-"
+        return self.async_show_menu(step_id="custom", menu_options=[*opts, "init"],
+                                    description_placeholders={"parts": names})
+
+    async def async_step_custom_add(self, user_input=None) -> ConfigFlowResult:
+        self._edit = None
+        return await self.async_step_custom_entity()
+
+    async def async_step_custom_edit(self, user_input=None) -> ConfigFlowResult:
+        customs = self._customs()
+        if user_input is not None:
+            self._edit = next((c for c in customs if c["id"] == user_input["part"]), None)
+            return await self.async_step_custom_entity()
+        options = [sel.SelectOptionDict(value=c["id"], label=c.get("name") or c.get("entity", "")) for c in customs]
+        schema = vol.Schema({vol.Required("part"): sel.SelectSelector(sel.SelectSelectorConfig(options=options))})
+        return self.async_show_form(step_id="custom_edit", data_schema=schema)
+
+    async def async_step_custom_remove(self, user_input=None) -> ConfigFlowResult:
+        customs = self._customs()
+        if user_input is not None:
+            rm = set(user_input.get("remove") or [])
+            self.o[CONF_CUSTOM_PARTS] = [c for c in customs if c["id"] not in rm]
+            return await self.async_step_custom()
+        options = [sel.SelectOptionDict(value=c["id"], label=c.get("name") or c.get("entity", "")) for c in customs]
+        schema = vol.Schema({vol.Optional("remove", default=[]): sel.SelectSelector(
+            sel.SelectSelectorConfig(options=options, multiple=True))})
+        return self.async_show_form(step_id="custom_remove", data_schema=schema)
+
+    async def async_step_custom_entity(self, user_input=None) -> ConfigFlowResult:
+        """Step 1: what (entity, name) and on which levels."""
+        cur = getattr(self, "_edit", None) or {}
+        schema = vol.Schema(
+            {
+                vol.Required("entity", description={"suggested_value": cur.get("entity")}): _ent(CUSTOM_DOMAINS),
+                vol.Optional("name", description={"suggested_value": cur.get("name")}): sel.TextSelector(),
+                vol.Required("levels", default=cur.get("levels") or list(LEVELS)): sel.SelectSelector(
+                    sel.SelectSelectorConfig(options=list(LEVELS), multiple=True)
+                ),
+            }
+        )
+        if user_input is not None:
+            errors: dict[str, str] = {}
+            ent = user_input.get("entity") or ""
+            if ent.split(".")[0] not in CUSTOM_DOMAINS:
+                errors["entity"] = "custom_domain"
+            elif self.hass.states.get(ent) is None:
+                errors["entity"] = "entity_not_found"
+            elif any(c["entity"] == ent and c["id"] != cur.get("id") for c in self._customs()):
+                errors["entity"] = "custom_duplicate"
+            if not user_input.get("levels"):
+                errors["levels"] = "levels_missing"
+            if errors:
+                return self.async_show_form(step_id="custom_entity", data_schema=self.add_suggested_values_to_schema(
+                    schema, user_input), errors=errors)
+            # A new entity starts from its own defaults on the next page; the same entity keeps its value.
+            keep = cur if cur.get("entity") == ent else {k: v for k, v in cur.items() if k == "id"}
+            self._edit = {**keep, "entity": ent, "name": user_input.get("name") or "",
+                          "levels": [lv for lv in LEVELS if lv in user_input["levels"]]}
+            return await self.async_step_custom_value()
+        return self.async_show_form(step_id="custom_entity", data_schema=schema)
+
+    def _value_schema(self, cfg: dict[str, Any]) -> vol.Schema:
+        ent = cfg["entity"]
+        dom = ent.split(".")[0]
+        st = self.hass.states.get(ent)
+        attrs = st.attributes if st else {}
+        cur = str(cfg.get("value")) if cfg.get("value") is not None else None
+        fields: dict[Any, Any] = {}
+        if dom in SWITCH_LIKE:
+            fields[vol.Required("value", default=cur if cur in ("on", "off") else "off")] = sel.SelectSelector(
+                sel.SelectSelectorConfig(options=["off", "on"], translation_key="custom_onoff"))
+        elif dom in ("light", "fan"):
+            mode = "pct" if cur not in (None, "on", "off") else (cur or "off")
+            choices = ["off", "pct"] if dom == "fan" else ["off", "on", "pct"]
+            fields[vol.Required("mode", default=mode)] = sel.SelectSelector(
+                sel.SelectSelectorConfig(options=choices, translation_key=f"custom_{dom}"))
+            pct = cur if mode == "pct" else "20" if dom == "light" else "30"
+            fields[vol.Optional("pct", default=float(pct))] = _num(1, 100, 1, "%")
+        elif dom in ("select", "input_select"):
+            opts = [str(x) for x in attrs.get("options") or []]
+            dflt = cur if cur in opts else (opts[0] if opts else vol.UNDEFINED)
+            fields[vol.Required("value", default=dflt)] = sel.SelectSelector(
+                sel.SelectSelectorConfig(options=opts or [""], custom_value=not opts))
+        elif dom in ("number", "input_number"):
+            lo = float(attrs.get("min", 0))
+            hi = float(attrs.get("max", 100))
+            step = float(attrs.get("step", 1) or 1)
+            try:
+                dflt = float(cur) if cur is not None else float(st.state)
+            except (TypeError, ValueError, AttributeError):
+                dflt = lo
+            fields[vol.Required("value", default=dflt)] = _num(lo, hi, step, attrs.get("unit_of_measurement"))
+        elif dom == "climate":
+            mode = "temp" if cur not in (None, "off") else "off"
+            fields[vol.Required("mode", default=mode)] = sel.SelectSelector(
+                sel.SelectSelectorConfig(options=["off", "temp"], translation_key="custom_climate"))
+            lo = float(attrs.get("min_temp", 7))
+            hi = float(attrs.get("max_temp", 35))
+            t = float(cur) if mode == "temp" else max(lo, min(hi, 18.0))
+            fields[vol.Optional("temperature", default=t)] = _num(lo, hi, float(attrs.get("target_temp_step") or 0.5), "°C")
+        busy = cfg.get("busy_entity")
+        fields[vol.Optional("busy_entity", description={"suggested_value": busy}) if busy else vol.Optional("busy_entity")] = _ent()
+        fields[_opt("busy_states", cfg)] = _text_list()
+        fields[_opt("busy_above", cfg)] = _num(0, 100000, 1)
+        return vol.Schema(fields)
+
+    async def async_step_custom_value(self, user_input=None) -> ConfigFlowResult:
+        """Step 2: the value while saving (fitted to the kind of entity) and the optional "in use" guard."""
+        cfg = dict(self._edit or {})
+        dom = cfg["entity"].split(".")[0]
+        schema = self._value_schema(cfg)
+        if user_input is not None:
+            ui = dict(user_input)
+            if dom in ("light", "fan"):
+                value = str(round(ui.get("pct") or 0)) if ui.get("mode") == "pct" else ui.get("mode")
+            elif dom == "climate":
+                value = "off" if ui.get("mode") == "off" else _clean_num(ui.get("temperature"))
+            elif dom in ("number", "input_number"):
+                value = _clean_num(ui.get("value"))
+            else:
+                value = str(ui.get("value") or "")
+            errors: dict[str, str] = {}
+            err = custom_value_error(dom, value, self.hass.states.get(cfg["entity"]))
+            if err:
+                errors["base"] = err
+            states = [x.strip() for x in ui.get("busy_states") or [] if str(x).strip()]
+            if ui.get("busy_entity") and not states and ui.get("busy_above") in (None, ""):
+                errors["busy_entity"] = "busy_needs_rule"
+            if errors:
+                return self.async_show_form(step_id="custom_value", data_schema=self.add_suggested_values_to_schema(
+                    schema, user_input), errors=errors, description_placeholders=self._custom_ph(cfg))
+            cfg["value"] = value
+            for k in ("busy_entity", "busy_states", "busy_above"):
+                cfg.pop(k, None)
+            if ui.get("busy_entity"):
+                cfg["busy_entity"] = ui["busy_entity"]
+                if states:
+                    cfg["busy_states"] = states
+                if ui.get("busy_above") not in (None, ""):
+                    cfg["busy_above"] = float(ui["busy_above"])
+            cfg.setdefault("id", uuid.uuid4().hex[:8])
+            customs = [c for c in self._customs() if c["id"] != cfg["id"]]
+            self.o[CONF_CUSTOM_PARTS] = [*customs, cfg]
+            self._edit = None
+            return await self.async_step_custom()
+        return self.async_show_form(step_id="custom_value", data_schema=schema, description_placeholders=self._custom_ph(cfg))
+
+    def _custom_ph(self, cfg: dict[str, Any]) -> dict[str, str]:
+        st = self.hass.states.get(cfg["entity"])
+        return {"entity": (st.name if st else cfg["entity"]) or cfg["entity"], "now": st.state if st else "-"}
+
+    # ------------------------------------------------------------------ 0.1.0b7: preview
+    async def async_step_preview(self, user_input=None) -> ConfigFlowResult:
+        """Read-only: what each level does with the saved settings."""
+        if user_input is not None:
+            return await self.async_step_init()
+        eng = self._engine()
+        text = "-"
+        if eng is not None:
+            prev = eng.level_preview()
+            blocks = []
+            for lvl in (LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD):
+                lines = prev.get(lvl) or []
+                body = "\n".join(f"- {x}" for x in lines) if lines else "- (intet)"
+                blocks.append(f"**{lvl}**\n{body}")
+            text = "\n\n".join(blocks)
+        return self.async_show_form(step_id="preview", data_schema=vol.Schema({}), description_placeholders={"preview": text})
 
     async def async_step_save(self, user_input=None) -> ConfigFlowResult:
         return self.async_create_entry(title="", data=self.o)

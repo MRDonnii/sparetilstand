@@ -214,8 +214,9 @@ async def test_preheat_raises_and_restores(hass, calls, monkeypatch):  # noqa: F
     _, eng = await setup(hass, monkeypatch, options=opts, calls=calls)
     eng.compute_plan()
     now = time.time()
-    from custom_components.sparetilstand.plan import _iso
     from homeassistant.util import dt as dt_util
+
+    from custom_components.sparetilstand.plan import _iso
 
     tz = dt_util.get_default_time_zone()
     eng.plan = {"perioder": [{"start": _iso(now + 3600, tz), "slut": _iso(now + 7200, tz), "kor": True, "dag": "x",

@@ -10,9 +10,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import estimate as E
-from .const import LEVELS, PART_LIGHT, PART_ORDER
-from .extras import GROUP_NAMES
+from .const import LEVELS, PART_CUSTOM, PART_LIGHT, PART_ORDER
 from .entity import SpareEntity
+from .extras import GROUP_NAMES
 
 KEYS = ["status", "tekst", "plan", "dele", "aktivt_niveau", "sparet_effekt", "sparet_i_dag", "sparet_i_alt",
         "forventet", "sparet_kwh_i_alt"]
@@ -24,8 +24,9 @@ ICONS = {
 }
 GROUP_LABEL = {
     "lys": "Lys", "pynt": "Pynt", "skaerm": "Skærm", "varme": "Varmepumper", "ventilation": "Ventilation",
-    "udsugning": "Udsugning", "stik": "Standby-stik",
+    "udsugning": "Udsugning", "stik": "Standby-stik", "egne": "Egne dele",
 }
+GROUPS = [*PART_ORDER, PART_CUSTOM]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
@@ -36,7 +37,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
     for _row, part, targets, _heat in eng._row_targets():  # noqa: SLF001 - from the configuration, not the meters
         if part not in groups and (targets or part != PART_LIGHT):
             groups.append(part)
-    for g in [p for p in PART_ORDER if p in groups]:
+    for g in [p for p in GROUPS if p in groups]:
         ents += [PartTotal(eng, g, "kr"), PartTotal(eng, g, "kwh")]
     async_add_entities(ents)
 
@@ -45,7 +46,7 @@ class SpareSensor(SpareEntity, SensorEntity):
     # Big lists for the card are not written to the recorder's history.
     _unrecorded_attributes = frozenset({
         "dele", "niveau_dele", "lysprofiler", "lysprofil_rum", "forslag", "fejl", "besparelse", "funktioner",
-        "perioder", "dyre", "blocks", "log",
+        "perioder", "dyre", "blocks", "log", "niveau_indhold", "aktive_dele", "saetter_tilbage",
     })
 
     def __init__(self, engine, key: str) -> None:
@@ -118,7 +119,10 @@ class SpareSensor(SpareEntity, SensorEntity):
                 "lys_valg": d.get("light"),
                 "pris_nu": e.price_now(),
                 "dele": e.parts_list(),
-                "aktive_dele": [p for p in PART_ORDER if p in d["saved"]],
+                "aktive_dele": [p for p in e.part_order() if p in d["saved"] and not d["saved"][p].get("_restoring")],
+                "saetter_tilbage": [p for p, v in d["saved"].items() if v.get("_restoring")],
+                "priser_live": e.prices_live(),
+                "niveau_indhold": e.level_preview(),
                 "provekorsel": e.dry_run,
                 "kilde": d.get("source"),
                 "besparelse": e.summary(),
@@ -158,8 +162,8 @@ class PartTotal(SpareEntity, SensorEntity):
         super().__init__(engine, f"sparet_{group}_{unit}", "sensor")
         self._group = group
         self._unit = unit
-        self._attr_translation_key = f"sparet_del_{unit}"
-        self._attr_translation_placeholders = {"del": GROUP_LABEL.get(group, group)}
+        # One name per part and unit, translated (Danish names in a Danish HA, English in an English one).
+        self._attr_translation_key = f"sparet_{group}_{unit}"
         self._attr_icon = "mdi:piggy-bank" if unit == "kr" else "mdi:lightning-bolt-outline"
         if unit == "kr":
             self._attr_native_unit_of_measurement = "kr"

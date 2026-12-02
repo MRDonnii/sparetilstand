@@ -43,6 +43,7 @@ from .const import (
     CONF_SOURCES,
     CONF_VENT_POWER,
     CONF_VENT_SAVE_MODE,
+    CUSTOM_PREFIX,
     HP_CLIMATE,
     HP_POWER,
     HP_SUPPLY,
@@ -50,6 +51,7 @@ from .const import (
     LIGHT_DIM,
     LIGHT_NORMAL,
     NOTIFY_COLOR,
+    PART_CUSTOM,
     PART_DECOR,
     PART_EXHAUST,
     PART_HEAT,
@@ -78,6 +80,7 @@ CHANNEL_ENERGY = {"energy", "energi"}
 GROUP_NAMES = {
     PART_LIGHT: "lyset", PART_DECOR: "pynten", PART_SCREEN: "skærmen", PART_HEAT: "varmepumperne",
     PART_VENT: "ventilationen", PART_EXHAUST: "udsugningen", PART_PLUGS: "standby-stikkene",
+    PART_CUSTOM: "egne dele",
 }
 METHOD = "Skøn ud fra hvad hver enhed plejer at bruge i de samme timer (de sidste 14 dage)"
 
@@ -298,6 +301,9 @@ class ExtrasMixin:
             out.append(("udsugning", PART_EXHAUST, [o[CONF_EXHAUST_SWITCH]] if o.get(CONF_EXHAUST_SWITCH) else [], False))
         for e in self.plug_candidates():
             out.append((e, PART_PLUGS, [e], False))
+        for key, part in self.parts.items():
+            if key.startswith(CUSTOM_PREFIX):
+                out.append((key, PART_CUSTOM, [part.entity], part.domain == "climate"))
         return out
 
     def row_sources(self, fresh: bool = False) -> dict[str, dict[str, Any]]:
@@ -435,6 +441,9 @@ class ExtrasMixin:
             return 0.5 if self.options.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST else 0.25
         if part in (PART_SCREEN, PART_EXHAUST):
             return 0.8
+        if part == PART_CUSTOM:
+            cp = self.parts.get(row)
+            return 1.0 if cp is not None and str(cp.cfg.get("value")) == "off" else 0.3
         return 1.0
 
     def _level_at(self, p: dict[str, Any], ts: float) -> str:
@@ -453,7 +462,11 @@ class ExtrasMixin:
         if part == PART_LIGHT:
             light = self._light_for(level)
             return 0.0 if light == LIGHT_NORMAL else self.default_factor(row, part, light)
-        if not self.matrix_row(level).get(PART_TO_KEY[part]):
+        if part == PART_CUSTOM:
+            cp = self.parts.get(row)
+            if cp is None or level not in cp.levels():
+                return 0.0
+        elif not self.matrix_row(level).get(PART_TO_KEY[part]):
             return 0.0
         if part == PART_VENT and not any(P.ts(d["start"]) <= ts < P.ts(d["slut"]) for d in self.plan["dyre"]):
             return 0.0
