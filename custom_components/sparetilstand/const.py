@@ -176,3 +176,15 @@ CONF_PREHEAT_DEGREES = "preheat_degrees"
 CONF_PREHEAT_HOURS = "preheat_hours"
 CONF_PREHEAT_MAX = "preheat_max"
 REPORT_ICON = "mdi:piggy-bank-outline"
+
+# ---------------------------------------------------------------- 0.1.0b7: custom parts, price fail-safe, label
+CONF_CUSTOM_PARTS = "custom_parts"
+PART_CUSTOM = "egne"  # group key for the savings of all custom parts
+CUSTOM_PREFIX = "custom_"
+PLUG_LABEL_NAME = "Sparetilstand sluk"
+PLUG_LABEL_ICON = "mdi:power-plug-off"
+PLUG_LABEL_COLOR = "green"
+PLUG_LABEL_DESCRIPTION = "Stik med dette mærke slukkes af Sparetilstand i dyre perioder, når det, der sidder i dem, ikke er i brug."
+PRICE_MISSING_ISSUE_S = 30 * 60  # a repair issue when no prices have been seen this long
+MISSING_GRACE_S = 10 * 60  # entities may load late after a restart: only report them as missing after this
+STATE_DEBOUNCE_S = 10.0  # watched sensors (CO2, humidity, printer ...) trigger at most one run per this many seconds

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import voluptuous as vol
+import asyncio
 
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, LEVEL_OPTIONS, LEVELS
+from .config_flow import ensure_plug_label
+from .const import CONF_PLUG_LABEL, DEFAULT_PLUG_LABEL, DOMAIN, LEVEL_OPTIONS, LEVELS
 from .engine import Engine
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH, Platform.TEXT]
@@ -139,6 +141,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SparetilstandConfigEntry) -> bool:
+    ensure_plug_label(hass, {**entry.data, **entry.options}.get(CONF_PLUG_LABEL, DEFAULT_PLUG_LABEL))
     engine = Engine(hass, entry)
     await engine.async_load()
     entry.runtime_data = engine
@@ -163,5 +166,13 @@ async def async_remove_entry(hass: HomeAssistant, entry: SparetilstandConfigEntr
     await engine.async_load()
     if any(not v.get("_dry") for v in engine.data["saved"].values()):
         engine.data.update(on=False, dry_run=False, auto=False, varsel=False, force_day="2000-01-01")
+        engine._started = True  # noqa: SLF001
         await engine.async_run(reason="remove")
+        # Heat pumps are put back in steps (they must answer first): give them up to two minutes.
+        for _ in range(24):
+            if not engine.restoring():
+                break
+            await asyncio.sleep(5)
+            await engine.async_run(reason="remove")
+        engine._stopping = True  # noqa: SLF001
     await engine.store.async_remove()

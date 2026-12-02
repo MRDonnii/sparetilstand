@@ -4,18 +4,56 @@
 
 **Dansk** · [English below](#english)
 
-Sparetilstand sparer strøm på dyre dage: den slukker pynt, standby-stik og skærme, holder pause i en udsugning,
-slukker varmepumper (så en anden varmekilde tager over), sænker ventilationen et trin i de dyre timer og holder
-lyset fra at tænde fuldt af sig selv. Alt den ændrer, gemmes først og sættes **præcist tilbage** bagefter – også
-efter en genstart. Den kan køre efter en fast plan ud fra elpriserne. Ingen AI styrer noget; reglen er fast.
+Sparetilstand sparer strøm, når strømmen er dyr. Den slukker pynt, standby-stik og skærme, holder pause i en
+udsugning, slukker varmepumper (så en anden varmekilde, fx fjernvarme, varmer i stedet), sænker ventilationen i de
+dyreste timer, holder lyset nede og kan sætte **enhver** kontakt, lampe, blæser, valgliste, talværdi eller termostat
+til en spareværdi. Alt, den ændrer, gemmes først og sættes **præcis tilbage** bagefter – også efter en genstart.
+Den kan køre helt af sig selv efter elpriserne. Ingen AI styrer noget; reglerne er faste og står nedenfor.
 
-> Version 0.1.0b1 (beta). Integrationen starter i **Prøvekørsel**: den regner planen ud og skriver i loggen, hvad
-> den *ville* gøre, uden at røre noget. Slå `switch.sparetilstand_provekorsel` fra, når du er tryg ved den.
+> Beta. Integrationen starter i **prøvekørsel**: den regner planen ud og skriver ned, hvad den *ville* gøre, uden at
+> røre noget. Slå `switch.sparetilstand_provekorsel` fra, når du er tryg ved den.
 
-## Det rører den aldrig
-Låse, alarmer, kameraer, sirener, ventiler, robotplæneklippere/-støvsugere og vandvarmere kan ikke vælges og
-afvises også, hvis de alligevel dukker op. Vælg heller ikke køleskab, fryser, netværk eller servere som
-standby-stik – integrationen ved ikke, hvad der sidder i et stik.
+## Det lover den (sikkerhed)
+- **Alt sættes tilbage, som det var.** Hver del gemmer tilstanden *før* den ændrer noget, og sætter den tilbage
+  bagefter. Det gemte ligger på disken, så en genstart (også et strømsvigt) midt i en periode ikke taber noget.
+- **Varmepumper** tændes først på strømmen igen; tilstand, temperatur og flag sættes tilbage, når enheden svarer
+  (og har haft 20 sekunder til at starte) – højst 10 minutter efter.
+- **Uden elpriser starter den ikke.** Forsvinder prissensoren midt i en periode, kører perioden færdig efter de
+  priser, den allerede kendte (dagspriser ændrer sig ikke), og slutter til tiden. Efter 30 minutter uden priser
+  kommer en besked under Indstillinger → Reparationer.
+- **Sikkerhed går forud for besparelse:** udsugningen kører igen med det samme ved høj CO2, eller når 3D-printeren
+  printer; ventilationen går op igen ved høj CO2/fugt og kører normalt, mens anlæggets egen boost/køl kører; et stik
+  slukkes kun, når det, der sidder i det, ikke er i brug.
+- **Det rører den aldrig:** låse, alarmer, kameraer, sirener, ventiler, robotplæneklippere/-støvsugere og vandvarmere
+  kan ikke vælges og afvises, hvis de alligevel dukker op. Vælg heller ikke køleskab, fryser, netværk eller servere
+  som standby-stik – integrationen ved ikke, hvad der sidder i et stik.
+- **Personer bestemmer.** Lys, som en person tænder (kontakt, app), bliver aldrig dæmpet eller slukket.
+- **Omdøber du en enhed** i HA, følger Sparetilstand selv med. **Slettes** en enhed, kommer en reparation, der kan
+  fjerne den fra opsætningen med ét klik.
+- **Fjerner du integrationen,** sætter den alt tilbage først.
+- Én undtagelse: en skærm med en tilstedeværelses-sensor tændes ikke igen, hvis ingen er der, når perioden slutter –
+  dens egen automation tænder den, når nogen kommer.
+
+## Installation
+1. HACS → ⋮ → **Brugerdefinerede repositories** → `https://github.com/MRDonnii/sparetilstand`, type **Integration**.
+2. Find **Sparetilstand** i HACS, download den, og genstart Home Assistant.
+3. Indstillinger → Enheder og tjenester → **Tilføj integration** → Sparetilstand.
+
+## Opsætning trin for trin
+1. **Elpris:** vælg prissensoren (Strømligning, Energi Data Service, Nord Pool eller en anden med en prisliste).
+   Ligger morgendagens priser på en anden sensor, vælges den også. *Kvarter* følger prisen præcist, *time* er roligere.
+2. **Konfigurer** integrationen. Menuen er delt op:
+   - **Lys** – rum hvor automatisk lys dæmpes, og lys pr. rum (lysprofiler).
+   - **Pynt, skærm, stik og udsugning** – det, der slukkes eller holder pause.
+   - **Varmepumper og ventilation.**
+   - **Egne dele** – alt andet (se nedenfor).
+   - **Besked** – hvem der får beskeden dagen før.
+   - **Besparelse og målere**, **Ekstra**.
+   - **Se hvad hvert niveau gør** – en oversigt over, hvad Let, Mellem og Fuld gør med din opsætning.
+   - **Gem og luk** gemmer det hele.
+3. Tilføj betingelserne til dine lys- og skærm-automationer (se [Lys og skærm](#lys-og-skærm)).
+4. Kig i loggen (attributten `log` på `switch.sparetilstand_provekorsel`) et par dage, og slå så prøvekørsel fra.
+5. Slå **Følg planen** (`switch.sparetilstand_auto`) til – eller sig ja i beskeden dagen før.
 
 ## Niveauer
 | | Let | Mellem | Fuld |
@@ -25,7 +63,7 @@ standby-stik – integrationen ved ikke, hvad der sidder i et stik.
 | Standby-stik (kun når de ikke er i brug) | slukkes | slukkes | slukkes |
 | Udsugning (sikkerhed går forud) | pause | pause | pause |
 | Varmepumper | – | slukkes | slukkes |
-| Ventilation (kun i dyre perioder) | – | et trin ned | et trin ned |
+| Ventilation (kun i de dyreste timer) | – | ned | ned |
 | Lys (standard) | Normalt | Svagt | Slukket |
 
 Tabellen kan ændres pr. niveau i `text.sparetilstand_niveau_dele` (samme JSON som YAML-udgaven, fx
@@ -40,8 +78,9 @@ spring op til Fuld sker med det samme. Når man vælger et niveau, sættes **Lys
 - **Kun de dyreste timer**: kun perioder over *kør altid ved*-prisen.
 - **Hele dagen**: hele døgnet på dage, der kører efter reglen ovenfor.
 - Planen følges kun, når **Følg planen** er slået til, eller dagen er sat til "Kør alligevel".
-- Slår man sparetilstanden fra midt i en periode, holder planen pause resten af perioden. Slår man den selv til,
-  slukker planen den ikke.
+- Slår man sparetilstanden fra midt i en periode, holder planen pause resten af perioden. Slår man den til igen i
+  samme periode, følger den planen igen og slutter selv, når perioden slutter. Slår man den til uden for en periode,
+  kører den, til man selv slukker.
 
 Priser læses fra attributterne på **Strømligning** (`prices`), **Energi Data Service** (`raw_today`/`raw_tomorrow`)
 og **Nord Pool** (`raw_today`/`raw_tomorrow`) – kvarter- eller timepriser (timepriser = gennemsnit af kvartererne).
@@ -51,46 +90,78 @@ Når morgendagens priser er kommet (tidligst kl. 13), sendes én besked med tide
 **Ja, følg planen** / **Nej tak** (eller **OK** / **Nej, ikke i morgen**, eller **Kør alligevel** / **OK**). Beskeden har
 ikon (`mdi:leaf`) og farve og åbner det link, du vælger. Svaret kan også gives med tjenesten `sparetilstand.answer`.
 
-## Entiteter
-| Entitet | Hvad |
-|---|---|
-| `switch.sparetilstand` | Sparetilstand til/fra (manuelt) |
-| `switch.sparetilstand_auto` | Følg planen |
-| `switch.sparetilstand_varsel` | Besked dagen før |
-| `switch.sparetilstand_provekorsel` | Prøvekørsel (rører intet, skriver kun i loggen – attribut `log`) |
-| `select.sparetilstand_niveau` / `_lys_valg` / `_hvornaar` | Niveau, Lys, Hvornår |
-| `number.sparetilstand_*` | prisgrænse, mindste tid, kør altid ved, Mellem/Fuld fra, hold, huller, standby-watt, pynt-watt, svagt % |
-| `text.sparetilstand_niveau_dele` | Dele pr. niveau (JSON) |
-| `sensor.sparetilstand_plan` | Antal kørende perioder; attributter `perioder`, `dyre`, `blocks` (til elpriskort) |
-| `sensor.sparetilstand_dele` | Dele og deres status (attributter `dele`, `niveau_dele`, `aktivt_niveau`, `pris_nu`) – læses af ha-power-save-card |
-| `sensor.sparetilstand_status` / `_tekst` / `_aktivt_niveau` | Til/Fra, kort tekst, niveau lige nu |
-| `sensor.sparetilstand_sparet_effekt` / `_sparet_i_dag` / `_sparet_i_alt` | Besparelse |
-| `binary_sensor.sparetilstand_dyr_periode_nu` / `_plan_aktiv_nu` | Dyr periode nu / planen kører nu |
-| `binary_sensor.sparetilstand_lys_blokeret` | Til, når lyset ikke må tænde selv (lys Slukket) |
-| `binary_sensor.sparetilstand_skaerm_blokeret` | Til, når skærmen ikke må tænde selv |
 
-Tjenester: `sparetilstand.start` (valgfrit niveau), `sparetilstand.stop`, `sparetilstand.recompute_plan`,
-`sparetilstand.answer`, `sparetilstand.send_notification`.
+## Egne dele (alle slags enheder)
+Under **Konfigurer → Egne dele** kan du gøre enhver af disse til en del: kontakt, hjælper (til/fra), automation,
+lampe, blæser, valgliste, talværdi eller termostat. Du vælger:
+- **Hvad den skal være, mens der spares:** slukket/tændt; en lampe dæmpet til en procent; en blæser på en procent; en
+  mulighed fra valglisten; et tal; en termostat slukket eller sat til en temperatur.
+- **På hvilke niveauer** (Let, Mellem, Fuld).
+- **Valgfrit: "vent mens den er i brug"** – en entitet og de tilstande (fx `printing`, `playing`) eller den grænse
+  (fx 20 W), der betyder "i brug". Delen venter, til den ikke er i brug, og bliver den brugt, mens der spares, sættes
+  den tilbage, til den har været fri i 5 minutter.
 
-### Lys "Slukket" og skærm
-Integrationen slukker ikke dine lys-automationer (de skal stadig kunne slukke, når et rum bliver tomt). Læg i stedet
-en betingelse i de automationer, der **tænder** lys ved tilstedeværelse:
+Bagefter sættes den præcis tilbage (tilstand, lysstyrke, procent, valg, tal, temperatur og tilstand). Svarer enheden
+ikke, når perioden slutter, sættes den tilbage, så snart den svarer igen. Sletter du en del, mens den sparer, sættes
+den tilbage først.
+
+**Eksempel – en PC's strømprofil:** enhed `select.min_pc_power_profile`, mens der spares `Strømbesparelse`, alle
+niveauer. Har du i dag en automation, der skifter profilen, når `switch.sparetilstand` tænder og slukker, kan den
+slås fra, når den egne del er sat op og afprøvet i prøvekørsel – så sørger integrationen for at gemme den gamle profil
+og sætte den tilbage.
+
+## Lys og skærm
+Integrationen slukker ikke dine lys-automationer (de skal stadig kunne slukke, når et rum bliver tomt). I stedet
+fortæller `binary_sensor.sparetilstand_lys_blokeret` (tændt på niveauet *Fuld*, hvor lyset ikke tænder af sig selv),
+om lyset må tænde. Læg betingelsen på den del af automationen, der **tænder**:
+
+```yaml
+# Automation med en trigger for "nogen kom" (id: presence_on) og én for "rummet er tomt" (id: presence_off)
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: presence_on
+          - condition: state
+            entity_id: binary_sensor.sparetilstand_lys_blokeret
+            state: "off"
+        sequence:
+          - action: light.turn_on
+            target: {area_id: kokken}
+      - conditions:
+          - condition: trigger
+            id: presence_off
+        sequence:
+          - action: light.turn_off
+            target: {area_id: kokken}
+```
+
+Har automationen kun én betingelses-blok, kan den skrives som én skabelon:
 
 ```yaml
 conditions:
   - condition: template
     value_template: >-
-      {{ trigger.id not in ['presence_on'] or is_state('binary_sensor.sparetilstand_lys_blokeret', 'off') }}
+      {{ trigger.id != 'presence_on' or is_state('binary_sensor.sparetilstand_lys_blokeret', 'off') }}
 ```
 
-Det samme med `binary_sensor.sparetilstand_skaerm_blokeret` i automationen, der tænder skærmen. Lys "Svagt" skruer
-lys ned, som en automation/scene har tændt eller skruet op i de valgte rum (aldrig lys, en person har betjent).
+**Skærmen:** læg denne betingelse i den automation, der tænder skærmen:
+
+```yaml
+conditions:
+  - condition: state
+    entity_id: binary_sensor.sparetilstand_skaerm_blokeret
+    state: "off"
+```
+
+På *Svagt* (Mellem) dæmpes lys, som en automation eller scene har tændt i de valgte rum, til svag-procenten – aldrig
+lys, en person har tændt. Begge sensorer er slukket i prøvekørsel, så alt kører som normalt.
 
 ## Lysprofiler pr. rum (fra 0.1.0b3, slået fra som standard)
 Pr. rum vælger du, hvilke lamper der må tænde i sparetilstand, hvor kraftigt (%), om kun når det er mørkt (solen
 under horisonten eller en lysføler under en grænse), og på hvilke niveauer. Rum som bad/toilet kan få **"tænder altid
 svagt"** – de tænder svagt selv på Fuld. Mellem: kun de valgte lamper, svagt. Fuld: kun "altid svagt"-rum. Let: normalt.
-Profilerne gemmes i integrationen (ikke i en input_text) og rettes under Indstillinger → Lysprofiler eller i kortet.
+Profilerne gemmes i integrationen (ikke i en input_text) og rettes under Konfigurer → Lys → Lys pr. rum eller i kortet.
 Slå dem til med `switch.sparetilstand_lysprofiler`.
 
 Rummets egen automation skal kalde `sparetilstand.taend_rum` i stedet for sin normale tænding, når rummet står i
@@ -118,8 +189,8 @@ følere er over grænsen – med 100 ppm/5 % luft og 10 minutters ventetid, så 
 mens anlæggets egen boost/køl kører. Den slukker aldrig.
 
 ## Besparelse – sådan regnes den (fra 0.1.0b3)
-For hver del findes en måler på enheden (energi i kWh først, ellers effekt i W; kan vælges under Indstillinger →
-Besparelse pr. del). Ud fra HA's timestatistik regnes, hvad delen **plejer** at bruge i de samme timer – midterværdien
+For hver del findes en måler på enheden (energi i kWh først, ellers effekt i W; kan vælges under Konfigurer →
+Besparelse og målere → Målere pr. del). Ud fra HA's timestatistik regnes, hvad delen **plejer** at bruge i de samme timer – midterværdien
 af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvor Sparetilstand selv havde slukket.
 - **Forventet:** det sædvanlige forbrug i den planlagte periode × prisen i hvert kvarter/hver time. Vises i planen og i
   beskeden dagen før ("forventet besparelse ca. X kr").
@@ -139,6 +210,32 @@ af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvo
 - **Forvarmning:** de valgte termostater hæves 0,5–2 °C i timerne før en spare-periode (aldrig over komfortgrænsen) og
   sættes tilbage, når perioden starter.
 
+## Entiteter
+| Entitet | Hvad |
+|---|---|
+| `switch.sparetilstand` | Sparetilstand til/fra (manuelt) |
+| `switch.sparetilstand_auto` | Følg planen |
+| `switch.sparetilstand_varsel` | Besked dagen før |
+| `switch.sparetilstand_provekorsel` | Prøvekørsel (rører intet, skriver kun i loggen – attribut `log`) |
+| `select.sparetilstand_niveau` / `_lys_valg` / `_hvornaar` | Niveau, Lys, Hvornår |
+| `number.sparetilstand_*` | prisgrænse, mindste tid, kør altid ved, Mellem/Fuld fra, hold, huller, standby-watt, pynt-watt, svagt % |
+| `text.sparetilstand_niveau_dele` | Dele pr. niveau (JSON) |
+| `sensor.sparetilstand_plan` | Antal kørende perioder; attributter `perioder`, `dyre`, `blocks` (til elpriskort) |
+| `sensor.sparetilstand_dele` | Dele og deres status (attributter `dele`, `niveau_dele`, `aktivt_niveau`, `pris_nu`) – læses af ha-power-save-card |
+| `sensor.sparetilstand_status` / `_tekst` / `_aktivt_niveau` | Til/Fra, kort tekst, niveau lige nu |
+| `sensor.sparetilstand_sparet_effekt` / `_sparet_i_dag` / `_sparet_i_alt` | Besparelse |
+| `binary_sensor.sparetilstand_dyr_periode_nu` / `_plan_aktiv_nu` | Dyr periode nu / planen kører nu |
+| `binary_sensor.sparetilstand_lys_blokeret` | Til, når lyset ikke må tænde selv (lys Slukket) |
+| `binary_sensor.sparetilstand_skaerm_blokeret` | Til, når skærmen ikke må tænde selv |
+
+Tjenester: `sparetilstand.start` (valgfrit niveau), `sparetilstand.stop`, `sparetilstand.recompute_plan`,
+`sparetilstand.answer`, `sparetilstand.send_notification`.
+| `sensor.sparetilstand_sparet_<del>_kr` / `_kwh` | Sparet pr. del (lys, pynt, skaerm, varme, ventilation, stik, udsugning, egne) |
+
+Tjenester: `sparetilstand.start` (valgfrit niveau), `sparetilstand.stop`, `sparetilstand.recompute_plan`,
+`sparetilstand.answer`, `sparetilstand.send_notification`, `sparetilstand.taend_rum`, `sparetilstand.set_lysprofil`,
+`sparetilstand.slet_lysprofil`, `sparetilstand.foreslaa_lysprofiler`, `sparetilstand.dagsrapport`.
+
 ## Eksempel 1: Strømligning
 1. Installer via HACS (brugerdefineret repo `MRDonnii/sparetilstand`, type Integration) og genstart.
 2. Tilføj integrationen: Elpris `sensor.stromligning_current_price_vat`, morgendagens priser
@@ -155,24 +252,112 @@ har timepriser. Brug gerne en lavere prisgrænse, hvis sensoren er uden afgifter
 
 ---
 
+## Spørgsmål og svar
+**Hvad sker der, hvis Home Assistant genstarter midt i en periode?** Alt, der er ændret, står på disken. Efter
+starten fortsætter perioden, og alt sættes tilbage til tiden – også hvis en varmepumpe var ved at blive tændt igen.
+
+**Hvad hvis prissensoren forsvinder?** Se [sikkerhed](#det-lover-den-sikkerhed): den starter ikke uden priser, og en
+periode, der kører, slutter til tiden ud fra de priser, den kendte.
+
+**Kan jeg selv tænde lyset?** Ja, altid – med kontakt, app eller stemme. Kun lys, en automation tænder, holdes nede.
+
+**Hvordan springer jeg resten af i dag over?** Sluk `switch.sparetilstand`: alt sættes tilbage, og planen holder pause
+resten af perioden. Tænder du den igen, følger den planen igen. Hele dagen kan springes over fra beskeden dagen før.
+
+**Jeg ændrede noget selv under perioden – hvad sker der bagefter?** Det, Sparetilstand ændrede, sættes tilbage til det,
+det var *før* perioden. Stik, du selv har tændt, røres ikke.
+
+**Hvorfor slukker et standby-stik ikke?** Det bruger mere end standby-grænsen (`number.sparetilstand_standby_watt`),
+eller forbruget har ikke været lavt længe nok. Kortet viser "Venter – i brug".
+
+**Hvordan ser jeg, hvad den gør?** I `switch.sparetilstand_provekorsel`'s attribut `log`, i
+`sensor.sparetilstand_dele` (hver del med status) og under Konfigurer → *Se hvad hvert niveau gør*.
+
+---
+
 ## English
 
-Sparetilstand ("power save mode") saves electricity on expensive days. It switches off decoration and standby
-plugs, pauses an exhaust fan (safety first), switches off heat pumps (another heat source takes over), lowers the
-ventilation one step in expensive hours and keeps lights from switching on fully by themselves. Everything it changes
-is saved first and **restored exactly** afterwards, also across restarts. It can follow a plan from the electricity
-prices (Strømligning, Energi Data Service, Nord Pool; quarter or hour prices). It starts in **dry run**: it only logs
-what it would do until you switch `switch.sparetilstand_provekorsel` off.
+Sparetilstand ("power save mode") saves electricity when power is expensive. It switches off decoration, standby
+plugs and screens, pauses an exhaust fan, switches off heat pumps (another heat source, e.g. district heating, takes
+over), lowers the ventilation in the most expensive hours, keeps automatic lights low and can set **any** switch,
+light, fan, select, number or thermostat to a saving value. Everything it changes is saved first and **restored
+exactly** afterwards, also across restarts. It can run by itself from the electricity prices. No AI decides
+anything; the rules are fixed.
 
-It can never touch locks, alarm panels, cameras, sirens, valves, mowers, vacuums or water heaters. Do not add
-fridges, freezers, network gear or servers as standby plugs.
+> Beta. It starts in **dry run**: it works out the plan and writes down what it *would* do without touching anything.
+> Switch `switch.sparetilstand_provekorsel` off when you trust it.
 
-Levels Let/Mellem/Fuld (light/medium/full) and "Automatisk efter pris" (by price) work as in the Danish table above.
-The plan rule, the notification the day before (with actionable buttons, icon and colour), all entities and services
-are listed above; entity ids are the same in both languages. For lights "Slukket" add the condition
-`binary_sensor.sparetilstand_lys_blokeret` is `off` to the automations that switch lights on by presence.
+### Guarantees
+- **Everything is put back as it was** – the state before the change is saved to disk first, so a restart (or a power
+  cut) in the middle of a period loses nothing.
+- **Heat pumps** get their power back first; mode, set point and flags are restored once the unit answers again (and
+  had 20 s to start), at the latest after 10 minutes.
+- **No prices, no start.** If the price sensor disappears during a period, the period finishes on the prices already
+  known (day-ahead prices do not change) and ends on time. After 30 minutes without prices a repair issue appears.
+- **Safety before saving:** the exhaust runs again at once on high CO2 or while the 3D printer prints; ventilation
+  goes up on high CO2/humidity and runs normally during the unit's own boost/cooling; a plug is only switched off
+  when what is on it is idle.
+- **Never touched:** locks, alarm panels, cameras, sirens, valves, mowers, vacuums and water heaters cannot be chosen.
+  Do not add fridges, freezers, network gear or servers as standby plugs.
+- **People decide:** a light a person switches on is never dimmed or switched off.
+- **Renamed entities** are followed automatically; **deleted** ones raise a repair issue that removes them with one click.
+- **Removing the integration** puts everything back first.
+- One exception: a screen with a presence sensor is not switched back on when nobody is there at the end – its own
+  automation switches it on when someone arrives.
 
-Savings are an estimate from measured power before switching off × the current price, minus the cost of the heat
-the other source now delivers for heat pumps that were heating.
+### Install
+HACS → ⋮ → **Custom repositories** → `https://github.com/MRDonnii/sparetilstand`, type **Integration**. Download
+**Sparetilstand**, restart Home Assistant, then Settings → Devices & services → **Add integration** → Sparetilstand.
+
+### Set-up
+1. **Electricity price:** pick the price sensor (Strømligning, Energi Data Service, Nord Pool or any sensor with a price
+   list). *Quarter hours* follow the price exactly; *hours* are calmer.
+2. **Configure:** the menu is grouped – Lights, Decoration/screen/plugs/exhaust, Heat pumps and ventilation, **Your own
+   parts**, Notification, Savings and meters, Extras, and **See what each level does** (a preview). *Save and close*
+   stores everything.
+3. Add the light and screen conditions below to your own automations.
+4. Watch the log (attribute `log` on `switch.sparetilstand_provekorsel`) for a few days, then switch dry run off.
+5. Switch on **Follow the plan** (`switch.sparetilstand_auto`), or answer yes in the notification the day before.
+
+### Levels
+*Let* (light): decoration, screen, standby plugs, exhaust. *Mellem* (medium): also heat pumps, ventilation down in
+the most expensive hours, lights dim. *Fuld* (full): as Mellem, and lights do not switch on by themselves.
+*Automatisk efter pris* picks the level from the price (Mellem from 7.50, Fuld from 10 kr/kWh by default), holds a
+level at least 30 minutes, but jumps up to Fuld at once. Which part runs on which level can be changed in
+`text.sparetilstand_niveau_dele`; your own parts have their levels in their own settings.
+
+### Your own parts
+Configure → **Your own parts** turns any switch, helper, automation, light, fan, select, number or thermostat into a
+part: choose the value while saving (off/on, a light dimmed to a percent, a fan percent, a select option, a number,
+a thermostat off or set to a temperature), the levels, and optionally "wait while in use" (an entity plus states such
+as `printing`, or a limit such as 20 W). Afterwards it is restored exactly; an entity that does not answer at the end
+is restored as soon as it answers again. Example: a PC power profile `select.my_pc_power_profile` → `Power saving` on
+all levels replaces a hand-made automation that followed `switch.sparetilstand`.
+
+### Lights and screen
+`binary_sensor.sparetilstand_lys_blokeret` is on when lights must not switch on by themselves (level Fuld). Add it as a
+condition to the part of your automation that **turns lights on** (not to the part that turns them off):
+
+```yaml
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.id != 'presence_on' or is_state('binary_sensor.sparetilstand_lys_blokeret', 'off') }}
+```
+
+Screen: add `binary_sensor.sparetilstand_skaerm_blokeret` is `off` to the automation that switches the screen on. On
+*Dim*, lights an automation or scene switched on in the chosen areas are capped at the dim percentage. Light profiles
+per room (Lights → Light per room) use the service `sparetilstand.taend_rum` – see the Danish example above. Both
+sensors are off in dry run.
+
+### FAQ
+- **HA restarts during a period?** Nothing is lost; the period continues and everything is restored on time.
+- **Can I still switch lights on myself?** Always.
+- **Skip the rest of today?** Switch `switch.sparetilstand` off: everything is restored and the plan pauses for the rest
+  of the period. Switching it on again resumes the plan.
+- **Why does a plug not switch off?** It uses more than `number.sparetilstand_standby_watt`, or not for long enough yet.
+
+Entities, services, the plan rule, the notification and the savings calculation are described in the Danish part
+above; entity ids are the same in every language, and entity names follow the language of your Home Assistant.
 
 License: MIT.
