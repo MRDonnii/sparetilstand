@@ -27,6 +27,7 @@ from .const import (
     CONF_SCREEN_AUTOMATIONS,
     CONF_SCREEN_BUSY,
     CONF_SCREEN_ENTITIES,
+    CONF_SCREEN_MODE,
     CONF_SCREEN_PRESENCE,
     CONF_VENT_AUTO_MODES,
     CONF_VENT_BOOST,
@@ -58,6 +59,8 @@ from .const import (
     PART_PLUGS,
     PART_SCREEN,
     PART_VENT,
+    SCREEN_ALWAYS,
+    SCREEN_IDLE_S,
     VENT_CO2_HYST,
     VENT_HOLD_S,
     VENT_HUM_HYST,
@@ -171,8 +174,10 @@ class LightPart(Part):
 
 # ---------------------------------------------------------------------------------------------- screen
 class ScreenPart(Part):
-    """Screens: turned off at start when nobody is there; their presence automations get the gate
-    binary_sensor.sparetilstand_skaerm_blokeret (or are switched off, if listed)."""
+    """Screens: turned off at start when nobody is there (mode "absent") or always (mode "always"); their presence
+    automations get the gate binary_sensor.sparetilstand_skaerm_blokeret (or are switched off, if listed).
+    In mode "always" a screen woken by touch is switched off again after SCREEN_IDLE_S. Only the screen entities
+    are switched (e.g. a display/DPMS light), never the computer behind them."""
 
     key = PART_SCREEN
 
@@ -192,14 +197,32 @@ class ScreenPart(Part):
         pres = self.opts.get(CONF_SCREEN_PRESENCE)
         return None if not pres else self.state(pres) == STATE_ON
 
+    def _always(self) -> bool:
+        return self.opts.get(CONF_SCREEN_MODE) == SCREEN_ALWAYS
+
+    def _busy(self) -> bool:
+        return any(self.state(e) == STATE_ON for e in self.opts.get(CONF_SCREEN_BUSY, []))
+
     async def apply(self, ctx):
         scr = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, [])}
         aut = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_AUTOMATIONS, [])}
         await self._off([e for e, s in aut.items() if s == STATE_ON])
-        busy = any(self.state(e) == STATE_ON for e in self.opts.get(CONF_SCREEN_BUSY, []))
-        if not busy and self._present() is not True:
+        if not self._busy() and (self._always() or self._present() is not True):
             await self._off([e for e, s in scr.items() if s == STATE_ON])
         return {"s": scr, "aut": aut}
+
+    async def keep(self, ctx, saved):
+        # "always": a screen someone woke (touch) goes off again after a short while.
+        if not self._always() or self._busy():
+            return saved
+        now = time.time()
+        idle = []
+        for e in self.opts.get(CONF_SCREEN_ENTITIES, []):
+            st = self.hass.states.get(e)
+            if st is not None and st.state == STATE_ON and now - st.last_changed.timestamp() >= SCREEN_IDLE_S:
+                idle.append(e)
+        await self._off(idle)
+        return saved
 
     async def restore(self, ctx, saved):
         await self._on([e for e, s in saved.get("aut", {}).items() if s == STATE_ON])

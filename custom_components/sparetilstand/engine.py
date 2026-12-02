@@ -234,6 +234,8 @@ class Engine(ExtrasMixin):
                 # The one-time listener is gone once it has fired; do not try to remove it again on unload.
                 if unsub_started in self._unsubs:
                     self._unsubs.remove(unsub_started)
+                # The price integration may have loaded after us: show the plan now, not only after the first run.
+                self.refresh_plan()
                 self._unsubs.append(async_call_later(hass, 60, _go))
 
             unsub_started = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started)
@@ -303,10 +305,29 @@ class Engine(ExtrasMixin):
                 out += part.entities()
         return list(dict.fromkeys(e for e in out if e))
 
+    def price_entities(self) -> list[str]:
+        o = self.options
+        return [e for e in (o.get(CONF_PRICE_ENTITY), o.get(CONF_TOMORROW_ENTITY), o.get(CONF_RESOLUTION_ENTITY)) if e]
+
+    @callback
+    def refresh_plan(self) -> None:
+        """Recompute the plan from the prices (no part is switched): after a restart and before the first run."""
+        if self._stopping:
+            return
+        self.compute_plan()
+        self.notify_entities()
+
     @callback
     def _on_watched(self, event: Event) -> None:
+        if self._stopping:
+            return
+        if not self._started:
+            # Before the first run (just after a restart) the prices often arrive late: keep the plan up to date.
+            if event.data.get("entity_id") in self.price_entities():
+                self.refresh_plan()
+            return
         # Sensors such as CO2 or power can change every few seconds: at most one run per STATE_DEBOUNCE_S.
-        if self._stopping or not self._started or self._debouncer is None:
+        if self._debouncer is None:
             return
         self.hass.async_create_task(self._debouncer.async_call())
 
