@@ -402,7 +402,7 @@
       },
       "custom_value": {
         "title": "Egen del (2/2)",
-        "description": "Hvad skal {entity} være, mens der spares? (Den er '{now}' nu.) Bagefter sættes den præcis tilbage, som den var.",
+        "description": "Hvad skal {entity} være, mens der spares? (Den er {now} nu.) Bagefter sættes den præcis tilbage, som den var.",
         "data": {
           "value": "Mens der spares",
           "mode": "Mens der spares",
