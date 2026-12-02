@@ -26,8 +26,10 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
+from .extras import ExtrasMixin, default_est
 from .const import (
     ACTION_PREFIX,
+    CONF_VENT_LOWEST,
     CONF_COP,
     CONF_COP_VALUE,
     CONF_DH_PRICE,
@@ -120,6 +122,16 @@ def default_data() -> dict[str, Any]:
         "saved_today": 0.0,
         "saved_today_date": "",
         "saved_total": 0.0,
+        # 0.1.0b3
+        "est": default_est(),
+        "profiles": {},
+        "profiles_on": False,
+        "al_manual": [],
+        "report": True,
+        "away_full": False,
+        "machines_on": False,
+        "preheat_on": False,
+        "preheat": {},
     }
 
 
@@ -140,7 +152,7 @@ def normalise_matrix(raw: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
-class Engine:
+class Engine(ExtrasMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -159,6 +171,7 @@ class Engine:
         self._dim_timer: Any = None
         self._started = False
         self._last_minute = 0.0
+        self._extras_init()
 
     # ------------------------------------------------------------------ persistence
     async def async_load(self) -> None:
@@ -168,6 +181,7 @@ class Engine:
             base.update(stored)
             base["numbers"] = {**default_data()["numbers"], **(stored.get("numbers") or {})}
             base["matrix"] = normalise_matrix(stored.get("matrix"))
+            base["est"] = {**default_est(), **(stored.get("est") or {})}
             self.data = base
         self.compute_plan()
 
@@ -184,6 +198,8 @@ class Engine:
         async def _go(_now: Any = None) -> None:
             self._started = True
             await self.async_run(reason="start", periodic=True)
+            await self.async_refresh_baselines(force=True)
+            await self.async_refresh_machines()
 
         if hass.state is CoreState.running:
             self._unsubs.append(async_call_later(hass, 30, _go))
@@ -197,7 +213,14 @@ class Engine:
         async def _tick(_now: Any) -> None:
             if self._started:
                 await self.async_run(reason="tick", periodic=True)
-                self._count_savings()
+                try:
+                    self.count_savings()
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Sparetilstand: savings count failed")
+                if time.time() - self._base_t >= 3600:
+                    self.hass.async_create_task(self.async_refresh_baselines())
+                if self.options.get("machines") and time.time() - self._mach_t >= 6 * 3600:
+                    self.hass.async_create_task(self.async_refresh_machines())
 
         self._unsubs.append(async_track_time_interval(hass, _tick, timedelta(minutes=1)))
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_action))
@@ -425,6 +448,8 @@ class Engine:
         return m.get(level or "", m.get("Let", DEFAULT_MATRIX["Let"]))
 
     def target_level(self) -> str:
+        if self.away_full():
+            return LEVEL_FULD
         lvl = self.data["level"]
         if lvl in LEVELS:
             return lvl
@@ -465,7 +490,7 @@ class Engine:
             d["light_since"] = time.time()
         elif key == "when" and value in WHEN_OPTIONS:
             d["when"] = value
-        elif key in ("auto", "varsel"):
+        elif key in ("auto", "varsel", "profiles_on", "report", "away_full", "machines_on", "preheat_on"):
             d[key] = bool(value)
         elif key == "dry_run":
             await self.set_dry_run(bool(value))
@@ -560,6 +585,8 @@ class Engine:
     async def _run(self, periodic: bool) -> None:
         d = self.data
         self.compute_plan()
+        self.compute_forecast()
+        was_on = bool(d["on"])
 
         # 1. Plan control (manual has priority: a manual off inside a period pauses the rest of it).
         active = self.plan_active()
@@ -624,9 +651,14 @@ class Engine:
                 self.log(f"Del sat tilbage: {key}")
             self.save()
 
-        # 5. Dimming, notification, repairs.
-        if on and d["light"] == LIGHT_DIM:
+        # 5. Light profiles, dimming, pre-heating, day report, notification, repairs.
+        if d.get("al_manual") and not self.profile_rooms():
+            await self.release_profiles()
+        if on and (d["light"] == LIGHT_DIM or self.profile_rooms()):
             await self._dim()
+        await self.handle_preheat()
+        if was_on and not d["on"]:
+            self.est()["report_due"] = True
         await self._maybe_notify()
         self._check_repairs()
         self.save()
@@ -637,7 +669,9 @@ class Engine:
         dom, srv = event.data.get("domain"), event.data.get("service")
         if (dom, srv) not in (("light", "turn_on"), ("scene", "turn_on"), ("adaptive_lighting", "apply")):
             return
-        if not (self.data["on"] and self.data["light"] == LIGHT_DIM and self.options.get(CONF_DIM_AREAS)):
+        if not self.data["on"] or not (
+            (self.data["light"] == LIGHT_DIM and self.options.get(CONF_DIM_AREAS)) or self.profile_rooms()
+        ):
             return
         if self._dim_timer:
             self._dim_timer()
@@ -674,27 +708,61 @@ class Engine:
         return out
 
     async def _dim(self) -> None:
+        """Lights an automation/script switched on or up after the mode started (never a person): in a room with
+        a light profile only the profile's lamps may be on, at the profile's level; elsewhere (Svagt) every lamp is
+        capped at svagt_procent."""
         d = self.data
-        if not (d["on"] and d["light"] == LIGHT_DIM):
+        if not d["on"]:
             return
-        pct = int(self.number("svagt_procent"))
-        limit = round(pct * 255 / 100) + 3
         since = float(d.get("light_since") or 0)
-        todo = []
-        for e in self.dim_lights():
-            st = self.hass.states.get(e)
-            if st is None or st.state != STATE_ON:
-                continue
-            b = st.attributes.get("brightness")
-            # Only lights an automation/script switched on or up after the mode started; never a person.
-            if (
-                isinstance(b, (int, float)) and b > limit
-                and st.context.parent_id is not None and st.context.user_id is None
-                and st.last_updated.timestamp() > since
-            ):
-                todo.append(e)
-        if todo:
-            await self.call("light", "turn_on", {"entity_id": todo, "brightness_pct": pct, "transition": 1})
+        rooms = set(self.profile_rooms())
+        prof = self.profiles()
+        caps: dict[int, list[str]] = {}
+        off: list[str] = []
+
+        def _auto(st: Any) -> bool:
+            return st.context.parent_id is not None and st.context.user_id is None and st.last_updated.timestamp() > since
+
+        if d["light"] == LIGHT_DIM:
+            pct = int(self.number("svagt_procent"))
+            room_lights = self._room_lights_cache(rooms)
+            for e in self.dim_lights():
+                if e in room_lights:
+                    continue
+                st = self.hass.states.get(e)
+                if st is None or st.state != STATE_ON:
+                    continue
+                b = st.attributes.get("brightness")
+                if isinstance(b, (int, float)) and b > round(pct * 255 / 100) + 3 and _auto(st):
+                    caps.setdefault(pct, []).append(e)
+        if rooms:
+            exclude = set(self.options.get(CONF_DIM_EXCLUDE, []))
+            pat = self.options.get(CONF_DIM_EXCLUDE_PATTERN) or ""
+            try:
+                rx = re.compile(pat) if pat else None
+            except re.error:
+                rx = None
+            for e, area in self.lights_in_areas(rooms).items():
+                if e in exclude or (rx and rx.search(e)):
+                    continue
+                st = self.hass.states.get(e)
+                if st is None or st.state != STATE_ON or not _auto(st):
+                    continue
+                p = prof[area]
+                allowed = self._expand(p["lys"])
+                if e in allowed:
+                    b = st.attributes.get("brightness")
+                    if isinstance(b, (int, float)) and b > round(p["pct"] * 255 / 100) + 3:
+                        caps.setdefault(int(p["pct"]), []).append(e)
+                elif not isinstance(st.attributes.get("entity_id"), (list, tuple)) and not (self._expand([e]) & allowed):
+                    off.append(e)  # a single lamp outside the profile (groups are never switched off)
+        for pct, ids in caps.items():
+            await self.call("light", "turn_on", {"entity_id": sorted(set(ids)), "brightness_pct": pct, "transition": 1})
+        if off:
+            await self.call("light", "turn_off", {"entity_id": sorted(set(off)), "transition": 1})
+
+    def _room_lights_cache(self, rooms: set[str]) -> set[str]:
+        return set(self.lights_in_areas(rooms)) if rooms else set()
 
     # ------------------------------------------------------------------ savings
     def saved_watts(self) -> tuple[float, float]:
@@ -714,18 +782,6 @@ class Engine:
         cop = self._value(CONF_COP, CONF_COP_VALUE, 3.0)
         # Heat pumps that were heating: that heat now comes from the other source, so its cost is subtracted.
         return round(((w - wd) * price + wd * max(price - cop * dh, 0.0)) / 1000, 3)
-
-    def _count_savings(self) -> None:
-        d = self.data
-        today = dt_util.now().date().isoformat()
-        if d.get("saved_today_date") != today:
-            d["saved_today"] = 0.0
-            d["saved_today_date"] = today
-        per_min = self.kr_per_hour() / 60
-        if per_min > 0:
-            d["saved_today"] = round(d["saved_today"] + per_min, 3)
-            d["saved_total"] = round(d["saved_total"] + per_min, 3)
-            self.save()
 
     # ------------------------------------------------------------------ notification the day before
     def tomorrow_has_prices(self) -> bool:
@@ -779,6 +835,11 @@ class Engine:
                        "så sparetilstand er ikke nødvendig.")
             actions = [{"action": f"{ACTION_PREFIX}TVING_{day}", "title": "Kør alligevel"},
                        {"action": f"{ACTION_PREFIX}OK_{day}", "title": "OK"}]
+        if kor:
+            msg += self.forecast_text() if self.forecast.get("dag") == day else ""
+            tips = self.machine_suggestions()
+            if tips:
+                msg += f" Tip: {tips[0]['navn']} – {tips[0]['tekst'][0].lower()}{tips[0]['tekst'][1:]}."
         title = "Dyr strøm i morgen" if kor else "Strømpris i morgen"
         return title, msg, actions
 
@@ -822,6 +883,7 @@ class Engine:
         out = [o.get(CONF_PRICE_ENTITY)]
         for part in self.parts.values():
             out += part.entities()
+        out += self.extra_entities()
         return [e for e in dict.fromkeys(out) if e]
 
     def _check_repairs(self) -> None:
@@ -884,8 +946,16 @@ class Engine:
             text = f"Prøvekørsel · {text}"
         return text[:255]
 
-    def parts_list(self) -> list[dict[str, Any]]:
-        """Same shape as the YAML sensor.sparetilstand_dele 'dele' attribute (read by ha-power-save-card)."""
+    def parts_list(self, estimates: bool = True) -> list[dict[str, Any]]:
+        """Same shape as the YAML sensor.sparetilstand_dele 'dele' attribute (read by ha-power-save-card).
+        0.1.0b3 adds the savings numbers per row (forventet_*/sparet_*/kilde/metode/aktiv)."""
+        out = self._parts_rows()
+        if estimates:
+            for r in out:
+                r.update(self.row_numbers(r["id"]))
+        return out
+
+    def _parts_rows(self) -> list[dict[str, Any]]:
         d = self.data
         on = bool(d["on"])
         saved = d["saved"]
@@ -931,14 +1001,23 @@ class Engine:
         if self.parts[PART_VENT].configured():
             row = self.matrix_row(d.get("active_level"))
             if PART_VENT in saved:
-                st = "Ét trin ned nu"
+                st = self.parts[PART_VENT].status(saved[PART_VENT])
             elif on and row.get("e"):
                 st = "Venter på en dyr time"
             else:
                 st = ""
+            vp = self.parts[PART_VENT]
+            if vp.lowest_mode:
+                lo = int(self.options.get(CONF_VENT_LOWEST, 1))
+                gor = f"Laveste trin ({lo}) i dyre timer – går op ved høj CO2/fugt"
+                info = "Kører normalt, når ventilationens egen boost/køl er i gang. Slukker aldrig"
+            else:
+                gor = "Ét trin ned i dyre timer"
+                info = "Aldrig under det laveste trin. Kører normalt ved høj CO2/fugt"
+            esc = int((saved.get(PART_VENT) or {}).get("esc", 0))
             out.append({"id": "ventilation", "navn": "Ventilation", "ikon": "mdi:fan", "del": "e",
-                        "gor": "Ét trin ned i dyre timer", "info": "Aldrig under det laveste trin", "status": st,
-                        "tone": "ok" if PART_VENT in saved else ("wait" if st else "")})
+                        "gor": gor, "info": info, "status": st,
+                        "tone": "ok" if PART_VENT in saved and esc < 2 else ("wait" if st else "")})
         ex = saved.get(PART_EXHAUST)
         if self.parts[PART_EXHAUST].configured():
             if ex and ex.get("gp"):

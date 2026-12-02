@@ -11,8 +11,17 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entity import SpareEntity
 
-ICONS = {"main": "mdi:leaf", "auto": "mdi:calendar-clock", "varsel": "mdi:bell-ring-outline", "provekorsel": "mdi:test-tube"}
-KEYS = {"main": "on", "auto": "auto", "varsel": "varsel", "provekorsel": "dry_run"}
+ICONS = {
+    "main": "mdi:leaf", "auto": "mdi:calendar-clock", "varsel": "mdi:bell-ring-outline", "provekorsel": "mdi:test-tube",
+    "lysprofiler": "mdi:lightbulb-group-outline", "dagsrapport": "mdi:message-text-clock-outline",
+    "tomt_hus_fuld": "mdi:home-export-outline", "maskineforslag": "mdi:dishwasher", "forvarmning": "mdi:radiator",
+}
+KEYS = {
+    "main": "on", "auto": "auto", "varsel": "varsel", "provekorsel": "dry_run",
+    # 0.1.0b3 – all new functions start off (except the day report, which only sends a message).
+    "lysprofiler": "profiles_on", "dagsrapport": "report", "tomt_hus_fuld": "away_full",
+    "maskineforslag": "machines_on", "forvarmning": "preheat_on",
+}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
@@ -24,7 +33,7 @@ class SpareSwitch(SpareEntity, SwitchEntity):
     def __init__(self, engine, key: str) -> None:
         super().__init__(engine, key, "switch")
         self._attr_icon = ICONS[key]
-        if key in ("varsel", "provekorsel"):
+        if key not in ("main", "auto"):
             self._attr_entity_category = EntityCategory.CONFIG
         if key == "main":
             self._attr_name = None

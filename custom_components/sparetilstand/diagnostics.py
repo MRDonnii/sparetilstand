@@ -21,4 +21,10 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry) -> dict
         "price_slots": len(eng.slots),
         "price_now": eng.price_now(),
         "log": list(eng.dry_log),
+        "sources": eng.row_sources(),
+        "baselines": eng.baselines,
+        "baseline_days": eng.base_info,
+        "forecast": eng.forecast,
+        "machines": eng.machine_info,
+        "light_profile_rooms": eng.profile_rooms(),
     }

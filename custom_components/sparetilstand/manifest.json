@@ -1,7 +1,13 @@
 {
   "domain": "sparetilstand",
   "name": "Sparetilstand",
-  "codeowners": ["@MRDonnii"],
+  "after_dependencies": [
+    "recorder",
+    "adaptive_lighting"
+  ],
+  "codeowners": [
+    "@MRDonnii"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/MRDonnii/sparetilstand",
   "integration_type": "service",
@@ -9,5 +15,5 @@
   "issue_tracker": "https://github.com/MRDonnii/sparetilstand/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.0b2"
+  "version": "0.1.0b3"
 }

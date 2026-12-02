@@ -30,6 +30,11 @@ from .const import (
     CONF_SCREEN_ENTITIES,
     CONF_SCREEN_PRESENCE,
     CONF_VENT_AUTO_MODES,
+    CONF_VENT_BOOST,
+    CONF_VENT_CO2,
+    CONF_VENT_CO2_LIMIT,
+    CONF_VENT_HUM,
+    CONF_VENT_HUM_LIMIT,
     CONF_VENT_LEVEL,
     CONF_VENT_MANUAL_MODES,
     CONF_VENT_MAX,
@@ -38,6 +43,8 @@ from .const import (
     CONF_VENT_MODE,
     CONF_VENT_NORMAL,
     CONF_VENT_POWER,
+    CONF_VENT_LOWEST,
+    CONF_VENT_SAVE_MODE,
     DEFAULT_VENT_AUTO,
     DEFAULT_VENT_MANUAL,
     HP_AVAILABLE,
@@ -52,6 +59,10 @@ from .const import (
     PART_PLUGS,
     PART_SCREEN,
     PART_VENT,
+    VENT_CO2_HYST,
+    VENT_HOLD_S,
+    VENT_HUM_HYST,
+    VENT_LOWEST,
 )
 
 if TYPE_CHECKING:
@@ -265,7 +276,8 @@ class HeatPart(Part):
             units.append(
                 {
                     "c": mode,
-                    "t": st.attributes.get("temperature") if st else None,
+                    # When the house was pre-heated, the set point to go back to is the one from before that.
+                    "t": self.engine.preheat_original(c, st.attributes.get("temperature")) if st else None,
                     "q": q,
                     "fl": {f: self.state(f) for f in u.get(HP_FLAGS, [])},
                 }
@@ -339,8 +351,58 @@ class HeatPart(Part):
 
 
 # ---------------------------------------------------------------------------------------------- ventilation
+ESC_SAVE, ESC_STEP, ESC_NORMAL = 0, 1, 2
+
+
+def vent_need(
+    co2: list[tuple[str, float]],
+    hum: list[tuple[str, float]],
+    boost: str | None,
+    co2_limit: float,
+    hum_limit: float,
+    prev: int,
+    prev_why: str,
+    since: float,
+    now: float,
+) -> tuple[int, str, bool]:
+    """How much the ventilation may save now, with hysteresis so it does not hop.
+
+    ESC_SAVE = the chosen saving (lowest level or one step down), ESC_STEP = only one step down (high CO2 or
+    humidity somewhere), ESC_NORMAL = run as normal (the unit's own boost/cooling is running – never fight it).
+    Back down only when every sensor is clearly under the limit (CO2 100 ppm, humidity 5 % under) and at least
+    10 minutes after the last raise.
+    """
+    if boost:
+        return ESC_NORMAL, boost, True
+    high = [(v - co2_limit, f"CO2 {n} {round(v)} ppm") for n, v in co2 if v >= co2_limit]
+    high += [(v - hum_limit, f"fugt {n} {round(v)} %") for n, v in hum if v >= hum_limit]
+    if high:
+        return ESC_STEP, max(high)[1], True
+    calm = all(v < co2_limit - VENT_CO2_HYST for _, v in co2) and all(v < hum_limit - VENT_HUM_HYST for _, v in hum)
+    if prev > ESC_SAVE and (not calm or now - since < VENT_HOLD_S):
+        return ESC_STEP, prev_why or "", False
+    return ESC_SAVE, "", False
+
+
+def vent_targets(saved: dict[str, Any], esc: int, lowest_mode: bool, lowest: int) -> dict[str, int]:
+    """The values to set for an escalation state. Keys: n (normal), x (max), mi (min), l (manual level)."""
+    n, x, mi, lv, mini = (int(saved.get(k) or 0) for k in ("n", "x", "mi", "l", "mini"))
+    mini = max(mini, 1)
+    orig = {"n": n, "x": x, "mi": mi, "l": lv}
+    step_n = max(n - 1, mini, 1)
+    step = {"n": step_n, "x": max(x - 1, step_n), "mi": mi, "l": max(lv - 1, mini, 1) if lv > 0 else 0}
+    if esc >= ESC_NORMAL or (not lowest_mode and esc == ESC_STEP):
+        return orig
+    if esc == ESC_STEP or not lowest_mode:
+        return step
+    lo = max(int(lowest), 1)
+    return {"n": lo, "x": lo, "mi": min(mi, lo) if mi else 0, "l": lo if lv > 0 else 0}
+
+
 class VentPart(Part):
-    """Ventilation one step down, only in expensive periods; never below the minimum, never off."""
+    """Ventilation down in expensive periods: one step down, or (option) to the lowest level. It goes up again by
+    itself while CO2 or humidity is high, and runs normally while the unit's own boost/cooling is on. Never off,
+    and only through the normal/max/min level entities (nothing else on the unit is touched)."""
 
     key = PART_VENT
 
@@ -351,7 +413,11 @@ class VentPart(Part):
     def entities(self) -> list[str]:
         o = self.opts
         keys = (CONF_VENT_MODE, CONF_VENT_NORMAL, CONF_VENT_MAX, CONF_VENT_MIN, CONF_VENT_LEVEL, CONF_VENT_POWER)
-        return [o[k] for k in keys if o.get(k)]
+        return [o[k] for k in keys if o.get(k)] + list(o.get(CONF_VENT_CO2, [])) + list(o.get(CONF_VENT_HUM, []))
+
+    @property
+    def lowest_mode(self) -> bool:
+        return self.opts.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST
 
     def _read(self) -> dict[str, Any]:
         o = self.opts
@@ -363,6 +429,7 @@ class VentPart(Part):
             "mini": int(mini or 1),
             "norm": int(self.num(o.get(CONF_VENT_NORMAL), 0) or 0) if o.get(CONF_VENT_NORMAL) else 0,
             "maks": int(self.num(o.get(CONF_VENT_MAX), 0) or 0) if o.get(CONF_VENT_MAX) else 0,
+            "mi": int(self.num(o.get(CONF_VENT_MIN), 0) or 0) if o.get(CONF_VENT_MIN) else 0,
             "trin": int(self.num(o.get(CONF_VENT_LEVEL), 0) or 0) if o.get(CONF_VENT_LEVEL) else 0,
         }
 
@@ -371,6 +438,30 @@ class VentPart(Part):
 
     def _manual_modes(self) -> list[str]:
         return list(self.opts.get(CONF_VENT_MANUAL_MODES) or DEFAULT_VENT_MANUAL)
+
+    def _named(self, ids: list[str]) -> list[tuple[str, float]]:
+        out = []
+        for e in ids:
+            v = self.num(e, None)
+            if v is None:
+                continue
+            out.append((self.engine.place_name(e), v))
+        return out
+
+    def safety(self, saved: dict[str, Any]) -> tuple[int, str, bool]:
+        o = self.opts
+        boost = None
+        for e in o.get(CONF_VENT_BOOST, []):
+            s = self.state(e)
+            v = _f(s, None)
+            if s == STATE_ON or (v is not None and v > 0):
+                boost = "ventilationens egen boost/køl kører"
+                break
+        return vent_need(
+            self._named(o.get(CONF_VENT_CO2, [])), self._named(o.get(CONF_VENT_HUM, [])), boost,
+            float(o.get(CONF_VENT_CO2_LIMIT, 1000)), float(o.get(CONF_VENT_HUM_LIMIT, 65)),
+            int(saved.get("esc", ESC_SAVE)), str(saved.get("why", "")), float(saved.get("esc_t", 0)), time.time(),
+        )
 
     async def _set_level(self, value: int) -> None:
         ent = self.opts[CONF_VENT_LEVEL]
@@ -382,47 +473,75 @@ class VentPart(Part):
     async def _set_num(self, ent: str, value: int) -> None:
         await self.engine.call(ent.split(".")[0], "set_value", {"entity_id": ent, "value": value})
 
+    async def _write(self, saved: dict[str, Any], t: dict[str, int]) -> None:
+        """Set the auto levels in a safe order, so the unit never sees min > max (some units then reset both):
+        going up: max, normal, min; going down: min, normal, max."""
+        o = self.opts
+        r = self._read()
+        if saved.get("m") in self._auto_modes():
+            ne, xe, me = o.get(CONF_VENT_NORMAL), o.get(CONF_VENT_MAX), o.get(CONF_VENT_MIN)
+            if xe and t["x"] and t["x"] > r["maks"]:
+                await self._set_num(xe, t["x"])
+            if me and t["mi"] and t["mi"] < r["mi"]:
+                await self._set_num(me, t["mi"])
+            if ne and t["n"] and t["n"] != r["norm"]:
+                await self._set_num(ne, t["n"])
+            if me and t["mi"] and t["mi"] > r["mi"]:
+                await self._set_num(me, t["mi"])
+            if xe and t["x"] and t["x"] < r["maks"]:
+                await self._set_num(xe, t["x"])
+        elif o.get(CONF_VENT_LEVEL) and saved.get("m") == r["mode"] and t["l"] > 0 and t["l"] != r["trin"]:
+            await self._set_level(t["l"])
+
     async def apply(self, ctx):
         o = self.opts
         r = self._read()
-        mode, mini, norm, maks, trin = r["mode"], r["mini"], r["norm"], r["maks"], r["trin"]
+        mode, norm, maks, trin = r["mode"], r["norm"], r["maks"], r["trin"]
         is_auto = mode in self._auto_modes() and o.get(CONF_VENT_NORMAL) and o.get(CONF_VENT_MAX)
         is_manual = mode in self._manual_modes() and o.get(CONF_VENT_LEVEL)
         if is_auto and not (norm > 0 and maks > 0):
             return None
         if not is_auto and not (is_manual and trin > 0):
             return None
-        nn = max(norm - 1, mini, 1)
-        nx = max(maks - 1, nn)
-        nl = max(trin - 1, mini, 1) if trin > 0 else 0
         saved = {
-            "m": mode, "n": norm, "x": maks, "l": trin, "nn": nn, "nx": nx, "nl": nl,
+            "m": mode, "n": norm, "x": maks, "l": trin, "mi": r["mi"], "mini": r["mini"],
             "w": self.num(o.get(CONF_VENT_POWER), 0.0) if o.get(CONF_VENT_POWER) else 0.0,
+            "esc": ESC_SAVE, "why": "", "esc_t": 0.0,
         }
-        if is_auto:
-            if nn != norm:
-                await self._set_num(o[CONF_VENT_NORMAL], nn)
-            if nx != maks:
-                await self._set_num(o[CONF_VENT_MAX], nx)
-        elif nl > 0 and nl != trin:
-            await self._set_level(nl)
+        esc, why, _fresh = self.safety(saved)
+        saved.update(esc=esc, why=why, esc_t=time.time() if esc else 0.0)
+        t = vent_targets(saved, esc, self.lowest_mode, int(o.get(CONF_VENT_LOWEST, 1)))
+        saved.update(nn=t["n"], nx=t["x"], nl=t["l"])
+        await self._write(saved, t)
         return saved
 
+    async def keep(self, ctx, saved):
+        esc, why, fresh = self.safety(saved)
+        if esc == saved.get("esc", ESC_SAVE) and why == saved.get("why", "") and not (fresh and esc):
+            return saved
+        new = dict(saved, esc=esc, why=why)
+        if fresh and esc:
+            new["esc_t"] = time.time()  # the 10-minute hold counts from the last high reading
+        if esc != saved.get("esc", ESC_SAVE):
+            t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
+            new.update(nn=t["n"], nx=t["x"], nl=t["l"])
+            await self._write(new, t)
+        return new
+
     async def restore(self, ctx, saved):
-        o = self.opts
-        r = self._read()
-        if saved.get("m") in self._auto_modes():
-            if o.get(CONF_VENT_NORMAL) and saved.get("n") and saved["n"] != r["norm"]:
-                await self._set_num(o[CONF_VENT_NORMAL], saved["n"])
-            if o.get(CONF_VENT_MAX) and saved.get("x") and saved["x"] != r["maks"]:
-                await self._set_num(o[CONF_VENT_MAX], saved["x"])
-        elif (
-            o.get(CONF_VENT_LEVEL)
-            and saved.get("m") == r["mode"]
-            and (saved.get("l") or 0) > 0
-            and saved["l"] != r["trin"]
-        ):
-            await self._set_level(saved["l"])
+        t = vent_targets(saved, ESC_NORMAL, False, 1)
+        if not saved.get("mi"):
+            t["mi"] = 0
+        await self._write(saved, t)
+
+    def status(self, saved: dict[str, Any]) -> str:
+        trin = saved.get("nn") if saved.get("m") in self._auto_modes() else saved.get("nl")
+        esc = int(saved.get("esc", ESC_SAVE))
+        if esc == ESC_NORMAL:
+            return f"Kører normalt – {saved.get('why') or 'boost'}"
+        if esc == ESC_STEP:
+            return f"Trin {trin} – {saved.get('why')}" if saved.get("why") else f"Trin {trin} nu"
+        return f"Trin {trin} nu" if trin else "Ét trin ned nu"
 
     def watts(self, saved):
         ent = self.opts.get(CONF_VENT_POWER)

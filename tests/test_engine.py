@@ -194,7 +194,8 @@ async def test_level_up_and_down_stepwise(hass, calls, monkeypatch):
     assert ["switch.heat_pump_living_supply"] in on and ["input_boolean.auto_heat_source"] in on
     assert ["input_boolean.heat_pump_living_flag"] in on
     vent = [(c.data["entity_id"], c.data["value"]) for c in calls["number.set_value"]][-2:]
-    assert vent == [("number.vent_normal", 3), ("number.vent_max", 4)]
+    # Going up: max first, then normal (the unit never sees normal > max).
+    assert vent == [("number.vent_max", 4), ("number.vent_normal", 3)]
 
 
 async def test_restart_keeps_saved_state(hass, calls, monkeypatch):

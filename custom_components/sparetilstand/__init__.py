@@ -6,10 +6,10 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, LEVEL_OPTIONS
+from .const import DOMAIN, LEVEL_OPTIONS, LEVELS
 from .engine import Engine
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH, Platform.TEXT]
@@ -68,6 +68,73 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         ),
     )
     hass.services.async_register(DOMAIN, "send_notification", _notify)
+
+    # 0.1.0b3: light profiles per room.
+    async def _room_on(call: ServiceCall) -> ServiceResponse:
+        out = {}
+        for eng in _engines(hass):
+            for area in call.data["area_id"]:
+                out[area] = await eng.turn_on_room(area, test=call.data.get("test", False))
+        return {"rum": out}
+
+    async def _set_profile(call: ServiceCall) -> None:
+        vals = {k: call.data.get(k) for k in ("lys", "pct", "mork", "altid", "niveauer", "lux", "lux_max")}
+        for eng in _engines(hass):
+            await eng.set_profile(call.data["area_id"], vals)
+
+    async def _delete_profile(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            await eng.delete_profile(call.data["area_id"])
+
+    async def _suggest(call: ServiceCall) -> ServiceResponse:
+        out = {}
+        for eng in _engines(hass):
+            sug = eng.suggest_profiles()
+            if call.data.get("save"):
+                for area, p in sug.items():
+                    if area not in eng.profiles():
+                        await eng.set_profile(area, p)
+            out.update(sug)
+        return {"forslag": out}
+
+    async def _report(call: ServiceCall) -> ServiceResponse:
+        out = ""
+        for eng in _engines(hass):
+            out = eng.report_text()
+            if call.data.get("send"):
+                await eng.send_report()
+        return {"tekst": out}
+
+    one_area = vol.All(cv.ensure_list, [cv.string])
+    hass.services.async_register(
+        DOMAIN, "taend_rum", _room_on,
+        schema=vol.Schema({vol.Required("area_id"): one_area, vol.Optional("test", default=False): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, "set_lysprofil", _set_profile,
+        schema=vol.Schema(
+            {
+                vol.Required("area_id"): cv.string,
+                vol.Optional("lys"): cv.entity_ids,
+                vol.Optional("pct"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+                vol.Optional("mork"): cv.boolean,
+                vol.Optional("altid"): cv.boolean,
+                vol.Optional("niveauer"): [vol.In(LEVELS)],
+                vol.Optional("lux"): vol.Any(None, cv.entity_id),
+                vol.Optional("lux_max"): vol.Coerce(float),
+            }
+        ),
+    )
+    hass.services.async_register(DOMAIN, "slet_lysprofil", _delete_profile, schema=vol.Schema({vol.Required("area_id"): cv.string}))
+    hass.services.async_register(
+        DOMAIN, "foreslaa_lysprofiler", _suggest, schema=vol.Schema({vol.Optional("save", default=False): cv.boolean}),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN, "dagsrapport", _report, schema=vol.Schema({vol.Optional("send", default=False): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     return True
 
 

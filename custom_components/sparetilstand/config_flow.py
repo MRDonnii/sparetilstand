@@ -10,7 +10,29 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers import selector as sel
 
+from . import lightprofiles as LP
 from .const import (
+    CONF_AWAY_ENTITY,
+    CONF_LIGHT_ENERGY,
+    CONF_LUX_MAX_DEFAULT,
+    CONF_MACHINES,
+    CONF_PREHEAT_CLIMATES,
+    CONF_PREHEAT_DEGREES,
+    CONF_PREHEAT_HOURS,
+    CONF_PREHEAT_MAX,
+    CONF_SAME_WEEKDAY,
+    CONF_SOURCES,
+    CONF_VENT_BOOST,
+    CONF_VENT_CO2,
+    CONF_VENT_CO2_LIMIT,
+    CONF_VENT_HUM,
+    CONF_VENT_HUM_LIMIT,
+    CONF_VENT_LOWEST,
+    CONF_VENT_SAVE_MODE,
+    LEVELS,
+    PROFILE_LEVELS_DEFAULT,
+    VENT_LOWEST,
+    VENT_STEP,
     CONF_COP,
     CONF_COP_VALUE,
     CONF_DECOR_CONTROLLERS,
@@ -164,8 +186,8 @@ class SparetilstandOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["price", "lights", "decor", "screen", "plugs", "exhaust", "heat", "ventilation",
-                          "notify", "savings", "save"],
+            menu_options=["price", "lights", "lightprofiles", "decor", "screen", "plugs", "exhaust", "heat",
+                          "ventilation", "notify", "savings", "estimate", "extras", "save"],
         )
 
     def _store(self, user_input: dict[str, Any], keys: list[str]) -> None:
@@ -307,9 +329,118 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_VENT_MIN_VALUE, o, 1): _num(0, 10, 1),
                 _opt(CONF_VENT_LEVEL, o): _ent(["select", "input_select", "number", "input_number"]),
                 _opt(CONF_VENT_POWER, o): _ent(["sensor"]),
+                vol.Required(CONF_VENT_SAVE_MODE, default=o.get(CONF_VENT_SAVE_MODE, VENT_STEP)): sel.SelectSelector(
+                    sel.SelectSelectorConfig(options=[VENT_STEP, VENT_LOWEST], translation_key="vent_save_mode")
+                ),
+                _opt(CONF_VENT_LOWEST, o, 1): _num(1, 10, 1),
+                _opt(CONF_VENT_CO2, o): _ent(["sensor"], True),
+                _opt(CONF_VENT_CO2_LIMIT, o, 1000): _num(400, 3000, 50, "ppm"),
+                _opt(CONF_VENT_HUM, o): _ent(["sensor"], True),
+                _opt(CONF_VENT_HUM_LIMIT, o, 65): _num(30, 100, 1, "%"),
+                _opt(CONF_VENT_BOOST, o): _ent(["sensor", "binary_sensor", "switch", "input_boolean"], True),
             }
         )
         return await self._page("ventilation", schema, user_input)
+
+    # ------------------------------------------------------------------ 0.1.0b3
+    def _engine(self):
+        return getattr(self.config_entry, "runtime_data", None)
+
+    async def async_step_estimate(self, user_input=None) -> ConfigFlowResult:
+        """Savings per part: the meter for all lights, and an optional meter per part (empty = found by itself)."""
+        o = self.o
+        eng = self._engine()
+        rows: dict[str, str] = {}
+        if eng is not None:
+            for r in eng.parts_list(estimates=False):
+                if r["id"] == "lys":
+                    continue
+                label = str(r.get("navn") or r["id"])
+                while label in rows:
+                    label += " "
+                rows[label] = r["id"]
+        over = dict(o.get(CONF_SOURCES) or {})
+        fields: dict[Any, Any] = {
+            _opt(CONF_LIGHT_ENERGY, o): _ent(["sensor"]),
+            vol.Optional(CONF_SAME_WEEKDAY, default=bool(o.get(CONF_SAME_WEEKDAY, False))): sel.BooleanSelector(),
+        }
+        for label, rid in rows.items():
+            key = vol.Optional(label, description={"suggested_value": over[rid]}) if over.get(rid) else vol.Optional(label)
+            fields[key] = _ent(["sensor"])
+        schema = vol.Schema(fields)
+        if user_input is not None:
+            if user_input.get(CONF_LIGHT_ENERGY):
+                o[CONF_LIGHT_ENERGY] = user_input[CONF_LIGHT_ENERGY]
+            else:
+                o.pop(CONF_LIGHT_ENERGY, None)
+            o[CONF_SAME_WEEKDAY] = bool(user_input.get(CONF_SAME_WEEKDAY))
+            new = {rid: user_input[label] for label, rid in rows.items() if user_input.get(label)}
+            # Keep overrides for parts that are not listed right now (e.g. a plug that is unavailable).
+            keep = {k: v for k, v in over.items() if k not in rows.values()}
+            if new or keep:
+                o[CONF_SOURCES] = {**keep, **new}
+            else:
+                o.pop(CONF_SOURCES, None)
+            return await self.async_step_init()
+        return self.async_show_form(step_id="estimate", data_schema=schema)
+
+    async def async_step_extras(self, user_input=None) -> ConfigFlowResult:
+        o = self.o
+        schema = vol.Schema(
+            {
+                _opt(CONF_AWAY_ENTITY, o): _ent(["binary_sensor", "input_boolean"]),
+                _opt(CONF_MACHINES, o): _ent(["sensor"], True),
+                _opt(CONF_PREHEAT_CLIMATES, o): _ent(["climate"], True),
+                _opt(CONF_PREHEAT_DEGREES, o, 0.5): _num(0.5, 2, 0.5, "°C"),
+                _opt(CONF_PREHEAT_HOURS, o, 2): _num(0.5, 6, 0.5, "h"),
+                _opt(CONF_PREHEAT_MAX, o, 23): _num(15, 26, 0.5, "°C"),
+            }
+        )
+        return await self._page("extras", schema, user_input)
+
+    async def async_step_lightprofiles(self, user_input=None) -> ConfigFlowResult:
+        """Pick a room; the next page edits its light profile (kept in the integration, not in the options)."""
+        if user_input is not None:
+            self._area = user_input["area"]
+            return await self.async_step_lightprofile_room()
+        schema = vol.Schema({vol.Required("area"): sel.AreaSelector()})
+        return self.async_show_form(step_id="lightprofiles", data_schema=schema)
+
+    async def async_step_lightprofile_room(self, user_input=None) -> ConfigFlowResult:
+        eng = self._engine()
+        area = getattr(self, "_area", None)
+        cur = (eng.profiles().get(area) if eng else None) or {}
+        if user_input is not None:
+            if eng is not None:
+                if user_input.get("delete") or not user_input.get("lys"):
+                    await eng.delete_profile(area)
+                else:
+                    await eng.set_profile(area, {
+                        "lys": user_input.get("lys") or [], "pct": user_input.get("pct", 25),
+                        "mork": user_input.get("mork", True), "altid": user_input.get("altid", False),
+                        "niveauer": user_input.get("niveauer") or list(PROFILE_LEVELS_DEFAULT),
+                        "lux": user_input.get("lux"), "lux_max": user_input.get("lux_max", CONF_LUX_MAX_DEFAULT),
+                    })
+            return await self.async_step_init()
+        if not cur and eng is not None:
+            cur = eng.suggest_profiles().get(area) or {}
+        cur = LP.normalise({area: cur}).get(area, {}) if cur else {}
+        schema = vol.Schema(
+            {
+                vol.Optional("lys", description={"suggested_value": cur.get("lys", [])}): _ent(["light"], True),
+                vol.Optional("pct", default=cur.get("pct", 25)): _num(1, 100, 1, "%"),
+                vol.Optional("mork", default=cur.get("mork", True)): sel.BooleanSelector(),
+                vol.Optional("altid", default=cur.get("altid", False)): sel.BooleanSelector(),
+                vol.Optional("niveauer", default=cur.get("niveauer", list(PROFILE_LEVELS_DEFAULT))): sel.SelectSelector(
+                    sel.SelectSelectorConfig(options=list(LEVELS), multiple=True)
+                ),
+                vol.Optional("lux", description={"suggested_value": cur.get("lux")}): _ent(["sensor"]),
+                vol.Optional("lux_max", default=cur.get("lux_max", CONF_LUX_MAX_DEFAULT)): _num(0, 1000, 1, "lx"),
+                vol.Optional("delete", default=False): sel.BooleanSelector(),
+            }
+        )
+        return self.async_show_form(step_id="lightprofile_room", data_schema=schema,
+                                    description_placeholders={"area": str(area)})
 
     async def async_step_notify(self, user_input=None) -> ConfigFlowResult:
         o = self.o

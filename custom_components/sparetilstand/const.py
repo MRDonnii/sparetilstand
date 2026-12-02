@@ -143,3 +143,36 @@ NOTIFY_COLOR = "#16a34a"
 ACTION_PREFIX = "SPARETILSTAND_"
 
 SIGNAL_UPDATE = f"{DOMAIN}_update"
+
+# ---------------------------------------------------------------- 0.1.0b3: savings per part
+CONF_LIGHT_ENERGY = "light_energy"  # energy (kWh) or power (W) sensor for all lights, e.g. "Lys Total"
+CONF_SOURCES = "energy_sources"  # {row id: entity id} overrides
+CONF_SAME_WEEKDAY = "same_weekday"
+BASELINE_DAYS = 14
+
+# ---------------------------------------------------------------- 0.1.0b3: ventilation lowest level + safety
+CONF_VENT_SAVE_MODE = "vent_save_mode"
+VENT_STEP = "step"
+VENT_LOWEST = "lowest"
+CONF_VENT_LOWEST = "vent_lowest"
+CONF_VENT_CO2 = "vent_co2"
+CONF_VENT_CO2_LIMIT = "vent_co2_limit"
+CONF_VENT_HUM = "vent_hum"
+CONF_VENT_HUM_LIMIT = "vent_hum_limit"
+CONF_VENT_BOOST = "vent_boost"
+VENT_CO2_HYST = 100.0
+VENT_HUM_HYST = 5.0
+VENT_HOLD_S = 600.0
+
+# ---------------------------------------------------------------- 0.1.0b3: light profiles per room
+PROFILE_LEVELS_DEFAULT = [LEVEL_MELLEM, LEVEL_FULD]
+CONF_LUX_MAX_DEFAULT = 30.0
+
+# ---------------------------------------------------------------- 0.1.0b3: extras
+CONF_AWAY_ENTITY = "away_entity"  # binary_sensor "everybody away" (else zone.home = 0)
+CONF_MACHINES = "machines"  # power sensors of dishwasher/washer/dryer
+CONF_PREHEAT_CLIMATES = "preheat_climates"
+CONF_PREHEAT_DEGREES = "preheat_degrees"
+CONF_PREHEAT_HOURS = "preheat_hours"
+CONF_PREHEAT_MAX = "preheat_max"
+REPORT_ICON = "mdi:piggy-bank-outline"

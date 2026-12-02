@@ -15,6 +15,7 @@ ICONS = {
     "plan_aktiv_nu": "mdi:calendar-check",
     "lys_blokeret": "mdi:lightbulb-off-outline",
     "skaerm_blokeret": "mdi:monitor-off",
+    "lysprofil": "mdi:lightbulb-auto-outline",
 }
 
 
@@ -38,10 +39,15 @@ class SpareBinary(SpareEntity, BinarySensorEntity):
             return e.plan_active()
         if k == "lys_blokeret":
             return e.light_blocked()
+        if k == "lysprofil":
+            return bool(e.profile_rooms())
         return e.screen_blocked()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         if self._key == "plan_aktiv_nu":
             return {"slut": self.engine.period_end_now()}
+        if self._key == "lysprofil":
+            # The room automations read "rum": rooms listed here call sparetilstand.taend_rum instead of turning on.
+            return {"rum": self.engine.profile_rooms()}
         return None

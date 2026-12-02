@@ -87,7 +87,8 @@ async def test_every_options_page_renders(hass):
     await hass.config_entries.flow.async_configure(result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "quarter"})
     await hass.async_block_till_done()
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    pages = ["price", "lights", "decor", "screen", "plugs", "exhaust", "ventilation", "notify", "savings"]
+    pages = ["price", "lights", "decor", "screen", "plugs", "exhaust", "ventilation", "notify", "savings", "estimate",
+             "extras", "lightprofiles"]
     for page in pages:
         flow = await hass.config_entries.options.async_init(entry.entry_id)
         flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": page})
@@ -102,3 +103,34 @@ async def test_every_options_page_renders(hass):
         hass.config_entries.options.async_abort(flow["flow_id"])
         flow = await hass.config_entries.options.async_init(entry.entry_id)
         flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "heat"})
+
+
+async def test_light_profile_and_estimate_pages(hass):
+    import voluptuous_serialize
+
+    from homeassistant.helpers import config_validation as cv
+
+    hass.states.async_set("sensor.example_price", "2.1", {"prices": []})
+    hass.states.async_set("switch.example_console", "on")
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    await hass.config_entries.flow.async_configure(result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "quarter"})
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "lightprofiles"})
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"area": "example_room"})
+    assert flow["step_id"] == "lightprofile_room"
+    voluptuous_serialize.convert(flow["data_schema"], custom_serializer=cv.custom_serializer)
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"lys": ["light.example_spots"], "pct": 20, "mork": True, "altid": False, "niveauer": ["Mellem"]}
+    )
+    assert flow["type"] is FlowResultType.MENU
+    prof = entry.runtime_data.profiles()["example_room"]
+    assert prof["lys"] == ["light.example_spots"] and prof["pct"] == 20 and prof["niveauer"] == ["Mellem"]
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "estimate"})
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"light_energy": "sensor.example_lights_energy", "same_weekday": False}
+    )
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "save"})
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["light_energy"] == "sensor.example_lights_energy"

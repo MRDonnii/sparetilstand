@@ -84,11 +84,58 @@ conditions:
 Det samme med `binary_sensor.sparetilstand_skaerm_blokeret` i automationen, der tænder skærmen. Lys "Svagt" skruer
 lys ned, som en automation/scene har tændt eller skruet op i de valgte rum (aldrig lys, en person har betjent).
 
-## Besparelse – sådan regnes den
-Kun målte ting: effekten lige før noget blev slukket (stik, pynt, varmepumper), ventilationens effekt før minus nu,
-og pyntens faste watt, når dens automatik ellers ville have tændt (solen er nede). For varmepumper, der varmede,
-trækkes prisen for den varme, den anden kilde nu leverer, fra (`effekt × (elpris − COP × varmepris)`). Lys i
-rummene tælles ikke med – man kan ikke måle lys, der ikke blev tændt. Det er et skøn, ikke en måling på regningen.
+## Lysprofiler pr. rum (fra 0.1.0b3, slået fra som standard)
+Pr. rum vælger du, hvilke lamper der må tænde i sparetilstand, hvor kraftigt (%), om kun når det er mørkt (solen
+under horisonten eller en lysføler under en grænse), og på hvilke niveauer. Rum som bad/toilet kan få **"tænder altid
+svagt"** – de tænder svagt selv på Fuld. Mellem: kun de valgte lamper, svagt. Fuld: kun "altid svagt"-rum. Let: normalt.
+Profilerne gemmes i integrationen (ikke i en input_text) og rettes under Indstillinger → Lysprofiler eller i kortet.
+Slå dem til med `switch.sparetilstand_lysprofiler`.
+
+Rummets egen automation skal kalde `sparetilstand.taend_rum` i stedet for sin normale tænding, når rummet står i
+`binary_sensor.sparetilstand_lysprofil`'s attribut `rum` (tom i prøvekørsel, så alt kører som normalt):
+
+```yaml
+actions:
+  - if:
+      - condition: template
+        value_template: >-
+          {{ trigger.id in ['presence_on'] and 'stue' in (state_attr('binary_sensor.sparetilstand_lysprofil', 'rum') or []) }}
+    then:
+      - action: sparetilstand.taend_rum
+        data: {area_id: stue}
+      - stop: Sparetilstand – lysprofil
+```
+
+Lamperne sættes på "manuel" i Adaptive Lighting, mens profilen bruges, og gives tilbage bagefter. `taend_rum` med
+`test: true` fortæller kun, hvad der ville ske.
+
+## Ventilation: ét trin ned eller laveste trin
+Vælg "Ét trin ned" eller "Laveste trin" (fx trin 1). Normal-, maks- og (om nødvendigt) minimumstrin sættes i en sikker
+rækkefølge og sættes præcis tilbage. Den går selv op igen (ét trin under det normale), mens CO2 eller fugt i de valgte
+følere er over grænsen – med 100 ppm/5 % luft og 10 minutters ventetid, så den ikke hopper – og kører helt normalt,
+mens anlæggets egen boost/køl kører. Den slukker aldrig.
+
+## Besparelse – sådan regnes den (fra 0.1.0b3)
+For hver del findes en måler på enheden (energi i kWh først, ellers effekt i W; kan vælges under Indstillinger →
+Besparelse pr. del). Ud fra HA's timestatistik regnes, hvad delen **plejer** at bruge i de samme timer – midterværdien
+af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvor Sparetilstand selv havde slukket.
+- **Forventet:** det sædvanlige forbrug i den planlagte periode × prisen i hvert kvarter/hver time. Vises i planen og i
+  beskeden dagen før ("forventet besparelse ca. X kr").
+- **Sparet:** det sædvanlige forbrug i den tid, delen faktisk var slukket, minus det måleren faktisk målte (aldrig under
+  0), × den rigtige pris pr. kvarter/time. Lægges sammen pr. dag og i alt pr. del og gemmes.
+- Varmepumper: prisen for den varme, den anden kilde nu leverer, trækkes fra (`kWh × (elpris − COP × varmepris)`).
+- Lys: ud fra en måler for alt lys (fx "Lys Total") – et skøn.
+- `sensor.sparetilstand_sparet_i_dag`/`_i_alt` er nu summen af delene (før: effekt × pris). Pr. del findes
+  `sensor.sparetilstand_sparet_<del>_kr`/`_kwh` til HA's statistik-grafer.
+
+## Ekstra (alle slået fra som standard, undtagen dagsrapporten)
+- **Dagsrapport:** når dagens sidste spare-periode slutter: "Sparetilstand sparede ca. 23 kr i dag – mest på
+  varmepumperne (11 kr)".
+- **Fuld når alle er væk:** `zone.home` = 0 (eller en valgt "alle er væk"-sensor) → Fuld i spare-perioder.
+- **Starttids-forslag:** for opvasker/vaskemaskine/tørretumbler findes en typisk kørsel i historikken og den billigste
+  starttid – kun et forslag i kortet og beskeden, ingen styring.
+- **Forvarmning:** de valgte termostater hæves 0,5–2 °C i timerne før en spare-periode (aldrig over komfortgrænsen) og
+  sættes tilbage, når perioden starter.
 
 ## Eksempel 1: Strømligning
 1. Installer via HACS (brugerdefineret repo `MRDonnii/sparetilstand`, type Integration) og genstart.

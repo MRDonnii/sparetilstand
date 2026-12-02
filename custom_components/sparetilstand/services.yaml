@@ -17,3 +17,67 @@ answer:
     date:
       selector:
         date:
+taend_rum:
+  fields:
+    area_id:
+      required: true
+      selector:
+        area:
+          multiple: true
+    test:
+      selector:
+        boolean:
+set_lysprofil:
+  fields:
+    area_id:
+      required: true
+      selector:
+        area:
+    lys:
+      selector:
+        entity:
+          domain: light
+          multiple: true
+    pct:
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    mork:
+      selector:
+        boolean:
+    altid:
+      selector:
+        boolean:
+    niveauer:
+      selector:
+        select:
+          multiple: true
+          options: ["Let", "Mellem", "Fuld"]
+    lux:
+      selector:
+        entity:
+          domain: sensor
+          device_class: illuminance
+    lux_max:
+      selector:
+        number:
+          min: 0
+          max: 1000
+slet_lysprofil:
+  fields:
+    area_id:
+      required: true
+      selector:
+        area:
+foreslaa_lysprofiler:
+  fields:
+    save:
+      selector:
+        boolean:
+dagsrapport:
+  fields:
+    send:
+      selector:
+        boolean:

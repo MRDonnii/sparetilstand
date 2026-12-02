@@ -119,9 +119,16 @@
           "vent_min": "Minimum step entity",
           "vent_min_value": "Minimum step (if no entity)",
           "vent_level": "Manual step",
-          "vent_power": "Ventilation power sensor"
+          "vent_power": "Ventilation power sensor",
+          "vent_save_mode": "How far down in expensive periods",
+          "vent_lowest": "Lowest step",
+          "vent_co2": "CO2 sensors (go up when high)",
+          "vent_co2_limit": "CO2 limit",
+          "vent_hum": "Humidity sensors, e.g. bathroom/kitchen (go up when high)",
+          "vent_hum_limit": "Humidity limit",
+          "vent_boost": "The unit's own boost/cooling running (sensor > 0 or on = run normally)"
         },
-        "description": "One step down in expensive periods, never below the minimum and never off."
+        "description": "One step down (or to the lowest step) in expensive periods. It goes up again by itself while CO2 or humidity is over the limit (with a margin, so it does not hop) and runs normally while the unit's own boost/cooling runs. Never off, nothing else on the unit is touched, and everything is put back exactly afterwards."
       },
       "notify": {
         "title": "Notification",
@@ -152,8 +159,11 @@
           "heat": "Heat pumps",
           "ventilation": "Ventilation",
           "notify": "Notification",
-          "savings": "Savings estimate",
-          "save": "Save"
+          "savings": "Heat costs",
+          "save": "Save",
+          "lightprofiles": "Light profiles per room",
+          "estimate": "Savings per part",
+          "extras": "Extras (pre-heat, machines, empty house)"
         }
       },
       "heat": {
@@ -163,6 +173,47 @@
           "heat_remove": "Remove heat pumps",
           "heat_extra": "Extra helpers",
           "init": "Back"
+        }
+      },
+      "estimate": {
+        "title": "Savings per part",
+        "description": "Sparetilstand estimates what each part usually uses in the same hours (median of the last 14 days, from the recorder's statistics) and shows the expected and the real saving per part. A meter is found by itself on the device (energy in kWh first, else power in W). Choose one here only to override. For the lights, choose a sensor for all lights (e.g. \"Lights total\"); that number is an estimate.",
+        "data": {
+          "light_energy": "Meter for all lights (kWh or W)",
+          "same_weekday": "Compare with the same weekday"
+        }
+      },
+      "extras": {
+        "title": "Extras",
+        "description": "Each function is switched on with its own switch on the Sparetilstand device (all start off).",
+        "data": {
+          "away_entity": "Everybody away (else zone.home = 0)",
+          "machines": "Machines for start-time tips (power sensors: dishwasher, washer, dryer)",
+          "preheat_climates": "Pre-heat these thermostats/heat pumps",
+          "preheat_degrees": "Pre-heat by",
+          "preheat_hours": "Hours before the period",
+          "preheat_max": "Never above (comfort limit)"
+        }
+      },
+      "lightprofiles": {
+        "title": "Light profiles",
+        "description": "Choose a room. On the next page you choose which lamps may turn on while Sparetilstand dims the light.",
+        "data": {
+          "area": "Room"
+        }
+      },
+      "lightprofile_room": {
+        "title": "Light profile",
+        "description": "Mellem: only these lamps turn on, dimmed (and only when dark, if chosen). Fuld: only rooms marked \"always dim\" turn on. Let: as usual.",
+        "data": {
+          "lys": "Lamps that may turn on",
+          "pct": "Brightness",
+          "mork": "Only when it is dark",
+          "altid": "Always dim (also on Fuld) – bathroom/toilet",
+          "niveauer": "Levels",
+          "lux": "Light sensor (optional)",
+          "lux_max": "Dark below",
+          "delete": "Delete the profile"
         }
       }
     },
@@ -180,6 +231,21 @@
       },
       "provekorsel": {
         "name": "Dry run"
+      },
+      "lysprofiler": {
+        "name": "Light profiles"
+      },
+      "dagsrapport": {
+        "name": "Day report"
+      },
+      "tomt_hus_fuld": {
+        "name": "Fuld when everybody is away"
+      },
+      "maskineforslag": {
+        "name": "Start-time tips for machines"
+      },
+      "forvarmning": {
+        "name": "Pre-heat before expensive periods"
       }
     },
     "select": {
@@ -249,6 +315,18 @@
       },
       "sparet_i_alt": {
         "name": "Saved in total"
+      },
+      "forventet": {
+        "name": "Expected saving"
+      },
+      "sparet_kwh_i_alt": {
+        "name": "Saved energy in total"
+      },
+      "sparet_del_kr": {
+        "name": "Saved {del} (kr)"
+      },
+      "sparet_del_kwh": {
+        "name": "Saved {del} (kWh)"
       }
     },
     "binary_sensor": {
@@ -263,6 +341,9 @@
       },
       "skaerm_blokeret": {
         "name": "Screen blocked"
+      },
+      "lysprofil": {
+        "name": "Light profile in use"
       }
     },
     "text": {
@@ -310,6 +391,88 @@
           "description": "Day the answer is for (default tomorrow)."
         }
       }
+    },
+    "taend_rum": {
+      "name": "Turn on room (light profile)",
+      "description": "Called by a room's own automation instead of its normal turn-on while a light profile is in use.",
+      "fields": {
+        "area_id": {
+          "name": "Room",
+          "description": "The room."
+        },
+        "test": {
+          "name": "Test only",
+          "description": "Only report what would happen."
+        }
+      }
+    },
+    "set_lysprofil": {
+      "name": "Set light profile",
+      "description": "Create or change the light profile of a room.",
+      "fields": {
+        "area_id": {
+          "name": "Room",
+          "description": "The room."
+        },
+        "lys": {
+          "name": "Lamps",
+          "description": "Lamps that may turn on."
+        },
+        "pct": {
+          "name": "Brightness",
+          "description": "Brightness in %."
+        },
+        "mork": {
+          "name": "Only when dark",
+          "description": "Only when it is dark."
+        },
+        "altid": {
+          "name": "Always dim",
+          "description": "Also on Fuld."
+        },
+        "niveauer": {
+          "name": "Levels",
+          "description": "Levels the profile is used on."
+        },
+        "lux": {
+          "name": "Light sensor",
+          "description": "Optional light sensor."
+        },
+        "lux_max": {
+          "name": "Dark below",
+          "description": "Lux limit."
+        }
+      }
+    },
+    "slet_lysprofil": {
+      "name": "Delete light profile",
+      "description": "Delete the light profile of a room.",
+      "fields": {
+        "area_id": {
+          "name": "Room",
+          "description": "The room."
+        }
+      }
+    },
+    "foreslaa_lysprofiler": {
+      "name": "Suggest light profiles",
+      "description": "Suggest a profile per room from its lamps.",
+      "fields": {
+        "save": {
+          "name": "Save",
+          "description": "Save the suggestions for rooms without a profile."
+        }
+      }
+    },
+    "dagsrapport": {
+      "name": "Day report",
+      "description": "The text of today's report (optionally send it).",
+      "fields": {
+        "send": {
+          "name": "Send",
+          "description": "Send it now."
+        }
+      }
     }
   },
   "selector": {
@@ -318,6 +481,12 @@
         "quarter": "Quarter hour",
         "hour": "Hour",
         "entity": "Follow an entity"
+      }
+    },
+    "vent_save_mode": {
+      "options": {
+        "step": "One step down",
+        "lowest": "Lowest step"
       }
     }
   },

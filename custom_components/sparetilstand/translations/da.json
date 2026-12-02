@@ -119,9 +119,16 @@
           "vent_min": "Laveste trin (entitet)",
           "vent_min_value": "Laveste trin (hvis ingen entitet)",
           "vent_level": "Manuelt trin",
-          "vent_power": "Ventilationens effekt-sensor"
+          "vent_power": "Ventilationens effekt-sensor",
+          "vent_save_mode": "Hvor langt ned i dyre perioder",
+          "vent_lowest": "Laveste trin",
+          "vent_co2": "CO2-følere (går op ved høj CO2)",
+          "vent_co2_limit": "CO2-grænse",
+          "vent_hum": "Fugtfølere, fx bad/køkken (går op ved høj fugt)",
+          "vent_hum_limit": "Fugtgrænse",
+          "vent_boost": "Ventilationens egen boost/køl kører (føler > 0 eller tændt = kør normalt)"
         },
-        "description": "Et trin ned i dyre perioder, aldrig under laveste trin og aldrig slukket."
+        "description": "Ét trin ned (eller helt ned på laveste trin) i dyre perioder. Går selv op igen, mens CO2 eller fugt er over grænsen (med lidt luft, så den ikke hopper), og kører normalt, mens ventilationens egen boost/køl kører. Slukker aldrig, rører intet andet på anlægget, og alt sættes præcis tilbage bagefter."
       },
       "notify": {
         "title": "Besked",
@@ -152,8 +159,11 @@
           "heat": "Varmepumper",
           "ventilation": "Ventilation",
           "notify": "Besked",
-          "savings": "Besparelse",
-          "save": "Gem"
+          "savings": "Varmepriser",
+          "save": "Gem",
+          "lightprofiles": "Lysprofiler pr. rum",
+          "estimate": "Besparelse pr. del",
+          "extras": "Ekstra (forvarmning, maskiner, tomt hus)"
         }
       },
       "heat": {
@@ -163,6 +173,47 @@
           "heat_remove": "Fjern varmepumper",
           "heat_extra": "Ekstra hjælpere",
           "init": "Tilbage"
+        }
+      },
+      "estimate": {
+        "title": "Besparelse pr. del",
+        "description": "Sparetilstand regner ud, hvad hver del plejer at bruge i de samme timer (midterværdien af de sidste 14 dage fra HA's statistik), og viser forventet og sparet pr. del. Måleren findes selv på enheden (energi i kWh først, ellers effekt i W). Vælg kun en her, hvis den skal være en anden. Til lyset vælges en måler for alt lys (fx \"Lys Total\") – det tal er et skøn.",
+        "data": {
+          "light_energy": "Måler for alt lys (kWh eller W)",
+          "same_weekday": "Sammenlign med samme ugedag"
+        }
+      },
+      "extras": {
+        "title": "Ekstra",
+        "description": "Hver funktion slås til med sin egen kontakt på Sparetilstand-enheden (alle starter slået fra).",
+        "data": {
+          "away_entity": "Alle er væk (ellers zone.home = 0)",
+          "machines": "Maskiner til starttids-forslag (effektfølere: opvasker, vaskemaskine, tørretumbler)",
+          "preheat_climates": "Forvarm med disse termostater/varmepumper",
+          "preheat_degrees": "Hæv med",
+          "preheat_hours": "Timer før perioden",
+          "preheat_max": "Aldrig over (komfortgrænse)"
+        }
+      },
+      "lightprofiles": {
+        "title": "Lysprofiler",
+        "description": "Vælg et rum. På næste side vælger du, hvilke lamper der må tænde, mens Sparetilstand skruer ned for lyset.",
+        "data": {
+          "area": "Rum"
+        }
+      },
+      "lightprofile_room": {
+        "title": "Lysprofil",
+        "description": "Mellem: kun disse lamper tænder, svagt (og kun når det er mørkt, hvis valgt). Fuld: kun rum med \"altid svagt\" tænder. Let: som normalt.",
+        "data": {
+          "lys": "Lamper der må tænde",
+          "pct": "Lysstyrke",
+          "mork": "Kun når det er mørkt",
+          "altid": "Tænder altid svagt (også på Fuld) – bad/toilet",
+          "niveauer": "Niveauer",
+          "lux": "Lysføler (valgfri)",
+          "lux_max": "Mørkt under",
+          "delete": "Slet profilen"
         }
       }
     },
@@ -180,6 +231,21 @@
       },
       "provekorsel": {
         "name": "Prøvekørsel"
+      },
+      "lysprofiler": {
+        "name": "Lysprofiler"
+      },
+      "dagsrapport": {
+        "name": "Dagsrapport"
+      },
+      "tomt_hus_fuld": {
+        "name": "Fuld når alle er væk"
+      },
+      "maskineforslag": {
+        "name": "Starttids-forslag til maskiner"
+      },
+      "forvarmning": {
+        "name": "Forvarm før dyre perioder"
       }
     },
     "select": {
@@ -249,6 +315,18 @@
       },
       "sparet_i_alt": {
         "name": "Sparet i alt"
+      },
+      "forventet": {
+        "name": "Forventet besparelse"
+      },
+      "sparet_kwh_i_alt": {
+        "name": "Sparet energi i alt"
+      },
+      "sparet_del_kr": {
+        "name": "Sparet {del} (kr)"
+      },
+      "sparet_del_kwh": {
+        "name": "Sparet {del} (kWh)"
       }
     },
     "binary_sensor": {
@@ -263,6 +341,9 @@
       },
       "skaerm_blokeret": {
         "name": "Skærm blokeret"
+      },
+      "lysprofil": {
+        "name": "Lysprofil i brug"
       }
     },
     "text": {
@@ -310,6 +391,88 @@
           "description": "Dagen svaret gælder (standard i morgen)."
         }
       }
+    },
+    "taend_rum": {
+      "name": "Tænd rum (lysprofil)",
+      "description": "Kaldes af rummets egen automation i stedet for den normale tænding, mens en lysprofil er i brug.",
+      "fields": {
+        "area_id": {
+          "name": "Rum",
+          "description": "Rummet."
+        },
+        "test": {
+          "name": "Kun test",
+          "description": "Fortæl kun, hvad der ville ske."
+        }
+      }
+    },
+    "set_lysprofil": {
+      "name": "Gem lysprofil",
+      "description": "Opret eller ret et rums lysprofil.",
+      "fields": {
+        "area_id": {
+          "name": "Rum",
+          "description": "Rummet."
+        },
+        "lys": {
+          "name": "Lamper",
+          "description": "Lamper der må tænde."
+        },
+        "pct": {
+          "name": "Lysstyrke",
+          "description": "Lysstyrke i %."
+        },
+        "mork": {
+          "name": "Kun når mørkt",
+          "description": "Kun når det er mørkt."
+        },
+        "altid": {
+          "name": "Altid svagt",
+          "description": "Også på Fuld."
+        },
+        "niveauer": {
+          "name": "Niveauer",
+          "description": "Niveauer profilen bruges på."
+        },
+        "lux": {
+          "name": "Lysføler",
+          "description": "Valgfri lysføler."
+        },
+        "lux_max": {
+          "name": "Mørkt under",
+          "description": "Lux-grænse."
+        }
+      }
+    },
+    "slet_lysprofil": {
+      "name": "Slet lysprofil",
+      "description": "Slet et rums lysprofil.",
+      "fields": {
+        "area_id": {
+          "name": "Rum",
+          "description": "Rummet."
+        }
+      }
+    },
+    "foreslaa_lysprofiler": {
+      "name": "Foreslå lysprofiler",
+      "description": "Foreslå en profil pr. rum ud fra rummets lamper.",
+      "fields": {
+        "save": {
+          "name": "Gem",
+          "description": "Gem forslagene for rum uden profil."
+        }
+      }
+    },
+    "dagsrapport": {
+      "name": "Dagsrapport",
+      "description": "Teksten til dagens rapport (kan også sendes).",
+      "fields": {
+        "send": {
+          "name": "Send",
+          "description": "Send den nu."
+        }
+      }
     }
   },
   "selector": {
@@ -318,6 +481,12 @@
         "quarter": "Kvarter",
         "hour": "Time",
         "entity": "Følg en entitet"
+      }
+    },
+    "vent_save_mode": {
+      "options": {
+        "step": "Ét trin ned",
+        "lowest": "Laveste trin"
       }
     }
   },
