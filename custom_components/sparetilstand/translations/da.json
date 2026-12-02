@@ -285,7 +285,7 @@
           "notify_after": "Ikke før (klokken)"
         },
         "data_description": {
-          "notify": "Beskedtjenester, fx notify.mobile_app_<telefon>.",
+          "notify": "Beskedtjenester, fx notify.mobile_app_telefon.",
           "notify_url": "Valgfri, fx stien til et dashboard.",
           "notify_after": "Priserne kommer som regel omkring kl. 13."
         }
