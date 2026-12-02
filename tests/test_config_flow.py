@@ -74,3 +74,31 @@ async def test_options_flow_refuses_locks(hass):
     except Exception:  # the selector itself refuses the domain
         return
     assert flow["errors"] == {"base": "forbidden_domain"}
+
+
+async def test_every_options_page_renders(hass):
+    """Each page must serialise for the frontend (a selector with a bad config gives a 400 in the UI)."""
+    import voluptuous_serialize
+
+    from homeassistant.helpers import config_validation as cv
+
+    hass.states.async_set("sensor.example_price", "2.1", {"prices": []})
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    await hass.config_entries.flow.async_configure(result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "quarter"})
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    pages = ["price", "lights", "decor", "screen", "plugs", "exhaust", "ventilation", "notify", "savings"]
+    for page in pages:
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": page})
+        assert flow["step_id"] == page
+        voluptuous_serialize.convert(flow["data_schema"], custom_serializer=cv.custom_serializer)
+        hass.config_entries.options.async_abort(flow["flow_id"])
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "heat"})
+    for sub in ["heat_add", "heat_remove", "heat_extra"]:
+        f2 = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": sub})
+        voluptuous_serialize.convert(f2["data_schema"], custom_serializer=cv.custom_serializer)
+        hass.config_entries.options.async_abort(flow["flow_id"])
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "heat"})

@@ -93,9 +93,10 @@ def _text_list():
 
 
 def _num(minv: float, maxv: float, step: float, unit: str | None = None):
-    return sel.NumberSelector(
-        sel.NumberSelectorConfig(min=minv, max=maxv, step=step, unit_of_measurement=unit, mode=sel.NumberSelectorMode.BOX)
-    )
+    cfg: dict[str, Any] = {"min": minv, "max": maxv, "step": step, "mode": sel.NumberSelectorMode.BOX}
+    if unit:
+        cfg["unit_of_measurement"] = unit
+    return sel.NumberSelector(sel.NumberSelectorConfig(**cfg))
 
 
 def _opt(key: str, opts: dict[str, Any], default: Any = None):
