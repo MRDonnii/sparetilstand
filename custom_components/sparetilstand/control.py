@@ -33,6 +33,9 @@ PAUSE_DAY = "DAG"
 PAUSE_END = "SLUT"
 START_TAG = "sparetilstand_start"
 ACTION_DEDUP_S = 5.0
+AL_PREFIX = "switch.adaptive_lighting"
+AL_GUARD_S = 300
+AL_GUARD_MAX_S = 6 * 3600
 MONTHS = ("januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november",
           "december")
 ACTION_PREFIXES = (ACTION_PREFIX, PAUSE_PREFIX, "SPAREADV_", "SPARETJEK_")
@@ -57,6 +60,7 @@ class ControlMixin:
     """Mixed into Engine (uses its data, plan, run and notification helpers)."""
 
     def _control_init(self) -> None:
+        self._al_guard_t = 0.0  # 0 = the first run after a start checks at once
         self._pause_timer: Any = None
         self._seen_actions: dict[str, float] = {}
         self.tomorrow: dict[str, Any] | None = None
@@ -186,6 +190,66 @@ class ControlMixin:
         self.log("Startet til strømmen er billig")
         self.save()
         self.request_run("til billig")
+
+    # ------------------------------------------------------------------ Adaptive Lighting back as before (guard)
+    def al_note(self) -> None:
+        """Remember the state from before of every Adaptive Lighting switch an own part changed (once per period)."""
+        d = self.data
+        watch = d.setdefault("al_watch", {})
+        now = time.time()
+        for key, saved in (d.get("saved") or {}).items():
+            part = self.parts.get(key)
+            ent = getattr(part, "entity", "") or ""
+            if not ent.startswith(AL_PREFIX) or saved.get("_dry"):
+                continue
+            want = (saved.get("prev") or {}).get("s")
+            if want in ("on", "off") and ent not in watch:
+                watch[ent] = {"want": want, "t": now, "n": 0}
+
+    async def al_guard(self) -> None:
+        """While Sparetilstand is off (every 5 min, and at once after a start): every Adaptive Lighting switch it
+        changed must be as before, and lamps it put under manual control are handed back. Retried until it is so
+        (the b20 check reads it back after each call), given up after 6 hours."""
+        d = self.data
+        now = time.time()
+        if d.get("on") or now - self._al_guard_t < AL_GUARD_S:
+            return
+        self._al_guard_t = now
+        if d.get("al_manual") and not self.profile_rooms():
+            await self.release_profiles()
+        watch = d.get("al_watch") or {}
+        busy = {getattr(self.parts.get(k), "entity", None) for k in d.get("saved") or {}}
+        for ent, x in list(watch.items()):
+            if ent in busy:
+                continue  # still being put back by its part
+            st = self.hass.states.get(ent)
+            if st is None or st.state not in ("on", "off"):
+                continue  # not reachable now – next round
+            if st.state == x["want"]:
+                watch.pop(ent, None)
+                continue
+            if now - float(x.get("t") or now) > AL_GUARD_MAX_S:
+                watch.pop(ent, None)
+                self.log(f"{ent} kom ikke tilbage til «{x['want']}» – giver op")
+                continue
+            x["n"] = int(x.get("n") or 0) + 1
+            self.log(f"Vagt: {ent} står «{st.state}», skulle være «{x['want']}» – sætter den tilbage (forsøg {x['n']})")
+            await self.call("homeassistant", "turn_on" if x["want"] == "on" else "turn_off", {"entity_id": ent})
+        self.save()
+
+    async def release_unused_profiles(self) -> None:
+        """A level that no longer uses a room's light profile: that room's lamps go back to Adaptive Lighting now."""
+        held = set(self.data.get("al_manual") or [])
+        if not held:
+            return
+        rooms = set(self.profile_rooms())
+        if not rooms:
+            await self.release_profiles()
+            return
+        keep = self._expand([e for r in rooms for e in (self.profiles().get(r) or {}).get("lys") or []])
+        free = sorted(held - keep)
+        if free:
+            await self._al_manual(free, False)
 
     # ------------------------------------------------------------------ skip a period / lock the level
     def period_skipped(self, p: dict[str, Any]) -> bool:

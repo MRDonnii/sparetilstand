@@ -439,3 +439,56 @@ async def test_fade_when_turning_on_presets(hass, calls, monkeypatch):  # noqa: 
     await eng.turn_on_room("k")
     assert scene_on[-1].data["transition"] == 2.5
     assert LP.call_groups({"pct": 10}, ["light.x"], set(), 2400, transition=eng.fade_s())[0]["transition"] == 2.5
+
+
+# ---------------------------------------------------------------- Adaptive Lighting back as before
+async def test_adaptive_lighting_switch_guarded_until_back(hass, calls, monkeypatch):  # noqa: F811
+    from homeassistant.core import Context
+
+    set_world(hass)
+    al = "switch.adaptive_lighting_kitchen"
+    hass.states.async_set(al, "on")
+    parts = [{"id": "al1", "entity": al, "name": "AL køkken", "value": "off"}]
+    _, eng = await setup(hass, monkeypatch, dry=False, options=dict(OPTIONS, custom_parts=parts), calls=calls)
+    await eng.set_cell("custom_al1", "Let", "sluk")
+    await eng.set_option("level", "Let")
+    await eng.set_on(True)
+    await eng.async_run()
+    assert al in [e for c in calls["homeassistant.turn_off"] for e in (c.data["entity_id"] if isinstance(c.data["entity_id"], list) else [c.data["entity_id"]])]
+    hass.states.async_set(al, "off", context=Context(id=list(eng._own_ctx)[-1]))  # noqa: SLF001
+    await hass.async_block_till_done()
+    await eng.async_run()
+    assert eng.data["al_watch"][al]["want"] == "on"
+    # The period ends: put back – but the switch does not follow (stays off).
+    await eng.set_on(False)
+    await eng.async_run()
+    eng.data["saved"].pop("custom_al1", None)  # the part gave up / finished; the guard takes over
+    n = len(calls["homeassistant.turn_on"])
+    eng._al_guard_t = 0  # noqa: SLF001 – five minutes later
+    await eng.async_run()
+    assert len(calls["homeassistant.turn_on"]) == n + 1 and calls["homeassistant.turn_on"][-1].data["entity_id"] == al
+    await eng.async_run()
+    assert len(calls["homeassistant.turn_on"]) == n + 1  # not again within 5 min
+    hass.states.async_set(al, "on")
+    eng._al_guard_t = 0  # noqa: SLF001
+    await eng.async_run()
+    assert al not in eng.data["al_watch"]  # back as before: no longer watched
+
+
+async def test_light_profile_released_per_room_on_level_change(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass)
+    _, eng = await setup(hass, monkeypatch, dry=False, calls=calls)
+    released = []
+
+    async def fake_al(lights, manual):
+        if not manual:
+            released.extend(lights)
+        held = set(eng.data.get("al_manual") or [])
+        eng.data["al_manual"] = sorted(held | set(lights)) if manual else sorted(held - set(lights))
+
+    monkeypatch.setattr(eng, "_al_manual", fake_al)
+    monkeypatch.setattr(eng, "profiles", lambda: {"a": {"lys": ["light.a"]}, "b": {"lys": ["light.b"]}})
+    monkeypatch.setattr(eng, "profile_rooms", lambda **kw: ["a"])
+    eng.data["al_manual"] = ["light.a", "light.b"]
+    await eng.release_unused_profiles()
+    assert released == ["light.b"] and eng.data["al_manual"] == ["light.a"]
