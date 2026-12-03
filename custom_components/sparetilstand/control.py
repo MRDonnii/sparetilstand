@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from homeassistant.core import Event, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
@@ -61,6 +62,7 @@ class ControlMixin:
 
     def _control_init(self) -> None:
         self._al_guard_t = 0.0  # 0 = the first run after a start checks at once
+        self._al_first = True  # after a start the contexts are new: one try even when it looks foreign
         self._pause_timer: Any = None
         self._seen_actions: dict[str, float] = {}
         self.tomorrow: dict[str, Any] | None = None
@@ -200,11 +202,26 @@ class ControlMixin:
         for key, saved in (d.get("saved") or {}).items():
             part = self.parts.get(key)
             ent = getattr(part, "entity", "") or ""
-            if not ent.startswith(AL_PREFIX) or saved.get("_dry"):
+            if not self.is_al(ent) or saved.get("_dry"):
                 continue
             want = (saved.get("prev") or {}).get("s")
             if want in ("on", "off") and ent not in watch:
                 watch[ent] = {"want": want, "t": now, "n": 0}
+
+    def is_al(self, ent: str) -> bool:
+        if not ent.startswith("switch."):
+            return False
+        reg = er.async_get(self.hass).async_get(ent)
+        return (reg is not None and reg.platform == "adaptive_lighting") or ent.startswith(AL_PREFIX)
+
+    def profile_al_entities(self) -> set[str]:
+        """The Adaptive Lighting switches of the rooms whose light profile is in use now: the profile wins, they stay
+        off (0.1.0b21 – no on/off ping-pong with an AL row that says "leave/put back" on that level)."""
+        rooms = self.profile_rooms()
+        if not rooms:
+            return set()
+        lamps = [e for r in rooms for e in (self.profiles().get(r) or {}).get("lys") or []]
+        return set(self.al_switches(lamps)) if lamps else set()
 
     async def al_guard(self) -> None:
         """While Sparetilstand is off (every 5 min, and at once after a start): every Adaptive Lighting switch it
@@ -215,6 +232,7 @@ class ControlMixin:
         if d.get("on") or now - self._al_guard_t < AL_GUARD_S:
             return
         self._al_guard_t = now
+        first, self._al_first = self._al_first, False
         if d.get("al_manual") and not self.profile_rooms():
             await self.release_profiles()
         watch = d.get("al_watch") or {}
@@ -227,6 +245,12 @@ class ControlMixin:
                 continue  # not reachable now – next round
             if st.state == x["want"]:
                 watch.pop(ent, None)
+                continue
+            foreign = st.context is not None and st.context.id not in self._own_ctx
+            if foreign and (int(x.get("n") or 0) >= 1 or not first):
+                # someone else (a person or the room's own automation) set it after us: theirs, not ours to undo
+                watch.pop(ent, None)
+                self.log(f"{ent} er ændret af andre efter perioden – lades være")
                 continue
             if now - float(x.get("t") or now) > AL_GUARD_MAX_S:
                 watch.pop(ent, None)

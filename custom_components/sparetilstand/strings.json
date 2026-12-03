@@ -575,6 +575,9 @@
       },
       "startbesked": {
         "name": "Message when the plan starts (with pause)"
+      },
+      "maanedsrapport": {
+        "name": "Month report on the 1st"
       }
     },
     "select": {
@@ -710,6 +713,12 @@
       },
       "sparet_egne_kwh": {
         "name": "Saved on own parts (kWh)"
+      },
+      "logbog": {
+        "name": "Log book"
+      },
+      "maanedsrapport": {
+        "name": "Saved this month"
       }
     },
     "binary_sensor": {
@@ -1215,6 +1224,122 @@
     "start_til_billig": {
       "name": "Start until power is cheap",
       "description": "Switches Sparetilstand on now; it switches itself off when the price is under the limit and no plan period runs. Switching off by hand ends it."
+    },
+    "start_billigst": {
+      "name": "Start when power is cheapest",
+      "description": "Switches the machine's plug off and on again at the start of the cheapest stretch that ends before the latest finish time. The machine must stand ready (started) so it runs when the power comes.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "The row id, e.g. custom_ab12cd34 or stik:switch.example."
+        },
+        "varighed_min": {
+          "name": "Program length",
+          "description": "Minutes (default: the last choice, else 120)."
+        },
+        "senest": {
+          "name": "Done by",
+          "description": "Latest finish time, e.g. 07:00 (default: the last choice, else 07:00)."
+        }
+      }
+    },
+    "annuller_billigst": {
+      "name": "Cancel the planned start",
+      "description": "Drops the planned start. The plug stays off unless 'Start now' is chosen.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "The row id."
+        },
+        "start_nu": {
+          "name": "Start now",
+          "description": "Switch the plug on now."
+        }
+      }
+    },
+    "set_vaek": {
+      "name": "When nobody is home",
+      "description": "The row's own choice while nobody has been home for a while and Sparetilstand runs. 'standard' (or empty) = as the level.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "The row id, e.g. skaerm or ventilation."
+        },
+        "handling": {
+          "name": "Action",
+          "description": "e.g. sluk, sluk_bekraeft, laveste, ror_ikke; standard removes it."
+        }
+      }
+    },
+    "vaek_forsinkelse": {
+      "name": "Wait before 'nobody home' counts",
+      "description": "Minutes the house must be empty before the 'when nobody is home' choices are used (short trips do not count).",
+      "fields": {
+        "minutter": {
+          "name": "Minutes",
+          "description": "0-1440, default 30."
+        }
+      }
+    },
+    "logbog": {
+      "name": "Log book",
+      "description": "What Sparetilstand did in the last 7 days, newest first (who and why).",
+      "fields": {
+        "entity_id": {
+          "name": "Device",
+          "description": "Only lines for this device."
+        },
+        "slags": {
+          "name": "Kind",
+          "description": "Only this kind (slukket, taendt, skruet_ned, sat_tilbage, overstyret, spurgt, svaret, til, fra, pause, fortsat)."
+        },
+        "antal": {
+          "name": "Number",
+          "description": "At most this many lines."
+        }
+      }
+    },
+    "maanedsrapport": {
+      "name": "Month report",
+      "description": "Saved this month and the months before (optionally send the last finished month).",
+      "fields": {
+        "send": {
+          "name": "Send",
+          "description": "Send the report now."
+        }
+      }
+    },
+    "analyser_forslag": {
+      "name": "Look for suggestions now",
+      "description": "Reads the energy and power meters and the prices of the last weeks and makes new suggestions: devices worth adding and price limits for the levels. Runs by itself once a week. Changes nothing."
+    },
+    "tilfoej_forslag": {
+      "name": "Add a suggested device",
+      "description": "Adds a suggested device with the recommended action (washing machines and dishwashers go to the start-time tips).",
+      "fields": {
+        "entity_id": {
+          "name": "Device",
+          "description": "The suggested device."
+        }
+      }
+    },
+    "afvis_forslag": {
+      "name": "Dismiss a suggestion",
+      "description": "The device is not suggested again.",
+      "fields": {
+        "entity_id": {
+          "name": "Device",
+          "description": "The suggested device (* with Undo: all dismissed come back)."
+        },
+        "fortryd": {
+          "name": "Undo",
+          "description": "Suggest the device again."
+        }
+      }
+    },
+    "brug_graenseforslag": {
+      "name": "Use the suggested limits",
+      "description": "Sets the price limits of the levels to the suggestion from the last months' prices."
     }
   },
   "selector": {
