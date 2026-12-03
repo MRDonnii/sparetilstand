@@ -1405,6 +1405,28 @@
           "description": "Also take the phones from the file that exist on this Home Assistant."
         }
       }
+    },
+    "set_forbered": {
+      "name": "Prepare before the period",
+      "description": "A head start for one row in the cheap minutes right before a planned period (colder, warmer, kept on or a higher ventilation step). Put back as before when the period starts. 0 minutes switches it off.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "The row id (custom_..., varme:climate..., ventilation)."
+        },
+        "minutter": {
+          "name": "Minutes",
+          "description": "How long before the start (0 = off)."
+        },
+        "maal": {
+          "name": "What",
+          "description": "koldere, varmere, taendt (keep on) or trin (ventilation step)."
+        },
+        "vaerdi": {
+          "name": "Value",
+          "description": "Degrees (0.5-5) or the ventilation step (1-10)."
+        }
+      }
     }
   },
   "selector": {
@@ -1457,6 +1479,14 @@
         "own": "Own page in the sidebar",
         "tab": "As a tab on an existing dashboard",
         "none": "Do not make a page"
+      }
+    },
+    "maal": {
+      "options": {
+        "koldere": "Colder",
+        "varmere": "Warmer",
+        "taendt": "Keep on",
+        "trin": "Higher step"
       }
     }
   },

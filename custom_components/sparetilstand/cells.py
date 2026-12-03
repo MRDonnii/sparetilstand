@@ -81,6 +81,7 @@ from .const import (
 )
 from .help import general_help, row_help
 from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, TEMP_DOMAINS, TEMP_MARGIN_C, custom_value_error
+from .prepare import PREP_HELP
 
 _LOGGER = logging.getLogger(__name__)
 NO_POWER_DOMAINS = ("input_boolean", "input_select", "input_number", "automation")
@@ -94,6 +95,7 @@ OFF_ONLY = [ACT_LEAVE, ACT_OFF]
 OFF_CONFIRM = [ACT_LEAVE, ACT_OFF, ACT_CONFIRM]  # 0.1.0b11: rows with one device can ask first
 GROUP_ROWS = {PART_DECOR: "pynt:", PART_HEAT: "varme:", PART_PLUGS: "stik:", PART_SCREEN: "skaerm:"}  # per entity
 MATRIX_ROWS = {PART_SCREEN: "s", PART_EXHAUST: "u"}  # single rows kept in the grouped table
+
 
 
 class CellsMixin:
@@ -377,11 +379,17 @@ class CellsMixin:
                         row["vagt"].update({"temp_maaler": cp.cfg.get("temp_entity") or "",
                                             "temp_graense": cp.cfg.get("temp_max"), "temp_standard": cp.temp_default(),
                                             "temp_nu": cp.temp_now(), "temp_margen": TEMP_MARGIN_C})
+            try:  # 0.1.0b27: Forbered før perioden
+                prep = self.prep_row_info(r["id"])
+                if prep is not None:
+                    row["forbered"] = prep
+            except Exception:  # noqa: BLE001 - never lose the table for it
+                _LOGGER.debug("Sparetilstand: prepare info failed for %s", r["id"], exc_info=True)
             rows.append(row)
         self.b22_matrix(rows)  # 0.1.0b22: "Når ingen er hjemme" and "Start når det er billigst" per row
         return {"niveauer": [{"id": x, "navn": names[x], "farve": colours[x]} for x in lv], "raekker": rows,
                 "vaek": self.away_view(),
-                "kategorier": cats, "hjaelp": general_help(self) + self.b22_help(),
+                "kategorier": cats, "hjaelp": general_help(self) + self.b22_help() + [PREP_HELP],
                 "handling_navne": dict(ACTION_NAMES), "auto_lys_niveau": self.auto_light_level(),
                 "advarsel_stille": self.adv_quiet(),
                 "kan_tilfoejes": {"domains": list(CUSTOM_DOMAINS), "forbudte": sorted(FORBIDDEN_DOMAINS)}}

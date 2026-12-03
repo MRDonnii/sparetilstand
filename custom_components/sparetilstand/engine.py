@@ -133,6 +133,7 @@ from .const import (
     PRINTER_UNSURE,
 )
 from .extras import ExtrasMixin, default_est, is_self_use
+from .prepare import PrepareMixin
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text, orig_sweep
 from .lightguard import LightGuard
 from .machines import MachinesMixin
@@ -191,6 +192,9 @@ def default_data() -> dict[str, Any]:
         "machines_on": False,
         "preheat_on": False,
         "preheat": {},
+        # 0.1.0b27: "Forbered før perioden" – settings per row (off for all) and what is prepared now (prepare.py)
+        "forbered": {},
+        "prep": {},
         # 0.1.0b11: Sluk med bekræft – settings per row, state per row, quiet hours (no speaker)
         "advarsel": {},
         "adv_run": {},
@@ -239,7 +243,8 @@ def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) ->
     return out
 
 
-class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin, SuggestMixin):
+class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin, SuggestMixin,
+             PrepareMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -1318,6 +1323,10 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         if on and (d["light"] == LIGHT_DIM or self.profile_rooms() or self.room_actions(level)):
             await self._dim()
         await self.handle_preheat()
+        try:
+            await self.handle_prepare()  # 0.1.0b27: Forbered før perioden (after the parts took what they take)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: preparing before the period failed")
         if was_on and not d["on"]:
             self.est()["report_due"] = True
         await self._maybe_notify()
