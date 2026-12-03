@@ -4,6 +4,7 @@
 //   ha-power-save-card        -> sparetilstand-card
 //   th-electricity-price-card -> sparetilstand-price-card
 // usage: CARDS_DIR=<checkout of ha-smart-home-cards> node scripts/build_card.mjs
+import zlib from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
@@ -43,4 +44,7 @@ for (const [a] of TAGS) if (code.includes(`"${a}"`) || code.includes(`'${a}'`)) 
 const head = `/* Sparetilstand cards, built from MRDonnii/ha-smart-home-cards ${pkg.version}${rev ? ` (${rev})` : ""} by scripts/build_card.mjs. MIT. */\n`;
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, head + code);
-console.log(out, (code.length / 1024).toFixed(0), "KiB");
+// 0.1.0b21: a gzip copy next to it – Home Assistant's static files send it to browsers that accept gzip (~4x smaller).
+const gz = zlib.gzipSync(Buffer.from(head + code), { level: 9 });
+fs.writeFileSync(`${out}.gz`, gz);
+console.log(out, (code.length / 1024).toFixed(0), "KiB", `(gz ${(gz.length / 1024).toFixed(0)} KiB)`);
