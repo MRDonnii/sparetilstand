@@ -89,7 +89,7 @@ class LightGuard:
         """The room follows its scene: forget its notification (and its lamps' rest)."""
         if self.notified.pop(area, None) is not None:
             await self.engine.call("persistent_notification", "dismiss",
-                                   {"notification_id": f"sparetilstand_lys_{area}"})
+                                   {"notification_id": f"sparetilstand_lys_{area}"}, check=False)
 
     def scene_targets(self, scene: str) -> dict[str, dict[str, Any]] | None:
         # Same loaded scene platform used by HA's entities_in_scene helper.
@@ -218,7 +218,7 @@ class LightGuard:
                 for eid, attrs in missing.items():
                     if not self.active(request):
                         return
-                    await self.engine.call("light", "turn_on", {"entity_id": eid, **attrs, "transition": 0})
+                    await self.engine.call("light", "turn_on", {"entity_id": eid, **attrs, "transition": 0}, check=False)
             await self.wait(3)
             if not self.active(request):
                 return
@@ -239,7 +239,7 @@ class LightGuard:
                     "title": "Sparetilstand: lys følger ikke scenen",
                     "message": f"{request.area}: Disse lamper fulgte ikke spare-scenen (prøvet tre gange; næste "
                                f"forsøg om en time, eller når de svarer igen): " + ", ".join(remaining),
-                })
+                }, check=False)
         finally:
             if self.requests.get(request.area) is request:
                 self.requests.pop(request.area, None)

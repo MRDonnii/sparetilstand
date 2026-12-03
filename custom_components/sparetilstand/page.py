@@ -81,6 +81,9 @@ SETTINGS = [
     ("hul_minutter", "Læg korte pauser sammen op til", None),
     ("standby_watt", "Stik slukkes, når de bruger under", None),
     ("pynt_watt", "Julelysenes forbrug", "Bruges kun til udregningen"),
+    ("nedetid_timer", "Sæt alt tilbage efter nedetid på",
+     "Har Home Assistant været slukket så længe (fx strømsvigt), sættes alt tilbage med det samme, når den starter "
+     "igen. 0 = kun når perioden er slut."),
 ]
 
 

@@ -54,7 +54,7 @@ class FakeEngine:
     def log(self, text: str) -> None:
         self.logs.append(text)
 
-    async def call(self, domain: str, service: str, data: dict[str, Any]) -> bool:
+    async def call(self, domain: str, service: str, data: dict[str, Any], **_kw: Any) -> bool:
         self.calls.append((domain, service, data))
         e = data["entity_id"]
         st = self.hass.states.get(e)
