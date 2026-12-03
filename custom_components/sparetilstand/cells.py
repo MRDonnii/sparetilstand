@@ -342,7 +342,8 @@ class CellsMixin:
         names = self.level_names()
         colours = self.level_colours()
         rows = []
-        for r in self.cell_rows():
+        arranged, cats = self.arrange_rows(self.cell_rows())  # 0.1.0b15: categories and the user's order
+        for r in arranged:
             own_names = r.pop("navne", {})
             row = {**r, "handlinger": [{"id": a, "navn": own_names.get(a, ACTION_NAMES[a])} for a in r["handlinger"]],
                    "celler": {x: self.cell(r["id"], x) for x in lv},
@@ -351,6 +352,7 @@ class CellsMixin:
                 row["advarsel"] = self.adv_row_info(r["id"])  # 0.1.0b11
             rows.append(row)
         return {"niveauer": [{"id": x, "navn": names[x], "farve": colours[x]} for x in lv], "raekker": rows,
+                "kategorier": cats,
                 "handling_navne": dict(ACTION_NAMES), "auto_lys_niveau": self.auto_light_level(),
                 "advarsel_stille": self.adv_quiet(),
                 "kan_tilfoejes": {"domains": list(CUSTOM_DOMAINS), "forbudte": sorted(FORBIDDEN_DOMAINS)}}

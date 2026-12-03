@@ -28,6 +28,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
+from .categories import CategoriesMixin
 from .cells import CellsMixin
 from .const import (
     ACT_BLOCK,
@@ -207,7 +208,7 @@ def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) ->
     return out
 
 
-class Engine(CellsMixin, ExtrasMixin, WarnMixin):
+class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -293,8 +294,8 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             await self.async_refresh_baselines(force=True)
             await self.async_refresh_machines()
             self.task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
-            if self.fresh_install and not self.data.get("page_made"):
-                self.task(self._first_page(), "sparetilstand_page")
+            # 0.1.0b15: the page is made or brought up to date at every start (where the options say).
+            self.task(self._sync_page(), "sparetilstand_page")
 
         if hass.state is CoreState.running:
             self._unsubs.append(async_call_later(hass, 30, _go))
@@ -340,16 +341,17 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         if watch:
             self._unsubs.append(async_track_state_change_event(hass, watch, self._on_watched))
 
-    async def _first_page(self) -> None:
-        from .page import async_create_page  # noqa: PLC0415
+    async def _sync_page(self) -> None:
+        from .page import PageError, async_sync_page  # noqa: PLC0415
 
         try:
-            await async_create_page(self.hass, self)
-        except ValueError as err:  # a page at the url already (made by the user): leave it
-            self.data["page_made"] = True
-            self.log(f"Siden blev ikke oprettet: {err}")
+            await async_sync_page(self.hass, self)
+        except PageError as err:  # a page that is not ours is where ours should be: leave it
+            self.log(f"Siden blev ikke lavet: {err}")
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Sparetilstand: making the page failed")
+
+    _first_page = _sync_page
 
     async def async_stop(self) -> None:
         self._stopping = True

@@ -5,7 +5,9 @@
     "recorder",
     "adaptive_lighting",
     "lovelace",
-    "tts"
+    "tts",
+    "http",
+    "frontend"
   ],
   "codeowners": [
     "@MRDonnii"

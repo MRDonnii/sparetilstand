@@ -17,8 +17,14 @@ async def test_user_flow_creates_entry(hass):
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "hour"}
     )
+    # 0.1.0b15: then where the page goes.
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "place"
+    serialise(result)
+    bad = await hass.config_entries.flow.async_configure(result["flow_id"], {"page_mode": "tab"})
+    assert bad["errors"] == {"page_dashboard": "page_no_dashboard"}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"page_mode": "own"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"]["resolution"] == "hour"
+    assert result["options"]["resolution"] == "hour" and result["options"]["page_mode"] == "own"
     await hass.async_block_till_done()
     # Only one instance.
     again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
@@ -42,7 +48,8 @@ async def go(hass, flow, step):
 async def make_entry(hass):
     hass.states.async_set("sensor.example_price", "2.1", {"prices": []})
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    await hass.config_entries.flow.async_configure(result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "quarter"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "quarter"})
+    await hass.config_entries.flow.async_configure(result["flow_id"], {"page_mode": "none"})
     await hass.async_block_till_done()
     return hass.config_entries.async_entries(DOMAIN)[0]
 
@@ -104,7 +111,7 @@ async def test_every_options_page_renders(hass):
     """Each page must serialise for the frontend (a selector with a bad config gives a 400 in the UI)."""
     entry = await make_entry(hass)
     for page in ["price", "lights", "decor", "screen", "plugs", "exhaust", "ventilation", "notify", "savings",
-                 "estimate", "extras", "lightprofiles", "preview"]:
+                 "estimate", "extras", "lightprofiles", "preview", "page"]:
         flow = await hass.config_entries.options.async_init(entry.entry_id)
         flow = await go(hass, flow, page)
         assert flow["step_id"] == page
@@ -186,7 +193,8 @@ async def test_validation_errors(hass):
     assert bad["errors"] == {"price_entity": "no_price_list"}
     bad = await hass.config_entries.flow.async_configure(result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "entity"})
     assert bad["errors"] == {"resolution_entity": "resolution_entity_missing"}
-    await hass.config_entries.flow.async_configure(result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "quarter"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"price_entity": "sensor.example_price", "resolution": "quarter"})
+    await hass.config_entries.flow.async_configure(result["flow_id"], {"page_mode": "none"})
     await hass.async_block_till_done()
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     flow = await hass.config_entries.options.async_init(entry.entry_id)

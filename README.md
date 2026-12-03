@@ -278,12 +278,32 @@ I `del_matrix` har rækker med Sluk med bekræft `advarsel` = `{hoejttaler, rese
 (status: `spurgt`, `slukket`, `slukkes_nu`, `koerer_i_dag`, `taendt_i_haanden` eller `null`), og øverst
 `advarsel_stille` = `{fra, til}`. Svarknapperne sender `SPAREADV_<SLUKNU|FAERDIG|IKKEIDAG>:<række-id>`.
 
-### Egen side (0.1.0b11)
-En ny installation opretter dashboardet **Sparetilstand** (`/sparetilstand`, i sidepanelet) med sparekortet sat op til
-integrationens egne entiteter (fundet i entity registry). Kortet kræver **Smart Home Cards** (MRDonnii/ha-smart-home-cards)
-fra HACS – mangler det, oprettes siden alligevel, og en besked siger, at kortene skal installeres. Siden kan oprettes
-eller laves forfra under *Konfigurer → Opret/genskab Sparetilstand-side* eller med `sparetilstand.opret_side`
-(`genskab: true` erstatter en eksisterende side; den gamle config gemmes). En opgradering opretter ingen side.
+### Siden og kortene følger med (0.1.0b15)
+Kortene følger med integrationen (`custom:sparetilstand-card` og prisgrafen `custom:sparetilstand-price-card`) og
+indlæses af sig selv – der skal ikke installeres en kortpakke. De har deres egne navne, så de aldrig støder sammen med
+de samme kort fra Smart Home Cards.
+
+Integrationen laver selv sin side og holder den opdateret ved hver start. Under *Konfigurer → Side (placering)* (og når
+integrationen sættes op) vælges, hvor den skal ligge:
+- **Egen side i sidemenuen** (standard): dashboardet `/sparetilstand`.
+- **Som fane på en eksisterende side**: en fane med stien `sparetilstand` på det dashboard, du vælger.
+- **Opret ikke side**.
+
+Integrationen ændrer kun sit eget kort i sin egen fane; dine andre faner og andre kort i fanen røres aldrig, og nøgler
+du selv har sat på kortet (fx `view_layout`) bliver. Ligger der allerede en fane eller et dashboard, som integrationen
+ikke har lavet, laves intet – sæt flueben ved **Overtag**, så skiftes kun sparekortet i den ud (navigation og andre kort
+bliver), og den gamle opsætning gemmes. Flyttes siden, fjernes det, integrationen selv har lavet det gamle sted (aldrig
+en overtaget fane). Tjenesten `sparetilstand.opret_side` (`genskab: true` = overtag) gør det samme med det samme.
+En opgradering, hvor kortet allerede står på en side, laver ingen ny side.
+
+### Kategorier i enhedstabellen (0.1.0b15)
+Enhedstabellen vises under kategorier (Lys, Udelys og pynt, Varme og klima, Ventilation, Hvidevarer, Underholdning,
+PC og IT, Garage og værksted, Andet). Hver enhed får et forslag ud fra sin slags, navn, id og område (en opvaskemaskine
+under Hvidevarer, en PlayStation under Underholdning …). Under **Ordne og kategorier** på kortet kan enheder flyttes op
+og ned og lægges i en anden kategori, og kategorier kan oprettes, omdøbes, flyttes og slettes. En kategori kan foldes
+sammen. Det er kun visning – valgene på niveauerne står stadig på hver enhed. Tjenester: `opret_kategori`,
+`omdoeb_kategori`, `slet_kategori`, `flyt_kategori`, `set_kategori`, `flyt_enhed`; det hele står i
+`sensor.sparetilstand_dele` (attribut `del_matrix`: `kategorier` og `kategori` pr. række).
 
 ### Spare-presets som scener (0.1.0b9)
 En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
@@ -598,8 +618,16 @@ exact restore, cheapest hour, only if unchanged, one light choice in Automatisk)
 Rows with one device also offer `sluk_bekraeft`: a device in use is never switched off by itself. The phone asks
 (Switch off now / when it is done / let it run today) and a speaker can say a friendly message (not in the quiet
 hours, default 21–7); it is switched off when it goes to standby. A printing 3D printer is never switched off.
-Services `sparetilstand.set_advarsel` and `sparetilstand.proev_advarsel`; see the Danish section. A new install also
-creates its own dashboard `/sparetilstand` (service `sparetilstand.opret_side`, `genskab: true` to make it again).
+Services `sparetilstand.set_advarsel` and `sparetilstand.proev_advarsel`; see the Danish section.
+
+### Page and cards (0.1.0b15)
+The cards come with the integration (`custom:sparetilstand-card`, `custom:sparetilstand-price-card`); no card pack is
+needed. The integration makes its page and keeps it up to date at every start: its own dashboard `/sparetilstand`
+(default), a tab `sparetilstand` on a dashboard you choose, or no page (*Configure → Page*). Only its own card in its own
+tab is ever changed; a page it did not make is only used when you tick *take over* (only the power save card in it is
+swapped, the old config is kept). Devices in the table are shown under categories (suggested from kind, name and area;
+move, rename, add and delete them under *Ordne og kategorier*, services `opret_kategori`, `omdoeb_kategori`,
+`slet_kategori`, `flyt_kategori`, `set_kategori`, `flyt_enhed`) – only how the table is shown, never control.
 
 ### Your own parts
 Configure → **Your own parts** turns any switch, helper, automation, light, fan, select, number or thermostat into a
