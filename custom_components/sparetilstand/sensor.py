@@ -15,13 +15,14 @@ from .entity import SpareEntity
 from .extras import GROUP_NAMES
 
 KEYS = ["status", "tekst", "plan", "dele", "aktivt_niveau", "sparet_effekt", "sparet_i_dag", "sparet_i_alt",
-        "forventet", "sparet_kwh_i_alt", "logbog", "maanedsrapport"]
+        "forventet", "sparet_kwh_i_alt", "logbog", "maanedsrapport", "sundhed"]
 ICONS = {
     "status": "mdi:leaf", "tekst": "mdi:text", "plan": "mdi:calendar-clock", "dele": "mdi:format-list-checks",
     "aktivt_niveau": "mdi:gauge", "sparet_effekt": "mdi:flash-off", "sparet_i_dag": "mdi:piggy-bank-outline",
     "sparet_i_alt": "mdi:piggy-bank",
     "forventet": "mdi:piggy-bank-outline", "sparet_kwh_i_alt": "mdi:lightning-bolt-outline",
     "logbog": "mdi:book-clock-outline", "maanedsrapport": "mdi:calendar-month-outline",
+    "sundhed": "mdi:clipboard-check-outline",  # 0.1.0b26
 }
 GROUP_LABEL = {
     "lys": "Lys", "pynt": "Pynt", "skaerm": "Skærm", "varme": "Varmepumper", "ventilation": "Ventilation",
@@ -50,6 +51,7 @@ class SpareSensor(SpareEntity, SensorEntity):
         "perioder", "dyre", "blocks", "log", "niveau_indhold", "aktive_dele", "saetter_tilbage",
         "niveau_liste", "del_matrix", "tjek", "forslag_nye",
         "poster", "enheder", "slags", "denne_maaned", "tidligere", "forklaring",  # 0.1.0b23
+        "problemer", "sundhed",  # 0.1.0b26
     })
 
     def __init__(self, engine, key: str) -> None:
@@ -110,6 +112,8 @@ class SpareSensor(SpareEntity, SensorEntity):
             return e.logbook.state()
         if k == "maanedsrapport":
             return e.month.state()
+        if k == "sundhed":
+            return e.health.state()
         return None
 
     @property
@@ -178,6 +182,8 @@ class SpareSensor(SpareEntity, SensorEntity):
                 "vaek": e.away_view(),
                 # 0.1.0b24: suggested new devices (own section for high standby) and level limits
                 "forslag_nye": e.suggestions_view(),
+                # 0.1.0b26: the health check ("Alt klar" or the list)
+                "sundhed": e.health.view(),
             }
         if k == "status":
             return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),
@@ -200,6 +206,8 @@ class SpareSensor(SpareEntity, SensorEntity):
             return e.logbook.view()
         if k == "maanedsrapport":
             return e.month.view()
+        if k == "sundhed":
+            return e.health.view()
         if k == "forventet":
             f = e.forecast
             return {"kwh": f.get("kwh"), "dag": f.get("dag"), "periode": f.get("periode"),
