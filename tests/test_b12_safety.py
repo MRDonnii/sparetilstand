@@ -11,7 +11,7 @@ from .test_engine import OPTIONS, calls, set_world, setup  # noqa: F401
 def _fail_on(monkeypatch, eng, domains):
     real = eng.call
 
-    async def call(domain, service, data):
+    async def call(domain, service, data, **_kw):
         if domain in domains:
             return False
         return await real(domain, service, data)

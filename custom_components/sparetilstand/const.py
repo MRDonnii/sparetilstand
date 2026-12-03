@@ -160,6 +160,7 @@ SOURCE_MANUAL = "manuel"
 SOURCE_PLAN = "plan"
 SOURCE_PLAN_END = "plan_slut"
 SOURCE_MANUAL_OFF = "manuel_fra"
+SOURCE_DOWNTIME = "nedetid"  # 0.1.0b20: switched off by the downtime brake (HA was down too long)
 
 # Domains that may never be touched. The selectors never offer them, and validation refuses them.
 FORBIDDEN_DOMAINS = {"lock", "alarm_control_panel", "camera", "siren", "lawn_mower", "vacuum", "valve", "water_heater"}
@@ -179,6 +180,9 @@ NUMBERS: dict[str, tuple[float, float, float, float, str | None, str]] = {
     "standby_watt": (15.0, 1.0, 200.0, 1.0, "W", "mdi:power-plug-off"),
     "pynt_watt": (0.0, 0.0, 2000.0, 5.0, "W", "mdi:string-lights"),
     "svagt_procent": (20.0, 1.0, 100.0, 1.0, "%", "mdi:brightness-4"),
+    # 0.1.0b20: after a downtime this long (hours) everything is put back at once at the start (0: only when the period
+    # ended meanwhile)
+    "nedetid_timer": (2.0, 0.0, 24.0, 0.5, "h", "mdi:restart-alert"),
 }
 
 # Option keys

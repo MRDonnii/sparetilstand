@@ -566,6 +566,12 @@
       },
       "forvarmning": {
         "name": "Pre-heat before expensive periods"
+      },
+      "tjek": {
+        "name": "Check after every action"
+      },
+      "slutrapport": {
+        "name": "Message if something did not come back"
       }
     },
     "select": {
@@ -615,6 +621,9 @@
       },
       "svagt_procent": {
         "name": "Dim lights to"
+      },
+      "nedetid_timer": {
+        "name": "Put everything back after a downtime of"
       }
     },
     "sensor": {
@@ -1117,8 +1126,20 @@
         "taendt_min": {
           "name": "On for (min)",
           "description": "How long it is on between two off-times (with Off at most)."
+        },
+        "temp_maaler": {
+          "name": "Temperature sensor",
+          "description": "Fridge/freezer: a sensor inside it. Over the limit it is switched on at once and kept on until it is cold again. Empty: no sensor."
+        },
+        "temp_graense": {
+          "name": "Limit (°C)",
+          "description": "Over this it is switched on. Empty: 8 °C for a fridge, -15 °C for a freezer."
         }
       }
+    },
+    "proev_igen": {
+      "name": "Try again",
+      "description": "Sends what did not follow (after the check or at the end of a period) again, and checks it again."
     }
   },
   "selector": {

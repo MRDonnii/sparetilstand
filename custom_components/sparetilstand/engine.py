@@ -111,6 +111,7 @@ from .const import (
     SOURCE_MANUAL,
     SOURCE_MANUAL_OFF,
     SOURCE_PLAN,
+    SOURCE_DOWNTIME,
     SOURCE_PLAN_END,
     STATE_DEBOUNCE_S,
     STORAGE_VERSION,
@@ -130,6 +131,7 @@ from .const import (
 from .extras import ExtrasMixin, default_est, is_self_use
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text
 from .lightguard import LightGuard
+from .verify import Verifier
 from .warn import WarnMixin
 
 _LOGGER = logging.getLogger(__name__)
@@ -186,6 +188,10 @@ def default_data() -> dict[str, Any]:
         # unavailable (or loads late after a restart) does not end or restart a running period.
         "price_cache": [],
         "no_price_since": 0.0,
+        # 0.1.0b20: read back after every call / end report (both on), heartbeat for the downtime brake
+        "check_on": True,
+        "end_report": True,
+        "alive_t": 0.0,
     }
 
 
@@ -247,6 +253,10 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         self._start_t = time.time()
         self._debouncer: Debouncer | None = None
         self.light_guard = LightGuard(self)
+        self.verify = Verifier(self)  # 0.1.0b20: read back after every call, end report
+        self._back_task: asyncio.Task | None = None  # 0.1.0b20: the run task while a part is put back
+        self._haste = False  # 0.1.0b20: put back at once (no waiting for the cheapest hour) – after a long downtime
+        self.down_s = 0.0  # 0.1.0b20: how long HA was down before this start (from the last heartbeat)
         self._extras_init()
         self._warn_init()
         self._printer_low_since: float | None = None
@@ -262,6 +272,8 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             base["matrix"] = normalise_matrix(stored.get("matrix"))
             base["est"] = {**default_est(), **(stored.get("est") or {})}
             self.data = base
+            alive = float(stored.get("alive_t") or 0)
+            self.down_s = max(0.0, time.time() - alive) if alive else 0.0
         self._fix_levels()
         self.compute_plan()
 
@@ -302,6 +314,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             self.task(self._sync_page(), "sparetilstand_page")
 
         if hass.state is CoreState.running:
+            self.task(self.emergency_brake(), "sparetilstand_brake")
             self._unsubs.append(async_call_later(hass, 30, _go))
         else:
             @callback
@@ -311,12 +324,14 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
                     self._unsubs.remove(unsub_started)
                 # The price integration may have loaded after us: show the plan now, not only after the first run.
                 self.refresh_plan()
+                self.task(self.emergency_brake(), "sparetilstand_brake")  # 0.1.0b20: at once, not after a minute
                 self._unsubs.append(async_call_later(hass, 60, _go))
 
             unsub_started = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started)
             self._unsubs.append(unsub_started)
 
         async def _tick(_now: Any) -> None:
+            self.data["alive_t"] = time.time()  # 0.1.0b20: heartbeat (saved with the next run) for the downtime brake
             if self._started:
                 await self.async_run(reason="tick", periodic=True)
                 try:
@@ -342,6 +357,8 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call))
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self.light_guard.on_service))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self.light_guard.on_state))
+        self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self.verify.on_state))
+        self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self.verify.on_action))
         self._unsubs.append(hass.bus.async_listen("automation_triggered", self._on_automation))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_override,
                                                   event_filter=self._override_filter))
@@ -364,6 +381,8 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     async def async_stop(self) -> None:
         self._stopping = True
         self.light_guard.cancel_all()
+        self.verify.cancel()
+        self.data["alive_t"] = time.time()
         if self._debouncer:
             self._debouncer.async_cancel()
         self.cancel_timers()
@@ -501,9 +520,12 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             self.log(f"Rører ikke {', '.join(dict.fromkeys(refused))} (står under Rør aldrig disse)")
         return out
 
-    async def call(self, domain: str, service: str, data: dict[str, Any]) -> bool:
+    async def call(self, domain: str, service: str, data: dict[str, Any], check: bool = True,
+                   back: bool | None = None) -> bool:
         """Call a service on devices. True when it was done (or only written down in dry run), False when refused or
-        it failed – a part only forgets what it must put back once the call went through."""
+        it failed – a part only forgets what it must put back once the call went through.
+        0.1.0b20: afterwards the devices are read back and the call is repeated if they did not follow (verify.py);
+        `check=False` for calls that have their own guard (lights, notifications), `back` marks a put-back."""
         ids = data.get("entity_id")
         ids_l = ids if isinstance(ids, list) else [ids] if ids else []
         if any(str(e).split(".")[0] in FORBIDDEN_DOMAINS for e in ids_l):
@@ -535,6 +557,13 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         except Exception as err:  # noqa: BLE001 - one failing device must not stop the rest
             _LOGGER.warning("Sparetilstand: %s.%s failed: %s", domain, service, err)
             return False
+        if check:
+            try:
+                is_back = back if back is not None else (
+                    self._back_task is not None and asyncio.current_task() is self._back_task)
+                self.verify.started(domain, service, data, is_back)
+            except Exception:  # noqa: BLE001 - the check is a safety net; never fail the call for it
+                _LOGGER.debug("Sparetilstand: starting the check failed", exc_info=True)
         return True
 
     async def sleep(self, seconds: float) -> None:
@@ -897,7 +926,8 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             d["light_since"] = time.time()
         elif key == "when" and value in WHEN_OPTIONS:
             d["when"] = value
-        elif key in ("auto", "varsel", "profiles_on", "report", "away_full", "machines_on", "preheat_on"):
+        elif key in ("auto", "varsel", "profiles_on", "report", "away_full", "machines_on", "preheat_on", "check_on",
+                     "end_report"):
             d[key] = bool(value)
         elif key == "dry_run":
             await self.set_dry_run(bool(value))
@@ -1104,7 +1134,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     # ------------------------------------------------------------------ main run
     def _ctx(self, periodic: bool = False) -> dict[str, Any]:
         return {"light": self.data["light"], "periodic": periodic, "level": self.data.get("active_level"),
-                "now": self._restore_now, "sel": self._sel, "force": self._force}
+                "now": self._restore_now, "sel": self._sel, "force": self._force, "haste": self._haste}
 
     async def async_run(self, reason: str = "", periodic: bool = False) -> None:
         if self._stopping:
@@ -1149,6 +1179,8 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             d["on"] = False
             d.pop("run_period", None)
             self.log("Planen slog sparetilstand fra")
+        if was_on and not d["on"] and any(not v.get("_dry") for v in d["saved"].values()):
+            self.verify.start_report()  # 0.1.0b20: what is put back from now on is checked when it is all back
         if d["on"] and d["source"] == SOURCE_PLAN and self._prices_live:
             blk = self.current_block()
             if blk is not None:
@@ -1241,6 +1273,10 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         if was_on and not d["on"]:
             self.est()["report_due"] = True
         await self._maybe_notify()
+        try:
+            await self.verify.check_report()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: end report failed")
         self._check_repairs()
         self.save()
 
@@ -1283,15 +1319,100 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
                 return
             prev = self._real_task
             self._real_task = None if saved.get("_dry") else asyncio.current_task()
+            self._back_task = asyncio.current_task()
             try:
                 left = await part.restore(ctx, saved)
             finally:
                 self._real_task = prev
+                self._back_task = None
             if left:
                 d["saved"][key] = {**left, "_restoring": True, "_dry": saved.get("_dry", False), "_t": saved.get("_t")}
             else:
                 d["saved"].pop(key, None)
                 self.log(f"Del sat tilbage: {key}")
+
+    # ------------------------------------------------------------------ 0.1.0b20: the downtime brake (forslag 3)
+    def brake_reason(self, now: float | None = None) -> str | None:
+        """Why everything must be put back at once after a start: the period ended while HA was down, or HA was
+        down longer than the limit (nedetid_timer, 0 = only the period end). None: carry on as before."""
+        d = self.data
+        if not d.get("on"):
+            return None
+        now = time.time() if now is None else now
+        limit = self.number("nedetid_timer") * 3600
+        if limit > 0 and self.down_s >= limit:
+            return "down"
+        rp = d.get("run_period")
+        if d.get("source") == SOURCE_PLAN and isinstance(rp, dict) and rp.get("slut"):
+            try:
+                if now >= P.ts(rp["slut"]):
+                    return "ended"
+            except (TypeError, ValueError):
+                pass
+        return None
+
+    async def emergency_brake(self) -> None:
+        """Run once at start. A period that ended while HA was down, or a downtime over the limit: everything is put
+        back at once (no waiting for the cheapest hour), and a period that is still running is paused until its end.
+        Otherwise own devices with "Højst slukket" that were off longer than that (the downtime counts) are switched on
+        at once instead of a minute later."""
+        if self._stopping or self.dry_run:
+            return
+        d = self.data
+        reason = self.brake_reason()
+        hours = round(self.down_s / 3600, 1)
+        if reason is not None:
+            async with self._lock:
+                rp = d.get("run_period") or {}
+                if reason == "down":
+                    self.log(f"Home Assistant var nede i {str(hours).replace('.', ',')} t – alt sættes tilbage nu")
+                    try:
+                        end = P.ts(rp["slut"]) if rp.get("slut") else 0.0
+                    except (TypeError, ValueError):
+                        end = 0.0
+                    if end > time.time():
+                        d["pause_until"] = end  # the rest of this period is skipped; the plan goes on after it
+                    d["source"] = SOURCE_DOWNTIME
+                else:
+                    self.log("Perioden sluttede, mens Home Assistant var nede – alt sættes tilbage nu")
+                    d["source"] = SOURCE_PLAN_END
+                d["on"] = False
+                d.pop("run_period", None)
+                if any(not v.get("_dry") for v in d["saved"].values()):
+                    self.verify.start_report()
+                self.save()
+            self._haste = True
+            try:
+                await self.async_run(reason="nødbremse")
+            finally:
+                self._haste = False
+            return
+        if not d.get("on"):
+            return
+        now = time.time()
+        async with self._lock:
+            for cp in self.custom_parts():
+                saved = d["saved"].get(cp.key)
+                if not saved or saved.get("_dry") or saved.get("_restoring") or saved.get("cyc") or not cp.max_off_s():
+                    continue
+                ot = float(saved.get("ot") or saved.get("_t") or now)
+                if now - ot >= cp.max_off_s():
+                    new = await cp._cycle(saved, now)  # noqa: SLF001
+                    if new is not None:
+                        d["saved"][cp.key] = new
+            self.save()
+
+    def row_name(self, key: str) -> str:
+        """A part key in plain words (for the end report)."""
+        if key.startswith("custom_"):
+            cp = self.parts.get(key)
+            if isinstance(cp, CustomPart):
+                return str(cp.cfg.get("name") or cp.entity)
+            saved = self.data["saved"].get(key) or {}
+            return str((saved.get("cfg") or {}).get("name") or key)
+        from .extras import GROUP_NAMES  # noqa: PLC0415
+
+        return GROUP_NAMES.get(key, key).capitalize()
 
     def restoring(self) -> bool:
         return any(v.get("_restoring") for v in self.data["saved"].values())
@@ -1502,9 +1623,10 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
                 elif not isinstance(st.attributes.get("entity_id"), (list, tuple)) and not (self._expand([e]) & allowed):
                     off.append(e)  # a single lamp outside the profile (groups are never switched off)
         for pct, ids in caps.items():
-            await self.call("light", "turn_on", {"entity_id": sorted(set(ids)), "brightness_pct": pct, "transition": 0})
+            await self.call("light", "turn_on", {"entity_id": sorted(set(ids)), "brightness_pct": pct, "transition": 0},
+                            check=False)
         if off:
-            await self.call("light", "turn_off", {"entity_id": sorted(set(off)), "transition": 1})
+            await self.call("light", "turn_off", {"entity_id": sorted(set(off)), "transition": 1}, check=False)
 
     def _room_lights_cache(self, rooms: set[str]) -> set[str]:
         return set(self.lights_in_areas(rooms)) if rooms else set()
@@ -1635,7 +1757,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         sent = False
         for target in targets:
             svc = target.split(".", 1)[1] if target.startswith("notify.") else target
-            sent |= await self.call("notify", svc, {"title": title, "message": msg, "data": data})
+            sent |= await self.call("notify", svc, {"title": title, "message": msg, "data": data}, check=False)
         if self.simulating:
             d["dry_notified_for"] = day
             self.log(f"(prøvekørsel) besked for {day}: {msg}")
