@@ -544,3 +544,29 @@ taend_igen:
       required: true
       selector:
         text: null
+sundhedstjek:
+proev_i_morgen:
+  fields:
+    dato:
+      selector:
+        date: null
+eksporter_opsaetning:
+  fields:
+    fra_backup:
+      selector:
+        boolean: null
+importer_opsaetning:
+  fields:
+    opsaetning:
+      required: true
+      selector:
+        object: null
+    kort:
+      selector:
+        object: null
+    anvend:
+      selector:
+        boolean: null
+    med_telefoner:
+      selector:
+        boolean: null
