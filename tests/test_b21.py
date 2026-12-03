@@ -353,3 +353,142 @@ async def test_until_cheap_ends_when_switched_off_by_hand(hass, calls, monkeypat
     set_world(hass, price_fn=lambda s: 2.0)
     await eng.async_run()
     assert eng.data["on"] is True
+
+
+# ---------------------------------------------------------------- a preset scene with only a light group
+async def test_room_scene_with_only_a_light_group(hass, calls, monkeypatch):  # noqa: F811
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    set_world(hass)
+    scene_on = async_mock_service(hass, "scene", "turn_on")
+    _, eng = await setup(hass, monkeypatch, dry=False, calls=calls)
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set("light.wc_spot", "off", {"entity_id": ["light.wc_2", "light.wc_3"]})
+    hass.states.async_set("light.wc_2", "off")
+    hass.states.async_set("light.wc_3", "off")
+    hass.states.async_set("scene.sparetilstand_wc", "2026-12-03", {"entity_id": ["light.wc_spot"], "id": "swc"})
+    await eng.set_profile("wc", {"lys": ["light.wc_spot"], "pct": 10, "niveauer": ["Let", "Mellem", "Fuld"]})
+    await eng.set_option("profiles_on", True)
+    await eng.set_option("level", "Automatisk efter pris")
+    await eng.set_on(True)
+    await eng.async_run()
+    monkeypatch.setattr(eng.light_guard, "scene_wants_light", lambda _s: True)
+    for targets in (None, {}):  # no per-lamp targets (provider scene) or none found for the group
+        monkeypatch.setattr(eng.light_guard, "scene_targets", lambda _s, t=targets: t)
+        n = len(scene_on)
+        res = await eng.turn_on_room("wc")
+        assert res.get("scene") == "scene.sparetilstand_wc", res
+        assert sorted(res["sendt"]) == ["light.wc_2", "light.wc_3"]
+        assert len(scene_on) == n + 1
+    # The lamps are on: not sent again.
+    hass.states.async_set("light.wc_2", "on", {"brightness": 26})
+    hass.states.async_set("light.wc_3", "on", {"brightness": 26})
+    n = len(scene_on)
+    res = await eng.turn_on_room("wc")
+    assert res["sendt"] == [] and len(scene_on) == n
+
+
+async def test_scene_targets_expand_a_light_group(hass):
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.sparetilstand.lightguard import LightGuard
+
+    hass.states.async_set("light.wc_spot", "off", {"entity_id": ["light.wc_2", "light.wc_3"]})
+    hass.states.async_set("light.wc_2", "off")
+    hass.states.async_set("light.wc_3", "off")
+    await async_setup_component(hass, "scene", {"scene": [{"name": "wc", "entities": {
+        "light.wc_spot": {"state": "on", "brightness": 26}}}]})
+    await hass.async_block_till_done()
+
+    def expand(ids):
+        found = set(ids)
+        for e in list(ids):
+            st = hass.states.get(e)
+            if st and st.attributes.get("entity_id"):
+                found |= expand(st.attributes["entity_id"])
+        return found
+
+    from types import SimpleNamespace
+    eng = SimpleNamespace(hass=hass, _expand=expand, never_touch=set)
+    assert sorted(LightGuard(eng).scene_targets("scene.wc")) == ["light.wc_2", "light.wc_3"]
+
+
+async def test_fade_when_turning_on_presets(hass, calls, monkeypatch):  # noqa: F811
+    """0.1.0b21: "Fade ved tænding" (default 1 s, 0-5 in half seconds) on the scene, the lamp fallback and the guard's
+    retries – never on the dimming cap."""
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    from custom_components.sparetilstand import lightprofiles as LP
+
+    set_world(hass)
+    scene_on = async_mock_service(hass, "scene", "turn_on")
+    _, eng = await setup(hass, monkeypatch, dry=False, calls=calls)
+    assert eng.fade_s() == 1 and hass.states.get("number.sparetilstand_fade_sek").state == "1.0"
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set("scene.sparetilstand_k", "2026-12-03", {"entity_id": ["light.a"], "id": "sk"})
+    hass.states.async_set("light.a", "off")
+    await eng.set_profile("k", {"lys": ["light.a"], "pct": 10, "niveauer": ["Let", "Mellem", "Fuld"]})
+    await eng.set_option("profiles_on", True)
+    await eng.set_option("level", "Automatisk efter pris")
+    await eng.set_on(True)
+    await eng.async_run()
+    await eng.turn_on_room("k")
+    assert scene_on[-1].data["transition"] == 1
+    await eng.set_number("fade_sek", 2.5)
+    hass.states.async_set("light.a", "off")
+    await eng.turn_on_room("k")
+    assert scene_on[-1].data["transition"] == 2.5
+    assert LP.call_groups({"pct": 10}, ["light.x"], set(), 2400, transition=eng.fade_s())[0]["transition"] == 2.5
+
+
+# ---------------------------------------------------------------- Adaptive Lighting back as before
+async def test_adaptive_lighting_switch_guarded_until_back(hass, calls, monkeypatch):  # noqa: F811
+    from homeassistant.core import Context
+
+    set_world(hass)
+    al = "switch.adaptive_lighting_kitchen"
+    hass.states.async_set(al, "on")
+    parts = [{"id": "al1", "entity": al, "name": "AL køkken", "value": "off"}]
+    _, eng = await setup(hass, monkeypatch, dry=False, options=dict(OPTIONS, custom_parts=parts), calls=calls)
+    await eng.set_cell("custom_al1", "Let", "sluk")
+    await eng.set_option("level", "Let")
+    await eng.set_on(True)
+    await eng.async_run()
+    assert al in [e for c in calls["homeassistant.turn_off"] for e in (c.data["entity_id"] if isinstance(c.data["entity_id"], list) else [c.data["entity_id"]])]
+    hass.states.async_set(al, "off", context=Context(id=list(eng._own_ctx)[-1]))  # noqa: SLF001
+    await hass.async_block_till_done()
+    await eng.async_run()
+    assert eng.data["al_watch"][al]["want"] == "on"
+    # The period ends: put back – but the switch does not follow (stays off).
+    await eng.set_on(False)
+    await eng.async_run()
+    eng.data["saved"].pop("custom_al1", None)  # the part gave up / finished; the guard takes over
+    n = len(calls["homeassistant.turn_on"])
+    eng._al_guard_t = 0  # noqa: SLF001 – five minutes later
+    await eng.async_run()
+    assert len(calls["homeassistant.turn_on"]) == n + 1 and calls["homeassistant.turn_on"][-1].data["entity_id"] == al
+    await eng.async_run()
+    assert len(calls["homeassistant.turn_on"]) == n + 1  # not again within 5 min
+    hass.states.async_set(al, "on")
+    eng._al_guard_t = 0  # noqa: SLF001
+    await eng.async_run()
+    assert al not in eng.data["al_watch"]  # back as before: no longer watched
+
+
+async def test_light_profile_released_per_room_on_level_change(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass)
+    _, eng = await setup(hass, monkeypatch, dry=False, calls=calls)
+    released = []
+
+    async def fake_al(lights, manual):
+        if not manual:
+            released.extend(lights)
+        held = set(eng.data.get("al_manual") or [])
+        eng.data["al_manual"] = sorted(held | set(lights)) if manual else sorted(held - set(lights))
+
+    monkeypatch.setattr(eng, "_al_manual", fake_al)
+    monkeypatch.setattr(eng, "profiles", lambda: {"a": {"lys": ["light.a"]}, "b": {"lys": ["light.b"]}})
+    monkeypatch.setattr(eng, "profile_rooms", lambda **kw: ["a"])
+    eng.data["al_manual"] = ["light.a", "light.b"]
+    await eng.release_unused_profiles()
+    assert released == ["light.b"] and eng.data["al_manual"] == ["light.a"]
