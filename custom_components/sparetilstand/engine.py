@@ -28,6 +28,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
+from .away import AwayMixin
 from .control import ControlMixin
 from .categories import CategoriesMixin
 from .cells import CellsMixin
@@ -133,6 +134,7 @@ from .const import (
 from .extras import ExtrasMixin, default_est, is_self_use
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text, orig_sweep
 from .lightguard import LightGuard
+from .machines import MachinesMixin
 from .verify import Verifier
 from .warn import WarnMixin
 
@@ -226,7 +228,7 @@ def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) ->
     return out
 
 
-class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
+class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -1185,6 +1187,7 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     async def _run(self, periodic: bool) -> None:
         d = self.data
         self.pause_tick()  # 0.1.0b21: a pause that is over ends here (also after a restart)
+        self.away_tick()  # 0.1.0b22: when the house became empty (for "Når ingen er hjemme")
         self.compute_plan()
         self.compute_forecast()
         self.compute_tomorrow()
@@ -1277,6 +1280,14 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
                 if cp.key in d["saved"] and not d["saved"][cp.key].get("_restoring"):
                     d["saved"].pop(cp.key, None)
                     self.log(f"{cp.entity} er tændt i hånden – lades være resten af perioden")
+
+        # 3a. 0.1.0b22: "Når ingen er hjemme" (away.py) and "Start når det er billigst" (machines.py)
+        self.away_apply(level, on, wanted)
+        try:
+            await self.machines_step()
+        except Exception:  # noqa: BLE001 - never stop the run
+            _LOGGER.exception("Sparetilstand: Start når det er billigst failed")
+        self.machines_filter(on, wanted)
 
         # 3b. 0.1.0b11: "Sluk med bekræft" – devices in use are held (left out) until they are free or confirmed.
         try:
