@@ -177,19 +177,38 @@ async def test_printer_never_switched_off_while_printing(hass, calls, monkeypatc
     await eng.adv_answer(row, "SLUKNU")
     await run(hass, eng)
     assert "switch.printer" not in offs(calls)
-    hass.states.async_set("sensor.printer_status", "finish")
+    hass.states.async_set("sensor.printer_status", "idle")
     await run(hass, eng)
     assert "switch.printer" in offs(calls)
 
 
-async def test_printer_without_power_reading_is_busy(hass, calls, monkeypatch):  # noqa: F811
+async def test_printer_guard_b12(hass, monkeypatch):
+    """0.1.0b12: unsure status while the plug is on, a print that just ended, or no/too short low power = busy."""
     set_world(hass)
     _, eng = await setup(hass, monkeypatch)
     eng.options["printer_power"] = "sensor.printer_power"
-    hass.states.async_set("sensor.printer_status", "unavailable")
-    hass.states.async_set("sensor.printer_power", "unavailable")
-    assert eng.printer_free() is False
+    hass.states.async_set("switch.printer", "on")
     hass.states.async_set("sensor.printer_power", "4")
+    hass.states.async_set("sensor.printer_status", "unavailable")
+    assert eng.printer_free() is False  # the printer integration is down while the plug is on
+    hass.states.async_set("sensor.printer_status", "finish")
+    eng._printer_low_since = 0.0  # noqa: SLF001 - low for a long time
+    assert eng.printer_free() is False  # cooling down after the print
+    eng.options["printer_status"] = []
+    hass.states.async_set("sensor.printer_power", "unavailable")
+    assert eng.printer_free() is False  # no power reading
+    hass.states.async_set("sensor.printer_power", "4")
+    assert eng.printer_free() is False  # low only just now
+    eng._printer_low_since = eng._printer_low_since - 400  # noqa: SLF001
+    assert eng.printer_free() is True
+    hass.states.async_set("sensor.printer_power", "120")
+    assert eng.printer_free() is False
+    # Plug off: the printer is off, "unavailable" is expected.
+    eng.options["printer_status"] = ["sensor.printer_status"]
+    hass.states.async_set("switch.printer", "off")
+    hass.states.async_set("sensor.printer_status", "unavailable")
+    hass.states.async_set("sensor.printer_power", "0")
+    eng._printer_low_since = 1.0  # noqa: SLF001
     assert eng.printer_free() is True
 
 

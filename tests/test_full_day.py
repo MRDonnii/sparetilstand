@@ -174,6 +174,9 @@ class House:
                 raise HomeAssistantError(f"{e} is unavailable")
             if srv == "set_hvac_mode":
                 self.set(e, data["hvac_mode"])
+                pw = "sensor." + e.split(".", 1)[1] + "_power"
+                if data["hvac_mode"] == "off" and self.hass.states.get(pw) is not None:
+                    self.set(pw, 8)  # the compressor stops (0.1.0b12 cuts the supply only then)
             else:
                 self.set(e, self.state(e), temperature=data["temperature"])
             return
@@ -387,7 +390,9 @@ async def test_full_expensive_day(world):
     # ---- 11.00 the print is done: printer plug off, and the exhaust may pause now
     await clock.to(11, 0, step=300)
     house.set("sensor.printer_status", "finish")
-    await clock.to(11, 2)
+    await clock.to(11, 5)
+    assert S("switch.printer_stik") == "on"  # 0.1.0b12: 10 minutes to cool down after the print
+    await clock.to(11, 12)
     assert S("switch.printer_stik") == "off"
     assert S("input_boolean.udsugning_auto") == "off" and S("switch.udsugning") == "off"
 
