@@ -225,6 +225,9 @@ class WarnMixin:
                 if sel is not None and t["entity"] not in sel:
                     continue
             active.append(rid)
+            if t["entity"] in self.overridden() and not (self.data["adv_run"].get(rid) or {}).get("now"):
+                held.setdefault(t["part"], set()).add(t["entity"])  # 0.1.0b15: switched on by hand – no question
+                continue
             verdict = await self._adv_decide(rid, t)
             if verdict == "hold":
                 held.setdefault(t["part"], set()).add(t["entity"])

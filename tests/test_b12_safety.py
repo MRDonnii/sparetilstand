@@ -123,6 +123,8 @@ async def test_busy_sensor_unavailable_is_busy(hass, calls, monkeypatch):  # noq
     hass.states.async_set("sensor.pc_power", "unavailable")
     assert eng.parts["custom_pc"].busy() is True
     hass.states.async_set("sensor.pc_power", "3")
+    assert eng.parts["custom_pc"].busy() is True  # 0.1.0b15: quiet for the rest time first
+    eng.parts["custom_pc"]._busy_t -= 61  # noqa: SLF001
     assert eng.parts["custom_pc"].busy() is False
 
 

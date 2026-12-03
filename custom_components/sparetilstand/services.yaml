@@ -146,6 +146,34 @@ tilfoej_enhed:
       example: '{"Fuld": "sluk", "Let": "ror_ikke"}'
       selector:
         object:
+    maaler:
+      selector:
+        entity:
+          domain: ["sensor", "binary_sensor"]
+    under_watt:
+      selector:
+        number:
+          min: 0
+          max: 5000
+          unit_of_measurement: W
+    hvile_min:
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+    max_slukket_min:
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: min
+    taendt_min:
+      selector:
+        number:
+          min: 5
+          max: 720
+          unit_of_measurement: min
 fjern_enhed:
   fields:
     del:
@@ -269,3 +297,38 @@ flyt_enhed:
       example: "hvidevarer"
       selector:
         text:
+ret_enhed:
+  fields:
+    del:
+      required: true
+      example: "custom_ab12cd34"
+      selector:
+        text:
+    maaler:
+      selector:
+        entity:
+          domain: ["sensor", "binary_sensor"]
+    under_watt:
+      selector:
+        number:
+          min: 0
+          max: 5000
+          unit_of_measurement: W
+    hvile_min:
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+    max_slukket_min:
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: min
+    taendt_min:
+      selector:
+        number:
+          min: 5
+          max: 720
+          unit_of_measurement: min

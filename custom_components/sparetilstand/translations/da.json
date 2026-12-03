@@ -909,6 +909,26 @@
         "handlinger": {
           "name": "Handlinger",
           "description": "Pr. niveau-id en handling, fx Fuld: sluk. Andre niveauer: enhedens egen værdi."
+        },
+        "maaler": {
+          "name": "Måler",
+          "description": "En effektmåler (eller tænd/sluk-føler), der viser, at enheden er i gang. Tom: ingen måler."
+        },
+        "under_watt": {
+          "name": "Under (W)",
+          "description": "Ikke i gang, når måleren viser under dette."
+        },
+        "hvile_min": {
+          "name": "Stille i (min)",
+          "description": "Så længe skal den være under grænsen, før den regnes som færdig (vaskemaskiner holder pauser i et program)."
+        },
+        "max_slukket_min": {
+          "name": "Højst slukket (min)",
+          "description": "Tændes igen efter så lang tid og slukkes så igen (køleskab, fryser). 0 = ingen grænse."
+        },
+        "taendt_min": {
+          "name": "Tændt i (min)",
+          "description": "Så længe er den tændt mellem to slukninger (med Højst slukket)."
         }
       }
     },
@@ -1061,6 +1081,36 @@
         "kategori": {
           "name": "Kategori",
           "description": "Flyt den til denne kategori først."
+        }
+      }
+    },
+    "ret_enhed": {
+      "name": "Ret enhed",
+      "description": "Måler, grænse og stille-tid for 'i gang', og 'højst slukket' for en egen enhed.",
+      "fields": {
+        "del": {
+          "name": "Enhed",
+          "description": "Rækkens id (custom_…)."
+        },
+        "maaler": {
+          "name": "Måler",
+          "description": "En effektmåler (eller tænd/sluk-føler), der viser, at enheden er i gang. Tom: ingen måler."
+        },
+        "under_watt": {
+          "name": "Under (W)",
+          "description": "Ikke i gang, når måleren viser under dette."
+        },
+        "hvile_min": {
+          "name": "Stille i (min)",
+          "description": "Så længe skal den være under grænsen, før den regnes som færdig (vaskemaskiner holder pauser i et program)."
+        },
+        "max_slukket_min": {
+          "name": "Højst slukket (min)",
+          "description": "Tændes igen efter så lang tid og slukkes så igen (køleskab, fryser). 0 = ingen grænse."
+        },
+        "taendt_min": {
+          "name": "Tændt i (min)",
+          "description": "Så længe er den tændt mellem to slukninger (med Højst slukket)."
         }
       }
     }

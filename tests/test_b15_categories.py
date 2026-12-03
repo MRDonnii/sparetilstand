@@ -8,7 +8,7 @@ from homeassistant.exceptions import ServiceValidationError
 from custom_components.sparetilstand.categories import fold, suggest
 from custom_components.sparetilstand.const import DOMAIN
 
-from .test_engine import setup, set_world
+from .test_engine import set_world, setup
 
 
 @pytest.mark.parametrize(

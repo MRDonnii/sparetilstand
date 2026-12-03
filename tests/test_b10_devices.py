@@ -55,6 +55,7 @@ async def test_add_set_run_remove_while_saving(hass, calls, monkeypatch):  # noq
     assert kiosk in eng.data["saved"] and fridge not in eng.data["saved"]  # the fridge is in use: it waits
     assert eng.parts[fridge].waiting
     hass.states.async_set("sensor.fridge_power", "3", {"device_class": "power"})
+    eng.parts[fridge]._busy_t -= 61  # noqa: SLF001 - quiet for the rest time (0.1.0b15)
     await eng.async_run()
     assert fridge in eng.data["saved"]
     # The saved state survives the reload of another options change.
