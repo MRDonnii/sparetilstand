@@ -146,6 +146,34 @@ tilfoej_enhed:
       example: '{"Fuld": "sluk", "Let": "ror_ikke"}'
       selector:
         object:
+    maaler:
+      selector:
+        entity:
+          domain: ["sensor", "binary_sensor"]
+    under_watt:
+      selector:
+        number:
+          min: 0
+          max: 5000
+          unit_of_measurement: W
+    hvile_min:
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+    max_slukket_min:
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: min
+    taendt_min:
+      selector:
+        number:
+          min: 5
+          max: 720
+          unit_of_measurement: min
 fjern_enhed:
   fields:
     del:
@@ -205,3 +233,102 @@ opret_side:
     genskab:
       selector:
         boolean:
+opret_kategori:
+  fields:
+    navn:
+      required: true
+      example: "Hvidevarer"
+      selector:
+        text:
+omdoeb_kategori:
+  fields:
+    kategori:
+      required: true
+      example: "hvidevarer"
+      selector:
+        text:
+    navn:
+      required: true
+      example: "Køkken og vask"
+      selector:
+        text:
+slet_kategori:
+  fields:
+    kategori:
+      required: true
+      example: "hvidevarer"
+      selector:
+        text:
+flyt_kategori:
+  fields:
+    kategori:
+      required: true
+      example: "hvidevarer"
+      selector:
+        text:
+    retning:
+      required: true
+      selector:
+        select:
+          options: ["op", "ned"]
+set_kategori:
+  fields:
+    del:
+      required: true
+      example: "egne_opvask"
+      selector:
+        text:
+    kategori:
+      example: "hvidevarer"
+      selector:
+        text:
+flyt_enhed:
+  fields:
+    del:
+      required: true
+      example: "egne_opvask"
+      selector:
+        text:
+    retning:
+      selector:
+        select:
+          options: ["op", "ned"]
+    kategori:
+      example: "hvidevarer"
+      selector:
+        text:
+ret_enhed:
+  fields:
+    del:
+      required: true
+      example: "custom_ab12cd34"
+      selector:
+        text:
+    maaler:
+      selector:
+        entity:
+          domain: ["sensor", "binary_sensor"]
+    under_watt:
+      selector:
+        number:
+          min: 0
+          max: 5000
+          unit_of_measurement: W
+    hvile_min:
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+    max_slukket_min:
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: min
+    taendt_min:
+      selector:
+        number:
+          min: 5
+          max: 720
+          unit_of_measurement: min

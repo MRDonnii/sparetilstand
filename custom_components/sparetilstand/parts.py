@@ -876,9 +876,12 @@ class PlugsPart(Part):
         printer_free = self.engine.printer_free()
         printers = set(self.opts.get(CONF_PRINTER_PLUGS, []))
         off, wait, w = [], [], 0.0
+        ov = self.engine.overridden()
         for e in self.engine.plug_candidates():
             if self.state(e) != STATE_ON or (only is not None and e not in only):
                 continue
+            if e in ov and e not in force:
+                continue  # 0.1.0b15: switched on by hand during the period – left on until it ends
             p_ent = self.engine.power_entity(e)
             if e in printers:
                 rest = stable = printer_free  # a printer that prints is never switched off, not even when forced
@@ -903,6 +906,11 @@ class PlugsPart(Part):
         return {"off": a["off"], "wait": a["wait"], "w": a["w"], "wait_t": time.time()}
 
     async def keep(self, ctx, saved):
+        ov = self.engine.overridden() - set(ctx.get("force") or ())
+        if ov and (ov & set(saved.get("off", [])) or any(x.rstrip("*") in ov for x in saved.get("wait", []))):
+            # 0.1.0b15: switched on by hand: forgotten (not switched off again, and not "put back" at the end).
+            saved = dict(saved, off=[e for e in saved.get("off", []) if e not in ov],
+                         wait=[x for x in saved.get("wait", []) if x.rstrip("*") not in ov])
         sel = self.sel(ctx)
         if sel is not None:
             # 0.1.0b10 (only with own cells): plugs left out of this level go back on; new ones wait like at the start.
@@ -915,6 +923,10 @@ class PlugsPart(Part):
                 await self._off(a["off"])
                 saved = dict(saved, off=[e for e in saved.get("off", []) if e in sel] + a["off"],
                              wait=[x for x in saved.get("wait", []) if x.rstrip("*") in sel] + a["wait"])
+                if a["wait"]:
+                    # 0.1.0b15: a plug that just joined (e.g. switched on by hand to start a PC) gets its second
+                    # check a minute later like at the start, not in this same run with an old timestamp.
+                    saved["wait_t"] = time.time()
         waiting = [x.rstrip("*") for x in saved.get("wait", [])]
         # "Two checks in a row" means checks at least a minute apart.
         if not waiting or time.time() - float(saved.get("wait_t") or 0) < 60:
@@ -1092,6 +1104,9 @@ class CustomPart(Part):
         self.key = f"custom_{cfg.get('id')}"
         self.waiting = False
         self.target: Any = None  # 0.1.0b10: the value for this level ("off"/"on" from the level table; None: own value)
+        # 0.1.0b15: last time it was seen in use. From the start of the engine, so right after a restart a device
+        # whose program only paused is not cut before it has been quiet for the whole rest time.
+        self._busy_t = time.time()
 
     def value(self) -> Any:
         return self.target if self.target is not None else self.cfg.get("value", "off")
@@ -1117,7 +1132,30 @@ class CustomPart(Part):
     def entities(self) -> list[str]:
         return [e for e in (self.entity, self.cfg.get("busy_entity")) if e]
 
+    def rest_s(self) -> float:
+        """0.1.0b15: how long it must be quiet (under the limit) before it counts as not in use. Own setting
+        (busy_rest_min), else 15 min for washing machines, dishwashers and dryers (their programs have quiet pauses),
+        else 1 min."""
+        v = _f(self.cfg.get("busy_rest_min"), None)
+        if v is not None:
+            return max(0.0, v) * 60
+        from .categories import fold  # noqa: PLC0415
+
+        text = fold(f"{self.cfg.get('name') or ''} {self.entity}")
+        machine = any(w in text for w in ("opvask", "vask", "tumbler", "torre", "washer", "washing", "dryer"))
+        return (15 if machine else 1) * 60.0
+
     def busy(self) -> bool:
+        """In use now, or in use less than the rest time ago."""
+        if not self.cfg.get("busy_entity"):
+            return False
+        now = time.time()
+        if self._busy_now():
+            self._busy_t = now
+            return True
+        return now - self._busy_t < self.rest_s()
+
+    def _busy_now(self) -> bool:
         b = self.cfg.get("busy_entity")
         if not b:
             return False
@@ -1226,10 +1264,36 @@ class CustomPart(Part):
         if prev is None:
             return None  # unavailable now – try again on the next run
         await self._set(self.value())
-        out = {"cfg": dict(self.cfg), "prev": prev}
+        out = {"cfg": dict(self.cfg), "prev": prev, "ot": time.time()}
         if self.target is not None:
             out["v"] = self.value()
         return out
+
+    def max_off_s(self) -> float:
+        """0.1.0b15: off at most this long at a time (0: no limit), e.g. a fridge or freezer."""
+        return max(0.0, _f(self.cfg.get("max_off_min"), 0.0) or 0.0) * 60
+
+    def on_s(self) -> float:
+        return max(5.0, _f(self.cfg.get("on_min"), 30.0) or 30.0) * 60
+
+    async def _cycle(self, saved: dict[str, Any], now: float) -> dict[str, Any] | None:
+        """0.1.0b15 "Højst slukket": after max_off it is put back (on) for on_min, then off again (when not in use).
+        Returns the new saved state, or None when there is nothing to do."""
+        if not self.max_off_s() or str(self.value()) != "off":
+            return None
+        if saved.get("cyc"):
+            if now - float(saved["cyc"]) >= self.on_s() and not self.busy():
+                await self._set(self.value())
+                self.engine.log(f"{self.cfg.get('name') or self.entity} slukkes igen")
+                return dict({k: v for k, v in saved.items() if k != "cyc"}, ot=now)
+            return saved
+        ot = float(saved.get("ot") or saved.get("_t") or now)
+        if now - ot >= self.max_off_s():
+            await self._put_back(saved.get("prev") or {})
+            self.engine.log(f"{self.cfg.get('name') or self.entity} har været slukket i "
+                            f"{round(self.max_off_s() / 60)} min – tændes i {round(self.on_s() / 60)} min")
+            return dict(saved, cyc=now)
+        return None if "ot" in saved else dict(saved, ot=ot)
 
     async def keep(self, ctx, saved):
         if saved.get("rs") or "rt" in saved:
@@ -1237,12 +1301,16 @@ class CustomPart(Part):
             await self._set(self.value())
             return {k: v for k, v in saved.items() if k not in ("rs", "rt")}
         now = time.time()
+        if str(saved.get("v", self.cfg.get("value", "off"))) == str(self.value()):
+            cyc = await self._cycle(saved, now)
+            if cyc is not None:
+                return cyc
         if saved.get("paused"):
             if self.busy():
                 return dict(saved, pt=now)
             if now - float(saved.get("pt") or 0) >= CUSTOM_HOLD_S:
                 await self._set(self.value())
-                return {k: v for k, v in saved.items() if k not in ("paused", "pt")}
+                return dict({k: v for k, v in saved.items() if k not in ("paused", "pt")}, ot=now)
             return saved
         if self.busy() and not self._forced(ctx):
             await self._put_back(saved.get("prev") or {})
@@ -1250,7 +1318,7 @@ class CustomPart(Part):
         if str(saved.get("v", self.cfg.get("value", "off"))) != str(self.value()):
             # 0.1.0b10: another level with another action for this part (e.g. Sluk -> Tænd).
             await self._set(self.value())
-            return dict(saved, v=self.value())
+            return dict({k: v for k, v in saved.items() if k != "cyc"}, v=self.value(), ot=now)
         return saved
 
     async def restore(self, ctx, saved):

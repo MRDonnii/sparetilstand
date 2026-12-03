@@ -1,20 +1,30 @@
-"""0.1.0b11: the integration's own dashboard "Sparetilstand" (url sparetilstand, mdi:leaf, in the sidebar) with the
-power save card (ha-smart-home-cards) set up for this config entry's own entities.
+"""The integration's own page, kept up to date by the integration itself.
 
-Made at a new install (once) and when the user asks (options menu "Opret/genskab side" or the service
-sparetilstand.opret_side). An existing dashboard at the url is never overwritten unless the user chose "genskab"; then
-its old config is kept in the Store first (data["page_backup"]). Without the card pack the page is still made, and a
-notification says to install Smart Home Cards from HACS.
+0.1.0b11 made a dashboard "Sparetilstand" once. 0.1.0b15:
+- The cards come with the integration (frontend/sparetilstand-card.js, loaded on every page through
+  frontend.add_extra_js_url): `custom:sparetilstand-card` (the power save card) and `custom:sparetilstand-price-card`
+  (the price chart in it). They have their own tags, so they never clash with the same cards from Smart Home Cards.
+- Where the page lies is an option (page_mode): "own" = its own dashboard /sparetilstand in the sidebar (default),
+  "tab" = a view (tab) with the path "sparetilstand" on an existing dashboard the user picks, "none" = no page.
+- The page is made or brought up to date at every start. The integration only ever changes its own card
+  (`custom:sparetilstand-card`) in its own view: other views, and other cards in its view, are never touched. Keys the
+  user added to the card (view_layout, title …) are kept; the entity keys are written again.
+- A view or dashboard that is there already and does not hold the integration's card is not ours: it is only taken
+  over when the user asks (overtag / genskab). Then the old config of that dashboard is kept in the Store
+  (data["page_backup"]) and only the power save card in it is swapped for the integration's own (navigation bars and
+  other cards stay); a view without one gets the card at the top.
 
-Home Assistant keeps its dashboards collection only inside the lovelace component; it is reached through the
-collection's own websocket create command (the same object the UI uses), so the new dashboard is registered as a panel
-exactly as if the user had made it.
+Home Assistant keeps its dashboards collection only inside the lovelace component; a new dashboard is made through the
+collection's own websocket create command object (the same one the UI uses), so it is registered as a panel exactly as
+if the user had made it. Configs are read and written through the dashboards' own async_load/async_save.
 """
 
 from __future__ import annotations
 
+import copy
 import inspect
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.helpers import entity_registry as er
@@ -29,10 +39,26 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 PAGE_URL = "sparetilstand"
+PAGE_PATH = "sparetilstand"
 PAGE_TITLE = "Sparetilstand"
 PAGE_ICON = "mdi:leaf"
-CARD_PACK = "ha-smart-home-cards"
 NOTE_ID = "sparetilstand_kortpakke"
+
+CARD = "custom:sparetilstand-card"
+PRICE_CARD = "custom:sparetilstand-price-card"
+PACK_CARD = "custom:ha-power-save-card"  # the same card from Smart Home Cards (made by hand or by 0.1.0b11)
+
+CONF_PAGE_MODE = "page_mode"
+CONF_PAGE_DASHBOARD = "page_dashboard"
+MODE_OWN = "own"
+MODE_TAB = "tab"
+MODE_NONE = "none"
+PAGE_MODES = [MODE_OWN, MODE_TAB, MODE_NONE]
+DEFAULT_DASHBOARD = "lovelace"  # the option value for the default dashboard ("Oversigt")
+
+STATIC_URL = "/sparetilstand_static"
+CARD_FILE = "sparetilstand-card.js"
+FRONTEND_DIR = Path(__file__).parent / "frontend"
 
 # card key -> (platform, entity key)
 CARD_KEYS = {
@@ -58,13 +84,44 @@ SETTINGS = [
 ]
 
 
+class PageError(ValueError):
+    """The page could not be made where it should be (the text is shown to the user)."""
+
+
+class PageExists(PageError):
+    """A view/dashboard is there already and is not the integration's own."""
+
+
+# --------------------------------------------------------------------------------------------- the cards (frontend)
+async def async_register_cards(hass: HomeAssistant) -> bool:
+    """Serve frontend/ and load the card file on every page. Nothing to install by hand."""
+    if getattr(hass, "http", None) is None or "frontend" not in hass.config.components:
+        return False
+    if not (FRONTEND_DIR / CARD_FILE).is_file():
+        _LOGGER.warning("Sparetilstand: the card file is missing (%s)", FRONTEND_DIR / CARD_FILE)
+        return False
+    from homeassistant.components.frontend import add_extra_js_url  # noqa: PLC0415
+    from homeassistant.components.http import StaticPathConfig  # noqa: PLC0415
+    from homeassistant.loader import async_get_integration  # noqa: PLC0415
+
+    version = (await async_get_integration(hass, DOMAIN)).version or "0"
+    await hass.http.async_register_static_paths([StaticPathConfig(STATIC_URL, str(FRONTEND_DIR), True)])
+    add_extra_js_url(hass, f"{STATIC_URL}/{CARD_FILE}?v={version}")
+    # The notice of 0.1.0b11 ("install Smart Home Cards") is not needed any more.
+    from homeassistant.components import persistent_notification  # noqa: PLC0415
+
+    persistent_notification.async_dismiss(hass, NOTE_ID)
+    return True
+
+
+# ------------------------------------------------------------------------------------------------ the card config
 def entity_of(hass: HomeAssistant, engine: Engine, platform: str, key: str) -> str | None:
     """The entity id the registry has for this entry's entity (it may differ from the default, e.g. a _2 suffix)."""
     return er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{engine.entry.entry_id}_{key}")
 
 
-def build_page(hass: HomeAssistant, engine: Engine, with_price: bool = True) -> dict[str, Any]:
-    card: dict[str, Any] = {"type": "custom:ha-power-save-card"}
+def build_card(hass: HomeAssistant, engine: Engine, with_price: bool = True) -> dict[str, Any]:
+    card: dict[str, Any] = {"type": CARD}
     for ck, (platform, key) in CARD_KEYS.items():
         eid = entity_of(hass, engine, platform, key)
         if eid:
@@ -81,7 +138,7 @@ def build_page(hass: HomeAssistant, engine: Engine, with_price: bool = True) -> 
     if prices:
         card["prices"] = prices
     if with_price and o.get(CONF_PRICE_ENTITY):
-        pc: dict[str, Any] = {"type": "custom:th-electricity-price-card", "fill_height": False,
+        pc: dict[str, Any] = {"type": PRICE_CARD, "fill_height": False,
                               "current": o[CONF_PRICE_ENTITY], "next_cheap": False, "charge_panel": False}
         if o.get(CONF_TOMORROW_ENTITY):
             pc["tomorrow"] = o[CONF_TOMORROW_ENTITY]
@@ -90,8 +147,121 @@ def build_page(hass: HomeAssistant, engine: Engine, with_price: bool = True) -> 
         if card.get("price_limit"):
             pc["levels"] = {"extreme": card["price_limit"]}
         card["price_card"] = pc
-    return {"title": PAGE_TITLE, "views": [{"title": PAGE_TITLE, "path": "sparetilstand", "icon": PAGE_ICON,
-                                             "type": "panel", "cards": [card]}]}
+    return card
+
+
+def build_view(card: dict[str, Any]) -> dict[str, Any]:
+    return {"title": PAGE_TITLE, "path": PAGE_PATH, "icon": PAGE_ICON, "type": "panel", "cards": [card]}
+
+
+def build_page(hass: HomeAssistant, engine: Engine, with_price: bool = True) -> dict[str, Any]:
+    return {"title": PAGE_TITLE, "views": [build_view(build_card(hass, engine, with_price))]}
+
+
+def merge_card(old: dict[str, Any], gen: dict[str, Any]) -> dict[str, Any]:
+    """The card as it is (keys the user added stay) with the integration's own keys written again."""
+    new = {**old, **gen}
+    opc, gpc = old.get("price_card"), gen.get("price_card")
+    if isinstance(opc, dict) and isinstance(gpc, dict):
+        pc = {**opc, **gpc}
+        if isinstance(opc.get("levels"), dict) and isinstance(gpc.get("levels"), dict):
+            pc["levels"] = {**opc["levels"], **gpc["levels"]}
+        new["price_card"] = pc
+    return new
+
+
+def _walk_cards(node: Any, fn) -> bool:
+    """Call fn(list, index, card) for every card in a view (stacks, sections, grids …). True when fn changed one."""
+    changed = False
+    if isinstance(node, dict):
+        for key in ("cards", "sections"):
+            lst = node.get(key)
+            if isinstance(lst, list):
+                for i in range(len(lst)):
+                    item = lst[i]
+                    if isinstance(item, dict) and key == "cards" and fn(lst, i, item):
+                        changed = True
+                    if _walk_cards(lst[i], fn):
+                        changed = True
+        if isinstance(node.get("card"), dict):
+            holder = [node["card"]]
+            if fn(holder, 0, holder[0]):
+                node["card"] = holder[0]
+                changed = True
+            if _walk_cards(node["card"], fn):
+                changed = True
+    return changed
+
+
+def has_card(view: dict[str, Any], types: tuple[str, ...] = (CARD,), entity: str | None = None) -> bool:
+    found: list[bool] = []
+
+    def fn(_l: list, _i: int, c: dict) -> bool:
+        found.append(c.get("type") in types and (entity is None or c.get("entity", entity) == entity))
+        return False
+
+    _walk_cards(view, fn)
+    return any(found)
+
+
+def update_cards(view: dict[str, Any], gen: dict[str, Any], types: tuple[str, ...] = (CARD,)) -> bool:
+    def fn(lst: list, i: int, card: dict) -> bool:
+        if card.get("type") not in types:
+            return False
+        new = merge_card(card, gen)
+        if new == card:
+            return False
+        lst[i] = new
+        return True
+
+    return _walk_cards(view, fn)
+
+
+def _insert_card(view: dict[str, Any], gen: dict[str, Any]) -> None:
+    """A view taken over without a power save card gets the card at the top."""
+    secs = view.get("sections")
+    if isinstance(secs, list) and secs:
+        first = secs[0]
+        if isinstance(first, dict):
+            first.setdefault("cards", []).insert(0, {**gen, "grid_options": {"columns": "full"}})
+            return
+    view.setdefault("cards", []).insert(0, gen)
+
+
+# -------------------------------------------------------------------------------------------------- dashboards
+def _lovelace(hass: HomeAssistant) -> Any:
+    from homeassistant.components.lovelace.const import LOVELACE_DATA  # noqa: PLC0415
+
+    data = hass.data.get(LOVELACE_DATA)
+    if data is None:
+        raise PageError("Dashboards er ikke indlæst endnu")
+    return data
+
+
+def _dashboard(hass: HomeAssistant, url: str | None) -> Any:
+    dashes = _lovelace(hass).dashboards
+    if url in (None, "", DEFAULT_DASHBOARD):
+        return dashes.get(DEFAULT_DASHBOARD) or dashes.get(None)
+    return dashes.get(url)
+
+
+def dashboard_choices(hass: HomeAssistant) -> dict[str, str]:
+    """{option value: title} of the dashboards a tab can be put on (storage mode, not the integration's own)."""
+    try:
+        dashes = _lovelace(hass).dashboards
+    except PageError:
+        return {}
+    out: dict[str, str] = {}
+    for url, dash in dashes.items():
+        if getattr(dash, "mode", None) != "storage" or url in (PAGE_URL, "map"):
+            continue
+        key = url or DEFAULT_DASHBOARD
+        if key in out:
+            continue
+        cfg = getattr(dash, "config", None) or {}
+        title = cfg.get("title") or ("Oversigt" if key == DEFAULT_DASHBOARD else key)
+        out[key] = f"{title} ({key})"
+    return out
 
 
 def _dashboards_collection(hass: HomeAssistant) -> Any:
@@ -104,71 +274,172 @@ def _dashboards_collection(hass: HomeAssistant) -> Any:
     return getattr(owner, "storage_collection", None)
 
 
-async def cards_installed(hass: HomeAssistant) -> bool:
-    from homeassistant.components.lovelace.const import LOVELACE_DATA  # noqa: PLC0415
+async def _load(dash: Any) -> dict[str, Any]:
+    from homeassistant.components.lovelace.dashboard import ConfigNotFound  # noqa: PLC0415
 
-    data = hass.data.get(LOVELACE_DATA)
-    res = getattr(data, "resources", None)
-    if res is None:
-        return False
     try:
-        await res.async_get_info()  # loads the stored resources the first time
-        items = res.async_items() or []
+        cfg = await dash.async_load(False)
+    except ConfigNotFound:
+        return {}
+    return copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
+
+
+async def _make_own_dashboard(hass: HomeAssistant) -> Any:
+    coll = _dashboards_collection(hass)
+    if coll is None:
+        raise PageError("Kan ikke oprette dashboards her")
+    try:
+        await coll.async_create_item({
+            "url_path": PAGE_URL, "allow_single_word": True, "title": PAGE_TITLE, "icon": PAGE_ICON,
+            "show_in_sidebar": True, "require_admin": False, "mode": "storage",
+        })
+    except Exception as err:  # noqa: BLE001 - vol.Invalid / HomeAssistantError from the collection
+        raise PageError(f"Siden kunne ikke oprettes: {err}") from err
+    return _lovelace(hass).dashboards[PAGE_URL]
+
+
+async def _remove_own_dashboard(hass: HomeAssistant) -> None:
+    coll = _dashboards_collection(hass)
+    if coll is None:
+        return
+    for item in list(coll.async_items()):
+        if item.get("url_path") == PAGE_URL:
+            await coll.async_delete_item(item["id"])
+
+
+def _existing_pack_page(cfgs: list[dict[str, Any]], entity: str) -> bool:
+    for cfg in cfgs:
+        for view in cfg.get("views") or []:
+            if has_card(view, (CARD, PACK_CARD), entity):
+                return True
+    return False
+
+
+async def async_sync_page(
+    hass: HomeAssistant, engine: Engine, *, mode: str | None = None, dashboard: str | None = None,
+    adopt: bool = False, explicit: bool = False,
+) -> dict[str, Any]:
+    """Make or update the page where the options say. Returns {"mode", "url", "oprettet", "opdateret", "overtaget"}.
+
+    Raises PageExists when the place holds something that is not ours (and adopt is False), PageError when the page
+    cannot be made there."""
+    o = engine.options
+    chosen = mode or o.get(CONF_PAGE_MODE)
+    rec: dict[str, Any] = dict(engine.data.get("page") or {})
+    gen = build_card(hass, engine)
+    data = _lovelace(hass)
+
+    if chosen is None:
+        # No choice made yet: a new install gets its own page; an older one only when no page shows the card yet
+        # (a page made by hand stays the user's page; the placement can be chosen in the options).
+        chosen = MODE_OWN
+        if not explicit and rec.get("skipped"):
+            return {"mode": MODE_NONE, "url": None, "oprettet": False, "opdateret": False, "overtaget": False}
+        if not explicit and not engine.data.get("page_made") and not rec and not getattr(engine, "fresh_install", True):
+            cfgs = [await _load(d) for d in data.dashboards.values() if getattr(d, "mode", None) == "storage"]
+            if _existing_pack_page(cfgs, gen.get("entity", "switch.sparetilstand")):
+                engine.data["page"] = {"mode": MODE_NONE, "skipped": True}
+                engine.save()
+                engine.log("Siden blev ikke lavet: kortet findes allerede på en side (vælg placering i indstillinger)")
+                return {"mode": MODE_NONE, "url": None, "oprettet": False, "opdateret": False, "overtaget": False}
+    if chosen == MODE_NONE:
+        engine.data["page"] = {"mode": MODE_NONE}
+        engine.save()
+        return {"mode": MODE_NONE, "url": None, "oprettet": False, "opdateret": False, "overtaget": False}
+
+    if chosen == MODE_TAB:
+        key = dashboard or o.get(CONF_PAGE_DASHBOARD) or DEFAULT_DASHBOARD
+        dash = _dashboard(hass, key)
+        if dash is None:
+            raise PageError(f"Dashboardet '{key}' findes ikke")
+        made_dash = False
+    else:
+        key = PAGE_URL
+        dash = data.dashboards.get(PAGE_URL)
+        made_dash = dash is None
+    if dash is not None and getattr(dash, "mode", "storage") != "storage":
+        raise PageError("Dashboardet er en YAML-side og kan ikke ændres herfra")
+
+    cfg = {} if dash is None else await _load(dash)
+    old_cfg = copy.deepcopy(cfg)
+    views = cfg.setdefault("views", [])
+    idx = next((i for i, v in enumerate(views) if isinstance(v, dict) and v.get("path") == PAGE_PATH), None)
+    ours_before = rec.get("dashboard") == key and rec.get("mode") == chosen
+    legacy = chosen == MODE_OWN and engine.data.get("page_made")  # 0.1.0b11 made this dashboard with the pack card
+    if chosen == MODE_OWN and not made_dash and views and not adopt and not legacy and not \
+            (ours_before and rec.get("dashboard_created")) and not any(has_card(v) for v in views if isinstance(v, dict)):
+        raise PageExists(f"Der er allerede et dashboard på /{PAGE_URL}, som ikke er Sparetilstands eget – vælg 'overtag'")
+    created = changed = adopted = False
+    if idx is None and chosen == MODE_OWN and len(views) == 1 and isinstance(views[0], dict) and \
+            (legacy or has_card(views[0])) and not views[0].get("path"):
+        idx = 0  # the page of 0.1.0b11 had a view without a path
+        views[0]["path"] = PAGE_PATH
+    if idx is None:
+        views.append(build_view(gen))
+        if chosen == MODE_OWN:
+            cfg.setdefault("title", PAGE_TITLE)
+        created = changed = True
+    else:
+        view = views[idx]
+        if has_card(view):
+            changed = update_cards(view, gen)
+        elif adopt or legacy or (ours_before and rec.get("created")):
+            engine.data["page_backup"] = old_cfg
+            if has_card(view, (PACK_CARD,)):
+                update_cards(view, {**gen}, (PACK_CARD,))
+            else:
+                _insert_card(view, gen)
+            changed = adopted = True
+        else:
+            where = f"/{key}/{PAGE_PATH}"
+            raise PageExists(f"Der er allerede en side på {where}, som ikke er Sparetilstands egen – vælg 'overtag'")
+
+    if adopt and changed and old_cfg.get("views") and not adopted:
+        engine.data["page_backup"] = old_cfg  # a new view on a dashboard that was not ours: keep how it was
+    if made_dash:
+        dash = await _make_own_dashboard(hass)
+    if changed:
+        await dash.async_save(cfg)
+
+    # Moved somewhere else: clear up what the integration made itself at the old place (never what it took over).
+    if rec.get("mode") in (MODE_OWN, MODE_TAB) and (rec.get("mode"), rec.get("dashboard")) != (chosen, key):
+        await _clear_old(hass, rec)
+
+    new_rec = {"mode": chosen, "dashboard": key,
+               "created": bool(created or (ours_before and rec.get("created"))),
+               "dashboard_created": bool(made_dash or (chosen == MODE_OWN and ours_before and rec.get("dashboard_created"))
+                                         or (chosen == MODE_OWN and legacy))}
+    if new_rec != rec:
+        engine.data["page"] = new_rec
+    engine.data["page_made"] = True
+    engine.save()
+    url = f"/{PAGE_URL}/{PAGE_PATH}" if chosen == MODE_OWN else f"/{key}/{PAGE_PATH}"
+    if changed:
+        engine.log(f"Siden {url} er {'oprettet' if created else 'overtaget' if adopted else 'opdateret'}")
+    return {"mode": chosen, "url": url, "oprettet": created, "opdateret": changed and not created,
+            "overtaget": adopted}
+
+
+async def _clear_old(hass: HomeAssistant, rec: dict[str, Any]) -> None:
+    try:
+        if rec.get("mode") == MODE_OWN and rec.get("dashboard_created"):
+            await _remove_own_dashboard(hass)
+            return
+        if rec.get("mode") == MODE_TAB and rec.get("created"):
+            dash = _dashboard(hass, rec.get("dashboard"))
+            if dash is None or getattr(dash, "mode", None) != "storage":
+                return
+            cfg = await _load(dash)
+            views = cfg.get("views") or []
+            keep = [v for v in views if not (isinstance(v, dict) and v.get("path") == PAGE_PATH and has_card(v))]
+            if len(keep) != len(views):
+                cfg["views"] = keep
+                await dash.async_save(cfg)
     except Exception:  # noqa: BLE001
-        _LOGGER.debug("Sparetilstand: could not read the dashboard resources", exc_info=True)
-        return False
-    return any(CARD_PACK in str(i.get("url", "")) for i in items)
+        _LOGGER.warning("Sparetilstand: could not clear the old page", exc_info=True)
 
 
 async def async_create_page(hass: HomeAssistant, engine: Engine, replace: bool = False) -> dict[str, Any]:
-    """Make the page. Returns {"url", "oprettet", "genskabt", "kort": bool}. Raises ValueError when the page is there
-    and replace is False, or when dashboards cannot be made here (YAML mode)."""
-    from homeassistant.components.lovelace.const import LOVELACE_DATA  # noqa: PLC0415
-
-    data = hass.data.get(LOVELACE_DATA)
-    if data is None:
-        raise ValueError("Dashboards er ikke indlæst endnu")
-    have = data.dashboards.get(PAGE_URL)
-    cards = await cards_installed(hass)
-    config = build_page(hass, engine)
-    if have is not None:
-        if not replace:
-            raise ValueError("Siden findes allerede – vælg 'genskab' for at lave den forfra")
-        if getattr(have, "mode", "storage") != "storage":
-            raise ValueError("Siden er en YAML-side og kan ikke laves om herfra")
-        try:
-            old = await have.async_load(False)
-        except Exception:  # noqa: BLE001 - an empty dashboard has no config yet
-            old = None
-        if old:
-            engine.data["page_backup"] = old
-            engine.save()
-        await have.async_save(config)
-        made = False
-    else:
-        coll = _dashboards_collection(hass)
-        if coll is None:
-            raise ValueError("Kan ikke oprette dashboards her")
-        try:
-            await coll.async_create_item({
-                "url_path": PAGE_URL, "allow_single_word": True, "title": PAGE_TITLE, "icon": PAGE_ICON,
-                "show_in_sidebar": True, "require_admin": False, "mode": "storage",
-            })
-        except Exception as err:  # noqa: BLE001 - vol.Invalid / HomeAssistantError from the collection
-            raise ValueError(f"Siden kunne ikke oprettes: {err}") from err
-        await data.dashboards[PAGE_URL].async_save(config)
-        made = True
-    engine.data["page_made"] = True
-    engine.save()
-    if not cards:
-        from homeassistant.components import persistent_notification  # noqa: PLC0415
-
-        persistent_notification.async_create(
-            hass,
-            "Siden Sparetilstand er oprettet, men kortene mangler. Installér **Smart Home Cards** "
-            "(MRDonnii/ha-smart-home-cards) fra HACS for at se kortet.",
-            title="Sparetilstand: installér Smart Home Cards fra HACS",
-            notification_id=NOTE_ID,
-        )
-    engine.log(f"Siden /{PAGE_URL} er {'oprettet' if made else 'lavet forfra'}")
-    return {"url": f"/{PAGE_URL}", "oprettet": made, "genskabt": not made, "kort": cards}
+    """The service sparetilstand.opret_side and the options page: make/update the page now (replace = take over)."""
+    out = await async_sync_page(hass, engine, adopt=replace, explicit=True)
+    return {**out, "genskabt": out["overtaget"], "kort": True}

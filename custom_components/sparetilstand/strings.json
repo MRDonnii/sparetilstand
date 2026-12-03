@@ -16,12 +16,25 @@
           "resolution": "Quarter hour follows the price exactly; hour is calmer.",
           "resolution_entity": "Only for 'Follow an entity': state 'hour' means hourly, anything else quarter hours."
         }
+      },
+      "place": {
+        "title": "Where should the page be?",
+        "description": "Sparetilstand makes its own page with its cards (they come with the integration, nothing else to install). It is kept up to date by itself. You can change this later under Configure → Page.",
+        "data": {
+          "page_mode": "Page",
+          "page_dashboard": "Dashboard (for a tab)"
+        },
+        "data_description": {
+          "page_mode": "Own page in the sidebar, as a tab on a dashboard you choose, or no page.",
+          "page_dashboard": "Only used for \"tab on a dashboard\". The tab gets the path sparetilstand; your other tabs are not touched."
+        }
       }
     },
     "error": {
       "entity_not_found": "This entity does not exist (yet).",
       "no_price_list": "No price list found on this sensor. Choose the sensor from Strømligning, Energi Data Service, Nord Pool or another that has today's prices as a list.",
-      "resolution_entity_missing": "Choose the entity to follow, or another step size."
+      "resolution_entity_missing": "Choose the entity to follow, or another step size.",
+      "page_no_dashboard": "Choose the dashboard for the tab."
     },
     "abort": {
       "single_instance_allowed": "Already set up"
@@ -44,7 +57,7 @@
           "extras": "Extras",
           "preview": "See what each level does",
           "save": "Save and close",
-          "page": "Create the Sparetilstand page",
+          "page": "Page",
           "never": "Never touch these"
         }
       },
@@ -474,9 +487,15 @@
       },
       "page": {
         "title": "Sparetilstand page",
-        "description": "Creates the dashboard Sparetilstand (in the sidebar) with the power save card set up for this integration. It needs Smart Home Cards from HACS to show the card. An existing page is only made again when you tick the box (the old one is kept).",
+        "description": "Where the page with the Sparetilstand cards lies. The cards come with the integration. The page is made now and kept up to date at every start; only the integration's own card in its own tab is changed. If there is already a tab sparetilstand (or a dashboard /sparetilstand) that the integration did not make, tick \"take over\": then only the power save card in it is swapped (navigation and other cards stay), and the old setup is kept.",
         "data": {
-          "genskab": "Make an existing page again"
+          "page_mode": "Page",
+          "page_dashboard": "Dashboard (for a tab)",
+          "genskab": "Take over a page that is there already"
+        },
+        "data_description": {
+          "page_mode": "Own page in the sidebar, as a tab on a dashboard you choose, or no page.",
+          "page_dashboard": "Only used for \"tab on a dashboard\". The tab gets the path sparetilstand; your other tabs are not touched."
         }
       },
       "never": {
@@ -511,8 +530,9 @@
       "value_domain": "This kind of device cannot be used here.",
       "busy_needs_rule": "Also write the states that mean 'in use', or a limit.",
       "limits_not_rising": "The price limits must rise: a level cannot start at a lower price than the level below it.",
-      "page_exists": "The page exists already. Tick the box to make it again.",
-      "page_failed": "The page could not be made (see the log)."
+      "page_exists": "There is already a page there that Sparetilstand did not make. Tick \"take over\" to use it.",
+      "page_failed": "The page could not be made (see the log).",
+      "page_no_dashboard": "Choose the dashboard for the tab."
     }
   },
   "entity": {
@@ -889,6 +909,26 @@
         "handlinger": {
           "name": "Actions",
           "description": "Per level id an action, e.g. Fuld: sluk. Other levels: the device's own value."
+        },
+        "maaler": {
+          "name": "Meter",
+          "description": "A power sensor (or on/off sensor) that shows the device is in use. Empty: no meter."
+        },
+        "under_watt": {
+          "name": "Under (W)",
+          "description": "Not in use when the meter is under this."
+        },
+        "hvile_min": {
+          "name": "Quiet for (min)",
+          "description": "How long it must be under the limit before it counts as not in use (washing machines pause during a program)."
+        },
+        "max_slukket_min": {
+          "name": "Off at most (min)",
+          "description": "Switched on again after this long, then off again (fridge, freezer). 0 = no limit."
+        },
+        "taendt_min": {
+          "name": "On for (min)",
+          "description": "How long it is on between two off-times (with Off at most)."
         }
       }
     },
@@ -955,12 +995,122 @@
       }
     },
     "opret_side": {
-      "name": "Create the page",
-      "description": "Creates the dashboard Sparetilstand with the power save card for this integration's entities.",
+      "name": "Make or update the page",
+      "description": "Makes or updates the Sparetilstand page where the options say (own page in the sidebar or a tab on a dashboard), with the cards that come with the integration.",
       "fields": {
         "genskab": {
-          "name": "Make again",
-          "description": "Replace an existing page (its old config is kept)."
+          "name": "Take over",
+          "description": "Take over a page that is there already but was not made by Sparetilstand (only its power save card is swapped; the old config is kept)."
+        }
+      }
+    },
+    "opret_kategori": {
+      "name": "Add a category",
+      "description": "A new category in the device table (only how the table is shown).",
+      "fields": {
+        "navn": {
+          "name": "Name",
+          "description": "For example Hvidevarer."
+        }
+      }
+    },
+    "omdoeb_kategori": {
+      "name": "Rename a category",
+      "description": "Gives a category a new name.",
+      "fields": {
+        "kategori": {
+          "name": "Category",
+          "description": "The category id."
+        },
+        "navn": {
+          "name": "Name",
+          "description": "The new name."
+        }
+      }
+    },
+    "slet_kategori": {
+      "name": "Delete a category",
+      "description": "Its devices go back to their suggested category (or Andet).",
+      "fields": {
+        "kategori": {
+          "name": "Category",
+          "description": "The category id."
+        }
+      }
+    },
+    "flyt_kategori": {
+      "name": "Move a category",
+      "description": "Moves a category one place up or down.",
+      "fields": {
+        "kategori": {
+          "name": "Category",
+          "description": "The category id."
+        },
+        "retning": {
+          "name": "Direction",
+          "description": "op or ned."
+        }
+      }
+    },
+    "set_kategori": {
+      "name": "Put a device in a category",
+      "description": "Puts a row of the device table in a category (empty: the suggestion again). Only how the table is shown; the choices stay per device.",
+      "fields": {
+        "del": {
+          "name": "Device",
+          "description": "The row id."
+        },
+        "kategori": {
+          "name": "Category",
+          "description": "The category id (empty = suggestion)."
+        }
+      }
+    },
+    "flyt_enhed": {
+      "name": "Move a device",
+      "description": "Moves a row of the device table one place up or down in its category, or to another category.",
+      "fields": {
+        "del": {
+          "name": "Device",
+          "description": "The row id."
+        },
+        "retning": {
+          "name": "Direction",
+          "description": "op or ned."
+        },
+        "kategori": {
+          "name": "Category",
+          "description": "Move it to this category first."
+        }
+      }
+    },
+    "ret_enhed": {
+      "name": "Change a device",
+      "description": "The in-use meter, its limit and quiet time, and 'off at most' of an own device.",
+      "fields": {
+        "del": {
+          "name": "Device",
+          "description": "The row id (custom_…)."
+        },
+        "maaler": {
+          "name": "Meter",
+          "description": "A power sensor (or on/off sensor) that shows the device is in use. Empty: no meter."
+        },
+        "under_watt": {
+          "name": "Under (W)",
+          "description": "Not in use when the meter is under this."
+        },
+        "hvile_min": {
+          "name": "Quiet for (min)",
+          "description": "How long it must be under the limit before it counts as not in use (washing machines pause during a program)."
+        },
+        "max_slukket_min": {
+          "name": "Off at most (min)",
+          "description": "Switched on again after this long, then off again (fridge, freezer). 0 = no limit."
+        },
+        "taendt_min": {
+          "name": "On for (min)",
+          "description": "How long it is on between two off-times (with Off at most)."
         }
       }
     }
@@ -1008,6 +1158,13 @@
       "options": {
         "absent": "Only when nobody is there",
         "always": "Off the whole period"
+      }
+    },
+    "page_mode": {
+      "options": {
+        "own": "Own page in the sidebar",
+        "tab": "As a tab on an existing dashboard",
+        "none": "Do not make a page"
       }
     }
   },

@@ -15,8 +15,8 @@ from itertools import pairwise
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STARTED, STATE_ON
-from homeassistant.core import CoreState, Event, HomeAssistant, callback
+from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STARTED, EVENT_STATE_CHANGED, STATE_ON
+from homeassistant.core import Context, CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -28,6 +28,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
+from .categories import CategoriesMixin
 from .cells import CellsMixin
 from .const import (
     ACT_BLOCK,
@@ -207,7 +208,7 @@ def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) ->
     return out
 
 
-class Engine(CellsMixin, ExtrasMixin, WarnMixin):
+class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -231,6 +232,8 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         self._level_now = False
         self._sel: dict[str, Any] = {}
         self._manual_ctx: dict[str, float] = {}
+        self._own_ctx: dict[str, float] = {}  # 0.1.0b15: contexts of the integration's own service calls
+        self._ov_watch: set[str] = set()
         self._unsubs: list[Any] = []
         self._dim_timer: Any = None
         self._started = False
@@ -293,8 +296,8 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             await self.async_refresh_baselines(force=True)
             await self.async_refresh_machines()
             self.task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
-            if self.fresh_install and not self.data.get("page_made"):
-                self.task(self._first_page(), "sparetilstand_page")
+            # 0.1.0b15: the page is made or brought up to date at every start (where the options say).
+            self.task(self._sync_page(), "sparetilstand_page")
 
         if hass.state is CoreState.running:
             self._unsubs.append(async_call_later(hass, 30, _go))
@@ -336,20 +339,23 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._adv_on_action))
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call))
         self._unsubs.append(hass.bus.async_listen("automation_triggered", self._on_automation))
+        self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_override,
+                                                  event_filter=self._override_filter))
         watch = [e for e in self.watch_entities() if e]
         if watch:
             self._unsubs.append(async_track_state_change_event(hass, watch, self._on_watched))
 
-    async def _first_page(self) -> None:
-        from .page import async_create_page  # noqa: PLC0415
+    async def _sync_page(self) -> None:
+        from .page import PageError, async_sync_page  # noqa: PLC0415
 
         try:
-            await async_create_page(self.hass, self)
-        except ValueError as err:  # a page at the url already (made by the user): leave it
-            self.data["page_made"] = True
-            self.log(f"Siden blev ikke oprettet: {err}")
+            await async_sync_page(self.hass, self)
+        except PageError as err:  # a page that is not ours is where ours should be: leave it
+            self.log(f"Siden blev ikke lavet: {err}")
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Sparetilstand: making the page failed")
+
+    _first_page = _sync_page
 
     async def async_stop(self) -> None:
         self._stopping = True
@@ -489,9 +495,15 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             _LOGGER.info("Sparetilstand dry run: would call %s", text)
             return True
         self.log(text)
+        # 0.1.0b15: our own context, so a change we made is never taken for a person switching it on.
+        own = Context()
+        now = time.time()
+        if len(self._own_ctx) > 300:
+            self._own_ctx = {k: t for k, t in self._own_ctx.items() if now - t < 3600}
+        self._own_ctx[own.id] = now
         try:
             async with asyncio.timeout(SERVICE_TIMEOUT_S):
-                await self.hass.services.async_call(domain, service, data, blocking=True)
+                await self.hass.services.async_call(domain, service, data, blocking=True, context=own)
         except Exception as err:  # noqa: BLE001 - one failing device must not stop the rest
             _LOGGER.warning("Sparetilstand: %s.%s failed: %s", domain, service, err)
             return False
@@ -1114,6 +1126,13 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             if blk is not None:
                 d["run_period"] = {"start": blk["start"], "slut": blk["slut"]}
 
+        try:
+            self._ov_watch = self.override_entities()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Sparetilstand: override watch list failed", exc_info=True)
+        if not d["on"] and d.get("overstyret"):
+            d.pop("overstyret", None)  # 0.1.0b15: a device switched on by hand is free until the period ends
+
         # 2. Active level (Automatisk: by the price). 0.1.0b9: the hold time only delays a step DOWN; a step up, a
         # new choice and new limits apply at once. The light choice stays the same on every auto level.
         target = self.target_level()
@@ -1145,10 +1164,18 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         vact = self.cell("ventilation", level)
         vent.mode_override = (vact == ACT_LOWEST) if self.cells().get("ventilation") else None
         wanted[PART_VENT] = on and vact != ACT_LEAVE and self.expensive_now()
+        ov = self.overridden()
         for cp in self.custom_parts():
             act = self.cell(cp.key, level)
             cp.target = {ACT_OFF: "off", ACT_CONFIRM: "off", ACT_ON: "on"}.get(act)
             wanted[cp.key] = on and act != ACT_LEAVE
+            if wanted[cp.key] and cp.entity in ov and str(cp.value()) == "off":
+                # 0.1.0b15: switched on by hand – not switched off again this period, also not on another level. What
+                # was saved is forgotten (it is on, as the person wants), not put back.
+                wanted[cp.key] = False
+                if cp.key in d["saved"] and not d["saved"][cp.key].get("_restoring"):
+                    d["saved"].pop(cp.key, None)
+                    self.log(f"{cp.entity} er tændt i hånden – lades være resten af perioden")
 
         # 3b. 0.1.0b11: "Sluk med bekræft" – devices in use are held (left out) until they are free or confirmed.
         try:
@@ -1227,6 +1254,41 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
 
     # ------------------------------------------------------------------ dimming (lights "Svagt")
     @callback
+    # ------------------------------------------------------------------ switched on by a person (0.1.0b15)
+    def override_entities(self) -> set[str]:
+        """The single devices the rule covers: own parts and standby plugs."""
+        return {cp.entity for cp in self.custom_parts() if cp.entity} | set(self.plug_candidates())
+
+    def overridden(self) -> set[str]:
+        """Devices a person (or anything but Sparetilstand) switched on while saving: left alone until the period
+        ends ("hvis vi selv tænder den igen, skal den ikke slukkes")."""
+        ov = self.data.get("overstyret")
+        return set(ov) if isinstance(ov, dict) else set()
+
+    @callback
+    def _override_filter(self, event_data: Any) -> bool:
+        if self._stopping or not self.data.get("on"):
+            return False
+        new, old = event_data.get("new_state"), event_data.get("old_state")
+        if new is None or old is None or old.state != "off" or new.state in ("off", "unavailable", "unknown"):
+            return False
+        if event_data.get("entity_id") in self.overridden():
+            return False
+        return event_data.get("entity_id") in self._ov_watch  # updated every run (cheap for every state change)
+
+    @callback
+    def _on_override(self, event: Event) -> None:
+        ctx = event.context
+        if ctx.id in self._own_ctx or (ctx.parent_id and ctx.parent_id in self._own_ctx):
+            return  # Sparetilstand put it back itself
+        e = event.data["entity_id"]
+        ov = dict(self.data.get("overstyret") or {})
+        ov[e] = {"t": time.time(), "person": bool(ctx.user_id)}
+        self.data["overstyret"] = ov
+        self.log(f"{e} er tændt {'i hånden' if ctx.user_id else 'udefra'} – den slukkes ikke igen i denne periode")
+        self.save()
+        self.request_run("override")
+
     @callback
     def _on_automation(self, event: Event) -> None:
         """Remember the runs of the "manual" automations (wall switches in HA): their lights count as by hand."""

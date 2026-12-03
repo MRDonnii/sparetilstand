@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.sparetilstand.const import DOMAIN, level_colours
@@ -75,7 +76,8 @@ async def test_custom_part_on_and_off_per_level_restores(hass, calls, monkeypatc
     await eng.async_run()
     assert "custom_pc" in eng.data["saved"]
     assert calls["homeassistant.turn_on"][-1].data["entity_id"] == "input_boolean.pc"
-    hass.states.async_set("input_boolean.pc", "on")  # the mocked service does not change the state
+    # The mocked service does not change the state; the real one would, under Sparetilstand's own context.
+    hass.states.async_set("input_boolean.pc", "on", context=Context(id=list(eng._own_ctx)[-1]))  # noqa: SLF001
     # Another level, another action: off now, still put back as it was before saving (off).
     await eng.set_option("level", "Mellem")
     await eng.async_run()
@@ -103,6 +105,9 @@ async def test_busy_part_still_waits(hass, calls, monkeypatch):  # noqa: F811
     await eng.async_run()
     assert "custom_pc" not in eng.data["saved"] and eng.parts["custom_pc"].waiting  # never touched while in use
     hass.states.async_set("sensor.pc_power", "5")
+    await eng.async_run()
+    assert "custom_pc" not in eng.data["saved"]  # 0.1.0b15: quiet for a minute first (a program may only pause)
+    eng.parts["custom_pc"]._busy_t -= 61  # noqa: SLF001
     await eng.async_run()
     assert "custom_pc" in eng.data["saved"]
 
