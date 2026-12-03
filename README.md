@@ -68,9 +68,25 @@ Den kan køre helt af sig selv efter elpriserne. Ingen AI styrer noget; reglerne
 
 Tabellen kan ændres pr. niveau i `text.sparetilstand_niveau_dele` (samme JSON som YAML-udgaven, fx
 `{"Let":{"l":"Normalt","p":1,"s":1,"k":1,"u":1,"v":0,"e":0}}`). **Automatisk efter pris** vælger Let/Mellem/Fuld
-ud fra prisen (Mellem fra 7,50 kr, Fuld fra 10 kr, kan ændres); et niveau holdes mindst *hold*-minutterne, men et
-spring op til Fuld sker med det samme. Når man vælger et niveau, sættes **Lys** til niveauets standard – det kan
-ændres bagefter.
+ud fra prisen (Let fra prisgrænsen 5,00 kr, Mellem fra 6,50 kr, Høj fra 8,00 kr – standard for nye installationer, kan ændres); kun et skift **ned** venter
+*hold*-minutterne; et skift op, nye grænser og valget af Automatisk virker med det samme (ens grænser: det højeste
+niveau vinder; grænserne skal stige, ellers står der en advarsel på kortet). Når man selv vælger et niveau, sættes
+**Lys** til niveauets standard – det kan ændres bagefter. I **Automatisk** er lyset det samme på alle tre niveauer
+(Mellem-rækkens valg, normalt *Svagt* = spare-presets), så lyset ikke skifter, når prisen flytter niveauet; kun de
+andre dele følger niveauet. Egne dele kan sættes til "på alle niveauer i Automatisk" (fx Adaptive Lighting).
+
+Niveauerne vises som **Let / Mellem / Høj** (og "Automatisk let/mellem/høj"). Internt og i entiteternes tilstande
+hedder Høj stadig `Fuld`, så automationer og kort virker uændret.
+
+### Spare-presets som scener (0.1.0b9)
+En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
+scene-editor. `sparetilstand.taend_rum` tænder scenen i ét kald uden overgang (kun hvis en af dens lamper er slukket),
+og `sparetilstand.gem_rum_preset` ("Gem det lys der er tændt nu") skriver de tændte lamper ind i scenen i
+`scenes.yaml` (opretter "Sparetilstand – <rum>", hvis den mangler). Uden scene bruges `scene.sparetilstand_<område>`,
+hvis den findes, ellers lamperne og procenten i profilen.
+
+**Kontakter i HA:** automationer under *Lys → Automationer der er en persons kontakt* regnes som manuel betjening:
+det, de tænder, bliver aldrig dæmpet eller kappet.
 
 ## Plan efter pris
 - **Over prisgrænsen**: perioder hvor prisen er over grænsen (huller på højst *læg huller sammen* minutter tælles
@@ -332,7 +348,7 @@ HACS → ⋮ → **Custom repositories** → `https://github.com/MRDonnii/sparet
 ### Levels
 *Let* (light): decoration, screen, standby plugs, exhaust. *Mellem* (medium): also heat pumps, ventilation down in
 the most expensive hours, lights dim. *Fuld* (full): as Mellem, and lights do not switch on by themselves.
-*Automatisk efter pris* picks the level from the price (Mellem from 7.50, Fuld from 10 kr/kWh by default), holds a
+*Automatisk efter pris* picks the level from the price (Let from the price limit 5.00, Mellem from 6.50, Høj from 8.00 kr/kWh by default for new installs), holds a
 level at least 30 minutes, but jumps up to Fuld at once. Which part runs on which level can be changed in
 `text.sparetilstand_niveau_dele`; your own parts have their levels in their own settings.
 

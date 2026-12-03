@@ -268,6 +268,8 @@ async def world(hass: HomeAssistant, freezer, monkeypatch):
     house.register()  # after the platforms (number/select register their own services)
     eng: Engine = entry.runtime_data
     await eng.set_dry_run(False)
+    # The day was written for the limits 7,50/10 kr (the defaults before 0.1.0b9, a user who kept them).
+    eng.data["numbers"].update({"auto_mellem": 7.5, "auto_fuld": 10.0})
     await eng.set_option("level", "Automatisk efter pris")
     await eng.set_option("auto", True)
     await eng.set_option("varsel", False)
@@ -370,7 +372,8 @@ async def test_full_expensive_day(world):
     assert "varme" not in eng.data["saved"]
     assert S("climate.vp_stue") == "heat" and hass.states.get("climate.vp_stue").attributes["temperature"] == 22
     assert S("climate.vp_kontor") == "off" and S("input_boolean.vp_stue_stille") == "off"
-    assert S("input_boolean.billigste_varme") == "on" and S("input_boolean.stemningslys") == "on"
+    # 0.1.0b9: "Automatisk efter pris" keeps one light choice on every level: the ambient light stays off on Let.
+    assert S("input_boolean.billigste_varme") == "on" and S("input_boolean.stemningslys") == "off"
     # Still saving on Let.
     assert S("switch.julelys") == "off" and S("select.kiosk_power_profile") == "Strømbesparelse"
 
@@ -417,15 +420,16 @@ async def test_full_expensive_day(world):
     await clock.to(14, 32)
     assert S("input_boolean.udsugning_auto") == "off"
 
-    # ---- 16.00 Mellem, 17.00 Fuld: lights blocked, floor heating waits for the guests to leave
+    # ---- 16.00 Mellem, 17.00 Fuld: lights stay dim (auto), floor heating waits for the guests to leave
     await clock.to(16, 0, step=300)
     await clock.to(16, 2)
     assert eng.data["active_level"] == "Mellem" and S("switch.vp_stue_strom") == "off"
     house.set("binary_sensor.gaester", "on")
     await clock.to(17, 1)
     assert eng.data["active_level"] == "Fuld"
-    assert hass.states.get("binary_sensor.sparetilstand_lys_blokeret").state == "on"
-    assert S("automation.lys_stue") == "off"
+    # 0.1.0b9: the light stays "Svagt" (presets) on the automatic Fuld/Høj level too – no jump to "Slukket".
+    assert hass.states.get("binary_sensor.sparetilstand_lys_blokeret").state == "off"
+    assert S("automation.lys_stue") == "on" and eng.data["light"] == "Svagt"
     assert S("number.gulvvarme_setpunkt") == "22.0"  # in use: waits
     house.set("binary_sensor.gaester", "off")
     await clock.to(17, 21)
@@ -453,7 +457,7 @@ async def test_full_expensive_day(world):
     eng = eng_of(entry)
     assert eng.data["on"] is True and {"varme", "ventilation", "lys", "custom_gulv", "custom_pcprof"} <= set(eng.data["saved"])
     await clock.to(17, 32)
-    assert eng.data["active_level"] == "Fuld" and S("automation.lys_stue") == "off"
+    assert eng.data["active_level"] == "Fuld" and S("automation.lys_stue") == "on"
 
     # ---- 17.40 guests again while saving: the floor heating is put back until they have been gone 5 minutes
     house.set("binary_sensor.gaester", "on")

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
-from .const import LEVEL_AUTO, LEVEL_FULD, LEVEL_LET, LEVEL_MELLEM, LEVELS, WHEN_DAY, WHEN_TOP
+from .const import LEVEL_AUTO, LEVEL_FULD, LEVEL_LET, LEVEL_MELLEM, LEVEL_NAMES, LEVELS, WHEN_DAY, WHEN_TOP
 
 
 @dataclass(frozen=True)
@@ -204,7 +204,14 @@ def days(
     return out
 
 
+def level_up(cur: str | None, new: str) -> bool:
+    """True when `new` saves more than `cur` (Let < Mellem < Fuld)."""
+    order = [LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD]
+    return cur in order and new in order and order.index(new) > order.index(cur)
+
+
 def level_for_price(price: float, mellem: float, fuld: float) -> str:
+    """The highest level whose limit the price has reached (equal limits: the higher level wins)."""
     if price >= fuld:
         return LEVEL_FULD
     if price >= mellem:
@@ -238,7 +245,7 @@ def level_times(
         if cur is None:
             cur, since = t, s0
         elif t != cur:
-            at = xs if (t == LEVEL_FULD or xs - since >= hold_s) else since + hold_s
+            at = xs if (level_up(cur, t) or xs - since >= hold_s) else since + hold_s  # only a step down waits
             if at < min(x.e, e0):
                 out.append({"start": _iso(since, tz), "slut": _iso(at, tz), "niveau": cur})
                 cur, since = t, at
@@ -254,8 +261,8 @@ class PlanSettings:
     gap_min: float = 60.0
     when: str = "Over prisgrænsen"
     level: str = LEVEL_MELLEM
-    auto_mellem: float = 7.5
-    auto_fuld: float = 10.0
+    auto_mellem: float = 6.5
+    auto_fuld: float = 8.0
     hold_min: float = 30.0
 
 
@@ -308,7 +315,7 @@ def time_span(start: str, end: str) -> str:
 
 
 def level_text(levels: list[dict[str, str]]) -> str:
-    return ", ".join(f"{hhmm(x['start'])}–{hhmm(x['slut'])} {x['niveau']}" for x in levels)
+    return ", ".join(f"{hhmm(x['start'])}–{hhmm(x['slut'])} {LEVEL_NAMES.get(x['niveau'], x['niveau'])}" for x in levels)
 
 
 def kr(value: float) -> str:

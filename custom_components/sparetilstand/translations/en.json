@@ -113,14 +113,16 @@
           "dim_areas": "Rooms where automatic lights are dimmed",
           "dim_exclude": "Lights that are never dimmed",
           "dim_exclude_pattern": "Never dim lights whose id matches",
-          "light_automations": "Automations to switch off while lights are off"
+          "light_automations": "Automations to switch off while lights are off",
+          "manual_automations": "Automations that are a person's switch"
         },
         "data_description": {
           "light_ambient": "E.g. an 'ambient light' switch. Switched back on afterwards if it was on.",
           "dim_areas": "Only lights an automation turns on are dimmed – never lights a person turns on.",
           "dim_exclude": "E.g. outdoor lights or night lights.",
           "dim_exclude_pattern": "Optional. A text pattern (regular expression), e.g. 'udendors|nat'.",
-          "light_automations": "Optional – the condition above is usually better. They are switched back on afterwards."
+          "light_automations": "Optional – the condition above is usually better. They are switched back on afterwards.",
+          "manual_automations": "E.g. a wall switch handled by an automation. What they turn on counts as turned on by hand and is never dimmed."
         }
       },
       "decor": {
@@ -332,7 +334,7 @@
           "preheat_max": "Never above"
         },
         "data_description": {
-          "away_entity": "Optional. Without it: nobody in zone Home. Used by 'Fuld when everybody is away'.",
+          "away_entity": "Optional. Without it: nobody in zone Home. Used by 'Høj when everybody is away'.",
           "machines": "Power sensors of the dishwasher, washer, dryer.",
           "preheat_climates": "Thermostats or heat pumps that heat a bit extra before an expensive period.",
           "preheat_degrees": "°C.",
@@ -349,20 +351,22 @@
       },
       "lightprofile_room": {
         "title": "Light in {area}",
-        "description": "On the chosen levels only these lamps turn on, dimmed (and only when it is dark, if chosen). Rooms marked 'always dim' also turn on dimmed on Fuld.",
+        "description": "On the chosen levels only these lamps turn on, dimmed (and only when it is dark, if chosen). Rooms marked 'always dim' also turn on dimmed on Høj.",
         "data": {
           "lys": "Lamps that may turn on",
           "pct": "Brightness",
           "mork": "Only when it is dark",
-          "altid": "Always dim, also on Fuld (e.g. bathroom)",
+          "altid": "Always dim, also on Høj (e.g. bathroom)",
           "niveauer": "Levels",
           "lux": "Light sensor",
           "lux_max": "Dark below",
-          "delete": "Delete the profile for this room"
+          "delete": "Delete the profile for this room",
+          "scene": "Scene with the room's preset"
         },
         "data_description": {
           "lux": "Optional. Without it the sun's position is used.",
-          "lux_max": "lux."
+          "lux_max": "lux.",
+          "scene": "Optional. A normal Home Assistant scene (edit it in the scene editor). It is turned on in one go without fading. 'Save the light that is on now' updates it."
         }
       },
       "custom": {
@@ -399,7 +403,7 @@
         "data_description": {
           "entity": "A switch, light, fan, select, number, helper or thermostat.",
           "name": "Optional. Without it the device's own name is used.",
-          "levels": "Let is the mildest, Fuld saves the most."
+          "levels": "Let is the mildest, Høj saves the most."
         }
       },
       "custom_value": {
@@ -417,7 +421,9 @@
           "restore_max_h": "Wait at most",
           "restore_by": "Put back by",
           "restore_tol": "Take an earlier hour if at most this much dearer",
-          "only_if_unchanged": "Only put back if nobody changed it meanwhile"
+          "only_if_unchanged": "Only put back if nobody changed it meanwhile",
+          "auto_all": "In 'Automatic by price': on every level",
+          "no_power": "Uses no power itself"
         },
         "data_description": {
           "pct": "Only for 'dim' or 'run at'.",
@@ -429,7 +435,9 @@
           "restore_max_h": "Hours after saving ends.",
           "restore_by": "Optional clock time, e.g. 02:00.",
           "restore_tol": "In the price unit, e.g. 0.10 kr. An earlier hour is better for food and comfort.",
-          "only_if_unchanged": "E.g. a compressor: if someone switches it on again while saving, it is left alone afterwards."
+          "only_if_unchanged": "E.g. a compressor: if someone switches it on again while saving, it is left alone afterwards.",
+          "auto_all": "E.g. Adaptive Lighting switches: the lights stay the same when the price moves the automatic level. Chosen levels still apply when you pick a level yourself.",
+          "no_power": "E.g. a helper or an Adaptive Lighting switch. It needs no meter and is not counted as 'without meter'."
         }
       },
       "preview": {
@@ -479,7 +487,7 @@
         "name": "Day report"
       },
       "tomt_hus_fuld": {
-        "name": "Fuld when everybody is away"
+        "name": "Høj when everybody is away"
       },
       "maskineforslag": {
         "name": "Start-time tips for machines"
@@ -513,7 +521,7 @@
         "name": "Automatic Mellem from"
       },
       "auto_fuld": {
-        "name": "Automatic Fuld from"
+        "name": "Automatic Høj from"
       },
       "auto_hold_min": {
         "name": "Hold a level at least"
@@ -710,7 +718,7 @@
         },
         "altid": {
           "name": "Always dim",
-          "description": "Also on Fuld."
+          "description": "Also on Høj."
         },
         "niveauer": {
           "name": "Levels",
@@ -723,6 +731,10 @@
         "lux_max": {
           "name": "Dark below",
           "description": "Lux limit."
+        },
+        "scene": {
+          "name": "Scene",
+          "description": "A scene with the room's preset."
         }
       }
     },

@@ -65,6 +65,10 @@ set_lysprofil:
         number:
           min: 0
           max: 1000
+    scene:
+      selector:
+        entity:
+          domain: scene
 slet_lysprofil:
   fields:
     area_id:

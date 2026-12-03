@@ -40,6 +40,7 @@ from .const import (
     CONF_LIGHT_ENERGY,
     CONF_LUX_MAX_DEFAULT,
     CONF_MACHINES,
+    CONF_MANUAL_AUTOMATIONS,
     CONF_NOTIFY,
     CONF_NOTIFY_AFTER,
     CONF_NOTIFY_URL,
@@ -96,6 +97,7 @@ from .const import (
     LEVEL_FULD,
     LEVEL_LET,
     LEVEL_MELLEM,
+    LEVEL_NAMES,
     LEVELS,
     PLUG_LABEL_COLOR,
     PLUG_LABEL_DESCRIPTION,
@@ -114,6 +116,11 @@ from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, custom_value_error
 
 SWITCHABLE = ["switch", "light", "input_boolean", "automation", "fan", "media_player"]
 HELPERS = ["input_boolean", "automation", "switch"]
+
+
+def _level_opts() -> list[sel.SelectOptionDict]:
+    """Levels with the names people see ("Høj" for Fuld); the stored values stay Let/Mellem/Fuld."""
+    return [sel.SelectOptionDict(value=lv, label=LEVEL_NAMES[lv]) for lv in LEVELS]
 
 
 def _ent(domain: list[str] | str | None = None, multiple: bool = False, device_class: str | None = None):
@@ -304,6 +311,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_DIM_EXCLUDE, o): _ent(["light"], True),
                 _opt(CONF_DIM_EXCLUDE_PATTERN, o): sel.TextSelector(),
                 _opt(CONF_LIGHT_AUTOMATIONS, o): _ent(["automation"], True),
+                _opt(CONF_MANUAL_AUTOMATIONS, o): _ent(["automation"], True),
             }
         )
 
@@ -534,6 +542,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
                         "mork": user_input.get("mork", True), "altid": user_input.get("altid", False),
                         "niveauer": user_input.get("niveauer") or list(PROFILE_LEVELS_DEFAULT),
                         "lux": user_input.get("lux"), "lux_max": user_input.get("lux_max", CONF_LUX_MAX_DEFAULT),
+                        "scene": user_input.get("scene") or "",
                     })
             return await self.async_step_lights_menu()
         if not cur and eng is not None:
@@ -546,8 +555,9 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 vol.Optional("mork", default=cur.get("mork", True)): sel.BooleanSelector(),
                 vol.Optional("altid", default=cur.get("altid", False)): sel.BooleanSelector(),
                 vol.Optional("niveauer", default=cur.get("niveauer", list(PROFILE_LEVELS_DEFAULT))): sel.SelectSelector(
-                    sel.SelectSelectorConfig(options=list(LEVELS), multiple=True)
+                    sel.SelectSelectorConfig(options=_level_opts(), multiple=True)
                 ),
+                vol.Optional("scene", description={"suggested_value": cur.get("scene")}): _ent(["scene"]),
                 vol.Optional("lux", description={"suggested_value": cur.get("lux")}): _ent(["sensor"]),
                 vol.Optional("lux_max", default=cur.get("lux_max", CONF_LUX_MAX_DEFAULT)): _num(0, 1000, 1, "lx"),
                 vol.Optional("delete", default=False): sel.BooleanSelector(),
@@ -631,7 +641,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 vol.Required("entity", description={"suggested_value": cur.get("entity")}): _ent(CUSTOM_DOMAINS),
                 vol.Optional("name", description={"suggested_value": cur.get("name")}): sel.TextSelector(),
                 vol.Required("levels", default=cur.get("levels") or list(LEVELS)): sel.SelectSelector(
-                    sel.SelectSelectorConfig(options=list(LEVELS), multiple=True)
+                    sel.SelectSelectorConfig(options=_level_opts(), multiple=True)
                 ),
             }
         )
@@ -705,6 +715,9 @@ class SparetilstandOptionsFlow(OptionsFlow):
         fields[_opt("restore_by", cfg)] = sel.TimeSelector()
         fields[vol.Optional("restore_tol", default=float(cfg.get("restore_tol") or 0))] = _num(0, 100, 0.01)
         fields[vol.Optional("only_if_unchanged", default=bool(cfg.get("only_if_unchanged")))] = sel.BooleanSelector()
+        # 0.1.0b9: on every auto level in "Automatisk efter pris"; uses no power itself (needs no meter).
+        fields[vol.Optional("auto_all", default=bool(cfg.get("auto_all")))] = sel.BooleanSelector()
+        fields[vol.Optional("no_power", default=bool(cfg.get("no_power")))] = sel.BooleanSelector()
         return vol.Schema(fields)
 
     async def async_step_custom_value(self, user_input=None) -> ConfigFlowResult:
@@ -734,8 +747,11 @@ class SparetilstandOptionsFlow(OptionsFlow):
                     schema, user_input), errors=errors, description_placeholders=self._custom_ph(cfg))
             cfg["value"] = value
             for k in ("busy_entity", "busy_states", "busy_above", "restore_cheap", "restore_max_h", "restore_by",
-                      "restore_tol", "only_if_unchanged"):
+                      "restore_tol", "only_if_unchanged", "auto_all", "no_power"):
                 cfg.pop(k, None)
+            for k in ("auto_all", "no_power"):
+                if ui.get(k):
+                    cfg[k] = True
             if ui.get("restore_cheap"):
                 cfg["restore_cheap"] = True
                 cfg["restore_max_h"] = float(ui.get("restore_max_h") or 6)
@@ -775,7 +791,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
             for lvl in (LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD):
                 lines = prev.get(lvl) or []
                 body = "\n".join(f"- {x}" for x in lines) if lines else "- (intet)"
-                blocks.append(f"**{lvl}**\n{body}")
+                blocks.append(f"**{LEVEL_NAMES[lvl]}**\n{body}")
             text = "\n\n".join(blocks)
         return self.async_show_form(step_id="preview", data_schema=vol.Schema({}), description_placeholders={"preview": text})
 
