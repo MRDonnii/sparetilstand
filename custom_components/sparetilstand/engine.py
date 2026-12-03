@@ -1285,6 +1285,19 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             _LOGGER.exception("Sparetilstand: Sluk med bekræft failed")
             self._force = set()
 
+        # 3c. 0.1.0b21: a room's light profile wins over its Adaptive Lighting row: that switch stays off (also when
+        # the row says "leave" or is "in use" on this level), so the two never switch it on and off in turn.
+        if on:
+            try:
+                pal = self.profile_al_entities()
+            except Exception:  # noqa: BLE001
+                pal = set()
+            for cp in self.custom_parts():
+                if cp.entity in pal and str(cp.cfg.get("value", "off")) == "off":
+                    wanted[cp.key] = True
+                    cp.target = "off"
+                    self._force.add(cp.entity)
+
         # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
         self._move_changed_custom()
         ctx = self._ctx(periodic)
