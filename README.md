@@ -305,6 +305,20 @@ sammen. Det er kun visning – valgene på niveauerne står stadig på hver enhe
 `omdoeb_kategori`, `slet_kategori`, `flyt_kategori`, `set_kategori`, `flyt_enhed`; det hele står i
 `sensor.sparetilstand_dele` (attribut `del_matrix`: `kategorier` og `kategori` pr. række).
 
+### Tænder du selv, får den lov at køre (0.1.0b15)
+- Tænder en person (eller noget andet end Sparetilstand) et stik eller en egen enhed i en periode, slukkes den ikke
+  igen, før perioden er slut – heller ikke når niveauet skifter, og der spørges ikke. Sparetilstands egne kald har
+  deres egen context, så de tæller aldrig som "i hånden". Listen står i Store (`overstyret`) og tømmes ved periodens
+  slut. "Sluk nu" på et spørgsmål slukker stadig.
+- Egne enheder med måler skal være stille (under grænsen) i 1 minut, før de regnes som færdige – vaskemaskiner,
+  opvaskemaskiner og tørretumblere i 15 minutter (pauser i programmet). Efter en genstart regnes tiden fra starten.
+- **Højst slukket** (`max_off_min`, `on_min`): fx køleskab/fryser – tændes igen efter så mange minutter, kører
+  `on_min` (standard 30) og slukkes igen, når den ikke bruges.
+- Måler, grænse, stille-tid og højst slukket kan sættes på kortet (ⓘ ved rækken) og når en enhed tilføjes
+  (tjenesterne `ret_enhed` og `tilfoej_enhed`: `maaler`, `under_watt`, `hvile_min`, `max_slukket_min`, `taendt_min`).
+- ⓘ ved hver række forklarer, hvad hvert valg gør for netop den enhed (attributten `forklaring`/`info` i
+  `del_matrix`), og "Sådan virker det" (`hjaelp`) samler de fælles regler.
+
 ### Spare-presets som scener (0.1.0b9)
 En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
 scene-editor. `sparetilstand.taend_rum` tænder scenen i ét kald uden overgang (kun hvis en af dens lamper er slukket),

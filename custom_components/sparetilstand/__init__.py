@@ -140,8 +140,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         out: dict = {}
         for eng in _engines(hass):
             try:
+                guard = {k: call.data[k] for k in ("maaler", "under_watt", "hvile_min", "max_slukket_min", "taendt_min")
+                         if k in call.data}
                 out = {"del": await eng.add_device(call.data["entity_id"], call.data.get("navn"),
-                                                   call.data.get("vaerdi"), call.data.get("handlinger"))}
+                                                   call.data.get("vaerdi"), call.data.get("handlinger"), guard)}
             except ValueError as err:
                 raise ServiceValidationError(str(err)) from err
         return out
@@ -266,6 +268,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             }
         ),
     )
+    guard_fields = {
+        vol.Optional("maaler"): vol.Any(None, "", cv.entity_id),
+        vol.Optional("under_watt"): vol.Any(None, "", vol.Coerce(float)),
+        vol.Optional("hvile_min"): vol.Any(None, "", vol.Coerce(float)),
+        vol.Optional("max_slukket_min"): vol.Any(None, "", vol.Coerce(float)),
+        vol.Optional("taendt_min"): vol.Any(None, "", vol.Coerce(float)),
+    }
     hass.services.async_register(
         DOMAIN, "tilfoej_enhed", _add_device,
         schema=vol.Schema(
@@ -274,11 +283,22 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 vol.Optional("navn"): cv.string,
                 vol.Optional("vaerdi"): vol.Any(cv.string, vol.Coerce(float)),
                 vol.Optional("handlinger"): {vol.In(LEVELS): vol.In(list(ACTION_NAMES))},
+                **guard_fields,
             }
         ),
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(DOMAIN, "fjern_enhed", _remove_device, schema=vol.Schema({vol.Required("del"): cv.string}))
+
+    async def _edit_device(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            try:
+                await eng.edit_device(call.data["del"], {k: v for k, v in call.data.items() if k != "del"})
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    hass.services.async_register(DOMAIN, "ret_enhed", _edit_device,
+                                 schema=vol.Schema({vol.Required("del"): cv.string, **guard_fields}))
     updown = vol.In(["op", "ned"])
     for name, schema in (
         ("opret_kategori", {vol.Required("navn"): cv.string}),

@@ -909,6 +909,26 @@
         "handlinger": {
           "name": "Actions",
           "description": "Per level id an action, e.g. Fuld: sluk. Other levels: the device's own value."
+        },
+        "maaler": {
+          "name": "Meter",
+          "description": "A power sensor (or on/off sensor) that shows the device is in use. Empty: no meter."
+        },
+        "under_watt": {
+          "name": "Under (W)",
+          "description": "Not in use when the meter is under this."
+        },
+        "hvile_min": {
+          "name": "Quiet for (min)",
+          "description": "How long it must be under the limit before it counts as not in use (washing machines pause during a program)."
+        },
+        "max_slukket_min": {
+          "name": "Off at most (min)",
+          "description": "Switched on again after this long, then off again (fridge, freezer). 0 = no limit."
+        },
+        "taendt_min": {
+          "name": "On for (min)",
+          "description": "How long it is on between two off-times (with Off at most)."
         }
       }
     },
@@ -1061,6 +1081,36 @@
         "kategori": {
           "name": "Category",
           "description": "Move it to this category first."
+        }
+      }
+    },
+    "ret_enhed": {
+      "name": "Change a device",
+      "description": "The in-use meter, its limit and quiet time, and 'off at most' of an own device.",
+      "fields": {
+        "del": {
+          "name": "Device",
+          "description": "The row id (custom_…)."
+        },
+        "maaler": {
+          "name": "Meter",
+          "description": "A power sensor (or on/off sensor) that shows the device is in use. Empty: no meter."
+        },
+        "under_watt": {
+          "name": "Under (W)",
+          "description": "Not in use when the meter is under this."
+        },
+        "hvile_min": {
+          "name": "Quiet for (min)",
+          "description": "How long it must be under the limit before it counts as not in use (washing machines pause during a program)."
+        },
+        "max_slukket_min": {
+          "name": "Off at most (min)",
+          "description": "Switched on again after this long, then off again (fridge, freezer). 0 = no limit."
+        },
+        "taendt_min": {
+          "name": "On for (min)",
+          "description": "How long it is on between two off-times (with Off at most)."
         }
       }
     }

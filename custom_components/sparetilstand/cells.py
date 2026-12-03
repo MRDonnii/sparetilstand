@@ -79,6 +79,7 @@ from .const import (
     PART_VENT,
     VENT_LOWEST,
 )
+from .help import general_help, row_help
 from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, custom_value_error
 
 _LOGGER = logging.getLogger(__name__)
@@ -350,16 +351,27 @@ class CellsMixin:
                    "egne": [x for x in lv if self.own_cell(r["id"], x) is not None]}
             if ACT_CONFIRM in r["handlinger"]:
                 row["advarsel"] = self.adv_row_info(r["id"])  # 0.1.0b11
+            try:  # 0.1.0b15: what each choice does for this device, and its meter
+                h = row_help(self, row)
+                row["forklaring"], row["info"] = h["handlinger"], h["info"]
+            except Exception:  # noqa: BLE001 - never lose the table for a text
+                _LOGGER.debug("Sparetilstand: help text failed for %s", r["id"], exc_info=True)
+            if r["id"].startswith("custom_"):
+                cp = next((p for p in self.custom_parts() if p.key == r["id"]), None)
+                if cp is not None:
+                    row["vagt"] = {"maaler": cp.cfg.get("busy_entity") or "", "under_watt": cp.cfg.get("busy_above"),
+                                   "hvile_min": round(cp.rest_s() / 60, 1), "max_slukket_min": cp.cfg.get("max_off_min"),
+                                   "taendt_min": cp.cfg.get("on_min"), "forslag_maaler": self.power_entity(cp.entity) or ""}
             rows.append(row)
         return {"niveauer": [{"id": x, "navn": names[x], "farve": colours[x]} for x in lv], "raekker": rows,
-                "kategorier": cats,
+                "kategorier": cats, "hjaelp": general_help(self),
                 "handling_navne": dict(ACTION_NAMES), "auto_lys_niveau": self.auto_light_level(),
                 "advarsel_stille": self.adv_quiet(),
                 "kan_tilfoejes": {"domains": list(CUSTOM_DOMAINS), "forbudte": sorted(FORBIDDEN_DOMAINS)}}
 
     # ------------------------------------------------------------------ adding/removing devices (0.1.0b10)
     async def add_device(self, entity_id: str, name: str | None = None, value: Any = None,
-                         actions: dict[str, str] | None = None) -> str:
+                         actions: dict[str, str] | None = None, guard: dict[str, Any] | None = None) -> str:
         """Add an entity as an own part (in the options; the entry reloads, the saved state is kept). Safety
         defaults from the entity: a switch/light/fan with a power sensor waits while in use (power at or over the
         standby limit, like the plugs); helpers, automations and Adaptive Lighting switches use no power.
@@ -398,6 +410,8 @@ class CellsMixin:
             if p:
                 cfg["busy_entity"] = p
                 cfg["busy_above"] = self.number("standby_watt")
+        if guard:
+            cfg = apply_guard(self.hass, cfg, guard)
         key = f"custom_{cfg['id']}"
         acts = custom_actions(dom)
         col: dict[str, str] = {}
@@ -411,6 +425,20 @@ class CellsMixin:
         await self._update_options({CONF_CUSTOM_PARTS: parts})
         self.log(f"Enhed tilføjet: {entity_id}")
         return key
+
+    async def edit_device(self, row_id: str, guard: dict[str, Any]) -> None:
+        """0.1.0b15: the "in use" meter, its limit and rest time, and "off at most" of an own part (from the card)."""
+        cid = row_id[len("custom_"):] if row_id.startswith("custom_") else None
+        parts = [dict(c) for c in self.options.get(CONF_CUSTOM_PARTS) or []]
+        hit = next((c for c in parts if cid is not None and str(c.get("id")) == cid), None)
+        if hit is None:
+            raise ValueError(f"{row_id} er ikke en egen enhed")
+        new = apply_guard(self.hass, hit, guard)
+        if new == hit:
+            return
+        parts = [new if c is hit else c for c in parts]
+        await self._update_options({CONF_CUSTOM_PARTS: parts})
+        self.log(f"Enhed rettet: {row_id}")
 
     def known_entities(self) -> set[str]:
         o = self.options
@@ -508,3 +536,52 @@ def custom_actions(domain: str) -> list[str]:
         acts.append(ACT_ON)
     acts.append(ACT_VALUE)
     return acts
+
+
+GUARD_KEYS = {"maaler": "busy_entity", "under_watt": "busy_above", "hvile_min": "busy_rest_min",
+              "max_slukket_min": "max_off_min", "taendt_min": "on_min"}
+
+
+def apply_guard(hass: Any, cfg: dict[str, Any], guard: dict[str, Any]) -> dict[str, Any]:
+    """0.1.0b15: set the in-use guard / "off at most" from the service fields (maaler "" removes the meter).
+    Raises ValueError for a meter that does not exist."""
+    out = dict(cfg)
+    for k, ck in GUARD_KEYS.items():
+        if k not in guard:
+            continue
+        v = guard[k]
+        if k == "maaler":
+            if not v:
+                for x in ("busy_entity", "busy_above", "busy_states", "busy_rest_min"):
+                    out.pop(x, None)
+                continue
+            if hass.states.get(v) is None:
+                raise ValueError(f"{v} findes ikke")
+            out["busy_entity"] = v
+            out.pop("no_power", None)
+            continue
+        if v in (None, ""):
+            out.pop(ck, None)
+            continue
+        try:
+            n = float(v)
+        except (TypeError, ValueError) as err:
+            raise ValueError(f"{v} er ikke et tal") from err
+        if n < 0:
+            raise ValueError("Tallet må ikke være negativt")
+        if k == "max_slukket_min" and n == 0:
+            out.pop(ck, None)
+            continue
+        out[ck] = n
+    if out.get("busy_entity") and out.get("busy_above") is None and not out.get("busy_states"):
+        st = hass.states.get(out["busy_entity"])
+        try:
+            float(st.state) if st else None
+            numeric = st is not None
+        except (TypeError, ValueError):
+            numeric = False
+        if numeric:
+            out["busy_above"] = 5.0
+        else:
+            out["busy_states"] = ["on"]
+    return out
