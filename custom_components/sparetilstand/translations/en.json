@@ -575,6 +575,9 @@
       },
       "startbesked": {
         "name": "Message when the plan starts (with pause)"
+      },
+      "maanedsrapport": {
+        "name": "Month report on the 1st"
       }
     },
     "select": {
@@ -707,6 +710,12 @@
       },
       "sparet_egne_kwh": {
         "name": "Saved on own parts (kWh)"
+      },
+      "logbog": {
+        "name": "Log book"
+      },
+      "maanedsrapport": {
+        "name": "Saved this month"
       }
     },
     "binary_sensor": {
@@ -1212,6 +1221,34 @@
     "start_til_billig": {
       "name": "Start until power is cheap",
       "description": "Switches Sparetilstand on now; it switches itself off when the price is under the limit and no plan period runs. Switching off by hand ends it."
+    },
+    "logbog": {
+      "name": "Log book",
+      "description": "What Sparetilstand did in the last 7 days, newest first (who and why).",
+      "fields": {
+        "entity_id": {
+          "name": "Device",
+          "description": "Only lines for this device."
+        },
+        "slags": {
+          "name": "Kind",
+          "description": "Only this kind (slukket, taendt, skruet_ned, sat_tilbage, overstyret, spurgt, svaret, til, fra, pause, fortsat)."
+        },
+        "antal": {
+          "name": "Number",
+          "description": "At most this many lines."
+        }
+      }
+    },
+    "maanedsrapport": {
+      "name": "Month report",
+      "description": "Saved this month and the months before (optionally send the last finished month).",
+      "fields": {
+        "send": {
+          "name": "Send",
+          "description": "Send the report now."
+        }
+      }
     }
   },
   "selector": {

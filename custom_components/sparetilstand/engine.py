@@ -134,6 +134,8 @@ from .extras import ExtrasMixin, default_est, is_self_use
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text, orig_sweep
 from .lightguard import LightGuard
 from .verify import Verifier
+from .logbook import Logbook
+from .report import MonthReport
 from .warn import WarnMixin
 
 _LOGGER = logging.getLogger(__name__)
@@ -203,6 +205,10 @@ def default_data() -> dict[str, Any]:
         "start_msg_for": 0,
         # 0.1.0b21: "Start nu – til strømmen er billig" (on by hand, off by itself when the price is under the limit)
         "until_cheap": False,
+        # 0.1.0b23: the log book (last 7 days), the month report (open totals, finished months) and its message (on)
+        "logbog": [],
+        "maaned": {},
+        "month_report": True,
     }
 
 
@@ -265,6 +271,8 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         self._debouncer: Debouncer | None = None
         self.light_guard = LightGuard(self)
         self.verify = Verifier(self)  # 0.1.0b20: read back after every call, end report
+        self.logbook = Logbook(self)  # 0.1.0b23: who did what and why, last 7 days
+        self.month = MonthReport(self)  # 0.1.0b23: saved per month + the message on the 1st
         self._back_task: asyncio.Task | None = None  # 0.1.0b20: the run task while a part is put back
         self._haste = False  # 0.1.0b20: put back at once (no waiting for the cheapest hour) – after a long downtime
         self.down_s = 0.0  # 0.1.0b20: how long HA was down before this start (from the last heartbeat)
@@ -292,6 +300,7 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     def save(self) -> None:
         if self._stopping:
             return  # 0.1.0b13: after unload the new engine owns the store (no stale writes after a reload)
+        self.logbook.check_main()  # 0.1.0b23: a line when Sparetilstand was switched on/off or paused
         self.store.async_delay_save(lambda: self.data, 1)
 
     def task(self, coro: Any, name: str = "sparetilstand") -> None:
@@ -350,6 +359,7 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
                     self.count_savings()
                 except Exception:  # noqa: BLE001
                     _LOGGER.exception("Sparetilstand: savings count failed")
+                self.month.tick()  # 0.1.0b23: closes a finished month, sends the report on the 1st
                 # Once an hour, and soon after a meter shows up (after a restart some load late).
                 key = json.dumps({r: v["ids"] for r, v in self.row_sources().items()}, sort_keys=True)
                 age = time.time() - self._base_t
@@ -574,6 +584,8 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         except Exception as err:  # noqa: BLE001 - one failing device must not stop the rest
             _LOGGER.warning("Sparetilstand: %s.%s failed: %s", domain, service, err)
             return False
+        self.logbook.on_call(domain, service, data, back if back is not None else (
+            self._back_task is not None and asyncio.current_task() is self._back_task))  # 0.1.0b23
         if check:
             try:
                 is_back = back if back is not None else (
@@ -957,7 +969,7 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         elif key == "when" and value in WHEN_OPTIONS:
             d["when"] = value
         elif key in ("auto", "varsel", "profiles_on", "report", "away_full", "machines_on", "preheat_on", "check_on",
-                     "end_report", "start_msg"):
+                     "end_report", "start_msg", "month_report"):
             d[key] = bool(value)
         elif key == "dry_run":
             await self.set_dry_run(bool(value))
@@ -1517,6 +1529,7 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         ov[e] = {"t": time.time(), "person": bool(ctx.user_id)}
         self.data["overstyret"] = ov
         self.log(f"{e} er tændt {'i hånden' if ctx.user_id else 'udefra'} – den slukkes ikke igen i denne periode")
+        self.logbook.on_override(e, ctx)  # 0.1.0b23
         self.save()
         self.request_run("override")
 

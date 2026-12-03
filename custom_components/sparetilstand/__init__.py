@@ -49,12 +49,14 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async def _start(call: ServiceCall) -> None:
         for eng in _engines(hass):
+            eng.logbook.set_actor(call.context)  # 0.1.0b23
             if call.data.get("level"):
                 await eng.set_option("level", call.data["level"])
             await eng.set_on(True)
 
     async def _stop(call: ServiceCall) -> None:
         for eng in _engines(hass):
+            eng.logbook.set_actor(call.context)  # 0.1.0b23
             await eng.set_on(False)
 
     async def _recompute(call: ServiceCall) -> None:
@@ -325,6 +327,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             return {"pause_til": None}
         out = None
         for eng in _engines(hass):
+            eng.logbook.set_actor(call.context)
             try:
                 out = await eng.pause(hours, rest, by="tjeneste")
             except ValueError as err:
@@ -333,7 +336,34 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     async def _resume(call: ServiceCall) -> None:
         for eng in _engines(hass):
+            eng.logbook.set_actor(call.context)
             await eng.resume("tjeneste")
+
+    # 0.1.0b23: the log book (every line of one device for the card's filter) and the month report
+    async def _logbook(call: ServiceCall) -> ServiceResponse:
+        out: list = []
+        for eng in _engines(hass):
+            out = eng.logbook.query(call.data.get("entity_id"), call.data.get("slags"), call.data.get("antal"))
+        return {"poster": out}
+
+    async def _month(call: ServiceCall) -> ServiceResponse:
+        out: dict = {}
+        for eng in _engines(hass):
+            out = eng.month.view()
+            if call.data.get("send"):
+                await eng.month.send()
+        return out
+
+    hass.services.async_register(
+        DOMAIN, "logbog", _logbook,
+        schema=vol.Schema({vol.Optional("entity_id"): cv.string, vol.Optional("slags"): cv.string,
+                           vol.Optional("antal"): vol.All(vol.Coerce(int), vol.Range(min=1, max=5000))}),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN, "maanedsrapport", _month, schema=vol.Schema({vol.Optional("send", default=False): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
 
     async def _skip(call: ServiceCall) -> None:
         for eng in _engines(hass):

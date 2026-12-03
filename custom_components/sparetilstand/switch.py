@@ -16,7 +16,7 @@ ICONS = {
     "lysprofiler": "mdi:lightbulb-group-outline", "dagsrapport": "mdi:message-text-clock-outline",
     "tomt_hus_fuld": "mdi:home-export-outline", "maskineforslag": "mdi:dishwasher", "forvarmning": "mdi:radiator",
     "tjek": "mdi:check-decagram-outline", "slutrapport": "mdi:clipboard-check-outline",
-    "startbesked": "mdi:message-badge-outline",
+    "startbesked": "mdi:message-badge-outline", "maanedsrapport": "mdi:calendar-month-outline",
 }
 KEYS = {
     "main": "on", "auto": "auto", "varsel": "varsel", "provekorsel": "dry_run",
@@ -27,6 +27,8 @@ KEYS = {
     "tjek": "check_on", "slutrapport": "end_report",
     # 0.1.0b21 – a message when the plan starts, with pause buttons (on)
     "startbesked": "start_msg",
+    # 0.1.0b23 – the month report as a phone message on the 1st (on)
+    "maanedsrapport": "month_report",
 }
 
 
@@ -61,6 +63,7 @@ class SpareSwitch(SpareEntity, SwitchEntity):
 
     async def _set(self, on: bool) -> None:
         if self._key == "main":
+            self.engine.logbook.set_actor(self._context)  # 0.1.0b23: name the person in the log book
             await self.engine.set_on(on)
         else:
             await self.engine.set_option(KEYS[self._key], on)
