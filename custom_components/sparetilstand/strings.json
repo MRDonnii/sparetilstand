@@ -726,6 +726,16 @@
         }
       }
     },
+    "gem_rum_preset": {
+      "name": "Save the lights that are on as the room's preset",
+      "description": "Save the lamps that are on in the room right now, with their brightness and colour temperature, as the room's light profile.",
+      "fields": {
+        "area_id": {
+          "name": "Room",
+          "description": "The room."
+        }
+      }
+    },
     "foreslaa_lysprofiler": {
       "name": "Suggest light profiles",
       "description": "Suggest a profile per room from its lamps.",

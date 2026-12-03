@@ -726,6 +726,16 @@
         }
       }
     },
+    "gem_rum_preset": {
+      "name": "Gem det lys der er tændt nu",
+      "description": "Gem de lamper, der er tændt i rummet lige nu, med deres lysstyrke og farvetemperatur som rummets lysprofil.",
+      "fields": {
+        "area_id": {
+          "name": "Rum",
+          "description": "Rummet."
+        }
+      }
+    },
     "foreslaa_lysprofiler": {
       "name": "Foreslå lysprofiler",
       "description": "Foreslå en profil pr. rum ud fra rummets lamper.",
