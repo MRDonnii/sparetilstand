@@ -383,6 +383,54 @@ def _end_post(acc: dict[str, Any], now: float) -> dict[str, Any]:
     return {"post": True, "start": p["start"], "ts": now}
 
 
+def prepend_session(acc: dict[str, Any], day: str, start: float, end: float, vals: dict[str, float],
+                    reading: float | None, now: float, kind: str = KIND_PLAIN) -> None:
+    """0.1.0b21: put a worked-out part [start, end) in front of today's open session, or open the session with it
+    (end = now then). vals holds baseline/measured kWh and kr ("b", "a", "bk", "ak") for that time, counted like
+    tick() would have. From here tick() goes on as usual; the session's start moves back, so those hours are also
+    left out of later baselines. The added amounts are kept in "bf" so they can be taken out again (undo_backfill)."""
+    if acc.get("day") != day and not acc.get("s"):
+        acc["day"] = day
+        acc["d_kwh"] = 0.0
+        acc["d_kr"] = 0.0
+    acc["k"] = kind
+    add = {k: round(float(vals.get(k) or 0.0), 6) for k in ("b", "a", "bk", "ak")}
+    sess = acc.get("s")
+    if sess is None:
+        sess = acc["s"] = _new_session(reading, now)
+    for k, v in add.items():
+        sess[k] = sess.get(k, 0.0) + v
+    sess["bf"] = {**add, "start": round(start), "end": round(end), "old_start": sess.get("start", end)}
+    sess["start"] = start
+
+
+def add_closed(acc: dict[str, Any], day: str, vals: dict[str, float]) -> tuple[float, float]:
+    """0.1.0b21: count a worked-out part of today as a finished session (baseline minus measured, never below 0)."""
+    if acc.get("day") != day and not acc.get("s"):
+        acc["day"] = day
+        acc["d_kwh"] = 0.0
+        acc["d_kr"] = 0.0
+    kwh = max(float(vals["b"]) - float(vals["a"]), 0.0)
+    kr = max(float(vals["bk"]) - float(vals["ak"]), 0.0)
+    _add(acc, kwh, kr, acc.get("day") == day)
+    return kwh, kr
+
+
+def remove_closed(acc: dict[str, Any], kwh: float, kr: float) -> None:
+    for k, v in (("d_kwh", kwh), ("d_kr", kr), ("t_kwh", kwh), ("t_kr", kr)):
+        acc[k] = round(max(float(acc.get(k, 0.0)) - v, 0.0), 5)
+
+
+def undo_backfill(sess: dict[str, Any]) -> None:
+    """Take a worked-out part out of a session again (before it is worked out once more)."""
+    bf = sess.pop("bf", None)
+    if not bf:
+        return
+    for k in ("b", "a", "bk", "ak"):
+        sess[k] = max(sess.get(k, 0.0) - float(bf.get(k) or 0.0), 0.0)
+    sess["start"] = bf.get("old_start", sess.get("start"))
+
+
 def today(acc: dict[str, Any] | None, day: str) -> tuple[float, float]:
     if not acc:
         return 0.0, 0.0

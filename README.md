@@ -506,6 +506,17 @@ af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvo
     spares, mod det sædvanlige i de samme timer – vises ved siden af summen af delene, erstatter den ikke.
   - Arten kan rettes pr. række med `data["spartype"]`/option `savings_kinds` (`spar`, `indhent`, `udskudt`).
 - Lys: ud fra en måler for alt lys (fx "Lys Total"); er det Powercalc, står der, at det er regnet ud fra lampernes styrke.
+- **Nye Powercalc-målere (0.1.0b21):** en Powercalc-måler, der lige er lavet, har ingen historik, så der var intet
+  sædvanligt forbrug og ingen besparelse. Nu regnes det baglæns ud fra lampernes/skærmens egen historik (tændt/slukket
+  og lysstyrke) med samme regel som Powercalc-måleren (tilstandene *fixed* og *linear*, med standby, kalibrering og
+  gange-faktor): det sædvanlige forbrug for de timer, måleren ikke har statistik for endnu, og den del af dagens
+  spare-periode, der gik, før besparelsen kunne tælles (før målerens første aflæsning regnes ud fra historikken,
+  derefter bruges måleren). I en Powercalc-gruppe behandles hver lampe for sig: en gammel lampe med egen statistik
+  beholder den, kun de nye regnes ud. Målerens egen statistik bruges, så snart den findes, og efter 14 dage regnes
+  intet længere baglæns. Andre Powercalc-tilstande (bibliotekets profiler/LUT, skabeloner, playbooks) regnes ikke ud –
+  den række venter på sin egen historik som før. Rækken viser fx "beregnet ud fra lampernes historik" (attributterne
+  `beregnet` og `beregnet_ud_fra` pr. række). Det sker af sig selv ved start og hver time;
+  `sparetilstand.genberegn_besparelse` regner det hele igen (uden at tælle noget to gange).
 - `sensor.sparetilstand_sparet_i_dag`/`_i_alt` er summen af delene. Attributten `besparelse` på `sensor.sparetilstand_dele`
   har `linjer` (korte tekster til kortet), `forklaring`, `ikke_maalt`, `trukket_fra_kr`, `flyttet_kr`, `hovedmaaler`.
   Pr. del findes `sensor.sparetilstand_sparet_<del>_kr`/`_kwh` til HA's statistik-grafer.
@@ -726,6 +737,15 @@ Screen: add `binary_sensor.sparetilstand_skaerm_blokeret` is `off` to the automa
 *Dim*, lights an automation or scene switched on in the chosen areas are capped at the dim percentage. Light profiles
 per room (Lights → Light per room) use the service `sparetilstand.taend_rum` – see the Danish example above. Both
 sensors are off in dry run.
+
+### Savings with new Powercalc meters (0.1.0b21)
+A Powercalc sensor created today has no history, so its row had no usual use and no saving. The usual use (for the
+hours before the meter's own statistics) and the part of today's period before the saving could be counted are now
+worked out backwards from the source entity's recorder history (on/off and brightness) with the sensor's own rule
+(modes *fixed* and *linear*, standby, calibrate, multiply factor). In a Powercalc group each member is handled on its
+own; members with their own statistics keep them. Other modes (library/LUT, templates, playbooks) are left alone. The
+row shows "beregnet ud fra lampernes historik" (`beregnet`, `beregnet_ud_fra`). It runs at start and every hour;
+`sparetilstand.genberegn_besparelse` works it out again without counting anything twice.
 
 ### FAQ
 - **HA restarts during a period?** Nothing is lost; the period continues and everything is restored on time.
