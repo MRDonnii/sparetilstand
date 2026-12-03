@@ -136,7 +136,8 @@
           "dim_exclude": "Lys der aldrig dæmpes",
           "dim_exclude_pattern": "Dæmp aldrig lys, hvis id passer med",
           "light_automations": "Automationer der slås fra, mens lyset er slukket",
-          "manual_automations": "Automationer der er en persons kontakt"
+          "manual_automations": "Automationer der er en persons kontakt",
+          "outdoor_light_areas": "Udelys-områder"
         },
         "data_description": {
           "light_ambient": "Fx en kontakt til stemningslys. Tændes igen bagefter, hvis den var tændt.",
@@ -144,7 +145,8 @@
           "dim_exclude": "Fx udendørslys eller natlys.",
           "dim_exclude_pattern": "Valgfri. Et tekstmønster (regulært udtryk), fx 'udendors|nat'.",
           "light_automations": "Valgfri – betingelsen ovenfor er som regel bedre. De slås til igen bagefter.",
-          "manual_automations": "Fx en vægkontakt, som en automation styrer. Det, de tænder, regnes som tændt i hånden og dæmpes aldrig."
+          "manual_automations": "Fx en vægkontakt, som en automation styrer. Det, de tænder, regnes som tændt i hånden og dæmpes aldrig.",
+          "outdoor_light_areas": "Vises som egne rækker i niveautabellen (Normalt / Kun ved bevægelse / Slukket). Sparetilstand tænder og slukker dem ikke selv: dine egne automationer læser attributten udelys_tilstand."
         }
       },
       "decor": {

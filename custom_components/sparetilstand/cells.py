@@ -10,6 +10,9 @@ Rows (stable ids):
   varme:<climate id>  one heat pump
   ventilation         ror_ikke / trin_ned / laveste (on/off stored in the grouped table, key "e")
   stik:<entity id>    one standby plug (listed, printer or with the label)
+  udelys:<key>        outdoor light (indkorsel/terrasse, when enabled): normalt / bevaegelse (default) / slukket.
+                      Not switched here: the user's automations read udelys_tilstand. Follows the active level,
+                      also in Automatisk (unlike room light).
   custom_<id>         one own part: ror_ikke / sluk / taend / vaerdi (the part's own value)
 
 Storage: data["cells"] = {row id: {level id: action}}, only the cells the user set. Precedence: a stored cell wins;
@@ -35,6 +38,7 @@ from .const import (
     ACT_DIM,
     ACT_LEAVE,
     ACT_LOWEST,
+    ACT_MOTION,
     ACT_NORMAL,
     ACT_OFF,
     ACT_ON,
@@ -47,6 +51,7 @@ from .const import (
     CONF_DECOR_ENTITIES,
     CONF_DIM_AREAS,
     CONF_HEAT_PUMPS,
+    CONF_OUTDOOR_AREAS,
     CONF_PLUGS,
     CONF_PRINTER_PLUGS,
     CONF_SCREEN_ENTITIES,
@@ -61,6 +66,7 @@ from .const import (
     LIGHT_DIM,
     LIGHT_NORMAL,
     LIGHT_OFF,
+    OUTDOOR_AREAS,
     PART_DECOR,
     PART_EXHAUST,
     PART_HEAT,
@@ -120,6 +126,11 @@ class CellsMixin:
             area = reg.async_get_area(a)
             out.append({"id": f"rum:{a}", "navn": area.name if area else a, "ikon": "mdi:home-lightbulb-outline",
                         "gruppe": "rum", "dele_id": "lys", "handlinger": acts, "kan_fjernes": False})
+        for key in self.outdoor_areas():
+            navn, ikon = OUTDOOR_AREAS[key]
+            out.append({"id": f"udelys:{key}", "navn": navn, "ikon": ikon, "gruppe": "udelys", "dele_id": "lys",
+                        "handlinger": [ACT_NORMAL, ACT_MOTION, ACT_BLOCK], "navne": {ACT_BLOCK: "Slukket"},
+                        "kan_fjernes": False})
         if self.parts[PART_DECOR].configured():
             ents = list(o.get(CONF_DECOR_ENTITIES) or [])
             if ents:
@@ -182,6 +193,8 @@ class CellsMixin:
             if light is None:
                 light = self.data["light"] if self._auto() or level == self.data.get("level") else row.get("l")
             return self._room_action(row_id[4:], level, light or LIGHT_NORMAL)
+        if row_id.startswith("udelys:"):
+            return ACT_MOTION  # as every day before 0.1.0b10
         if row_id == "pynt" or row_id.startswith("pynt:"):
             return ACT_OFF if row.get("p") else ACT_LEAVE
         if row_id == "skaerm" or row_id.startswith("skaerm:"):
@@ -250,6 +263,16 @@ class CellsMixin:
                 out[k[4:]] = v[lvl]
         return out
 
+    def outdoor_areas(self) -> list[str]:
+        return [k for k in OUTDOOR_AREAS if k in (self.options.get(CONF_OUTDOOR_AREAS) or [])]
+
+    def outdoor_modes(self) -> dict[str, str]:
+        """{key: mode} for the enabled outdoor areas: the cell of the active level (also in Automatisk) while
+        Sparetilstand is on for real; "normalt" when it is off or in dry run."""
+        live = bool(self.data.get("on")) and not self.dry_run
+        lvl = self.data.get("active_level")
+        return {k: self.cell(f"udelys:{k}", lvl) if live else ACT_NORMAL for k in self.outdoor_areas()}
+
     def blocked_rooms(self) -> list[str]:
         """Rooms whose light must not turn on by itself now."""
         if not self.data.get("on"):
@@ -303,7 +326,8 @@ class CellsMixin:
         colours = self.level_colours()
         rows = []
         for r in self.cell_rows():
-            rows.append({**r, "handlinger": [{"id": a, "navn": ACTION_NAMES[a]} for a in r["handlinger"]],
+            own_names = r.pop("navne", {})
+            rows.append({**r, "handlinger": [{"id": a, "navn": own_names.get(a, ACTION_NAMES[a])} for a in r["handlinger"]],
                          "celler": {x: self.cell(r["id"], x) for x in lv},
                          "egne": [x for x in lv if self.own_cell(r["id"], x) is not None]})
         return {"niveauer": [{"id": x, "navn": names[x], "farve": colours[x]} for x in lv], "raekker": rows,
