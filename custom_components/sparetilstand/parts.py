@@ -133,6 +133,10 @@ class Part:
     def entities(self) -> list[str]:
         return []
 
+    async def release(self, ctx: dict[str, Any], saved: dict[str, Any], entity: str) -> dict[str, Any]:
+        """0.1.0b10: put one entity of this group back now (it is removed from the list); the rest stays saving."""
+        return saved
+
     def sel(self, ctx: dict[str, Any]) -> set[str] | None:
         """0.1.0b10: the entities of this group to switch off at this level (None: all, as before)."""
         v = (ctx.get("sel") or {}).get(self.key)
@@ -215,7 +219,8 @@ class ScreenPart(Part):
         return any(self.state(e) == STATE_ON for e in self.opts.get(CONF_SCREEN_BUSY, []))
 
     async def apply(self, ctx):
-        scr = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, [])}
+        sel = self.sel(ctx)
+        scr = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, []) if sel is None or e in sel}
         aut = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_AUTOMATIONS, [])}
         await self._off([e for e, s in aut.items() if s == STATE_ON])
         if not self._busy() and (self._always() or self._present() is not True):
@@ -223,16 +228,38 @@ class ScreenPart(Part):
         return {"s": scr, "aut": aut}
 
     async def keep(self, ctx, saved):
+        sel = self.sel(ctx)
+        if sel is not None:
+            # 0.1.0b10 (only with own cells): screens added to/left out of this level.
+            scr = dict(saved.get("s", {}))
+            for e in [x for x in scr if x not in sel]:
+                saved = await self.release(ctx, saved, e)
+            scr = dict(saved.get("s", {}))
+            new = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, []) if e in sel and e not in scr}
+            if new:
+                if not self._busy() and (self._always() or self._present() is not True):
+                    await self._off([e for e, s in new.items() if s == STATE_ON])
+                saved = dict(saved, s={**scr, **new})
         # "always": a screen someone woke (touch) goes off again after a short while.
         if not self._always() or self._busy():
             return saved
         now = time.time()
         idle = []
         for e in self.opts.get(CONF_SCREEN_ENTITIES, []):
+            if sel is not None and e not in sel:
+                continue
             st = self.hass.states.get(e)
             if st is not None and st.state == STATE_ON and now - st.last_changed.timestamp() >= SCREEN_IDLE_S:
                 idle.append(e)
         await self._off(idle)
+        return saved
+
+    async def release(self, ctx, saved, entity):
+        scr = dict(saved.get("s", {}))
+        if entity in scr:
+            if scr.pop(entity) == STATE_ON and self._present() is not False and self.state(entity) != STATE_ON:
+                await self._on([entity])
+            saved = dict(saved, s=scr)
         return saved
 
     async def restore(self, ctx, saved):
@@ -262,6 +289,14 @@ class DecorPart(Part):
         await self._off([e for e, s in ctl.items() if s == STATE_ON])
         await self._off([e for e, s in ent.items() if s == STATE_ON])
         return {"ctl": ctl, "ent": ent, "w": round(w, 1)}
+
+    async def release(self, ctx, saved, entity):
+        ent = dict(saved.get("ent", {}))
+        if entity in ent:
+            if ent.pop(entity) == STATE_ON:
+                await self._on([entity])
+            saved = dict(saved, ent=ent)
+        return saved
 
     async def keep(self, ctx, saved):
         """0.1.0b10 (only with own cells): lights added to/left out of this level are switched off/put back."""
@@ -378,6 +413,8 @@ class HeatPart(Part):
             await self._switch_off(rows)
             return {k: v for k, v in saved.items() if k != "rs"}
         sel = self.sel(ctx)
+        if sel is None and saved.get("ud"):
+            sel = {r["id"] for r in rows}  # a unit removed from the list is still being put back: go on with it
         if sel is not None:
             saved = await self._keep_sel(ctx, saved, rows, sel)
             rows = self._rows(saved)
@@ -386,12 +423,18 @@ class HeatPart(Part):
             await self._off([r["sup"] for r in rows if r.get("sup") and r.get("q") == STATE_ON and self.state(r["sup"]) == STATE_ON])
         return saved
 
-    async def _keep_sel(self, ctx, saved, rows, sel: set[str]) -> dict[str, Any]:
+    async def release(self, ctx, saved, entity):
+        rows = self._rows(saved)
+        if entity not in {r["id"] for r in rows}:
+            return saved
+        return await self._keep_sel(ctx, saved, rows, {r["id"] for r in rows} - {entity}, add_new=False)
+
+    async def _keep_sel(self, ctx, saved, rows, sel: set[str], add_new: bool = True) -> dict[str, Any]:
         """0.1.0b10 (only with own cells): units added to this level are switched off; units left out are put
         back step by step (the same steps as at the end) while the others stay off."""
         new = dict(saved)
         have = {r["id"] for r in rows} | {r["id"] for r in (saved.get("ud") or {}).get("u", [])}
-        add, _w, _wd = self._snap([u for u in self.units() if u[HP_CLIMATE] in sel and u[HP_CLIMATE] not in have])
+        add, _w, _wd = self._snap([u for u in self.units() if add_new and u[HP_CLIMATE] in sel and u[HP_CLIMATE] not in have])
         if add:
             await self._switch_off(add)
             new["u"] = [*rows, *add]
@@ -770,6 +813,12 @@ class PlugsPart(Part):
             return dict(saved, off=saved.get("off", []) + a["off"], wait=a["wait"], wait_t=time.time(),
                         w=round((_f(saved.get("w"), 0.0) or 0.0) + a["w"], 1))
         return dict(saved, wait_t=time.time())
+
+    async def release(self, ctx, saved, entity):
+        if entity in saved.get("off", []):
+            await self._on([entity])
+        return dict(saved, off=[e for e in saved.get("off", []) if e != entity],
+                    wait=[x for x in saved.get("wait", []) if x.rstrip("*") != entity])
 
     async def restore(self, ctx, saved):
         await self._on(list(saved.get("off", [])))

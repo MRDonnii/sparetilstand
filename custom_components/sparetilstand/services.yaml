@@ -128,3 +128,28 @@ set_del_niveau:
       selector:
         select:
           options: ["ror_ikke", "sluk", "taend", "vaerdi", "trin_ned", "laveste", "normalt", "svagt", "preset", "slukket", "standard"]
+tilfoej_enhed:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: ["switch", "input_boolean", "automation", "light", "fan", "select", "input_select", "number", "input_number", "climate"]
+    navn:
+      selector:
+        text:
+    vaerdi:
+      example: "off"
+      selector:
+        text:
+    handlinger:
+      example: '{"Fuld": "sluk", "Let": "ror_ikke"}'
+      selector:
+        object:
+fjern_enhed:
+  fields:
+    del:
+      required: true
+      example: "custom_ab12cd34"
+      selector:
+        text:

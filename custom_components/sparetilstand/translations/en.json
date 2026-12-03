@@ -846,6 +846,38 @@
           "description": "ror_ikke, sluk, taend, vaerdi, trin_ned, laveste, normalt, svagt, preset or slukket; standard removes the cell's own choice."
         }
       }
+    },
+    "tilfoej_enhed": {
+      "name": "Add a device",
+      "description": "Add an entity to the level table as an own part.",
+      "fields": {
+        "entity_id": {
+          "name": "Device",
+          "description": "Switch, helper, automation, light, fan, select, number or thermostat."
+        },
+        "navn": {
+          "name": "Name",
+          "description": "Optional name on the card."
+        },
+        "vaerdi": {
+          "name": "Value",
+          "description": "The value while saving (e.g. off, a percent, an option, a number or a temperature). Default off."
+        },
+        "handlinger": {
+          "name": "Actions",
+          "description": "Per level id an action, e.g. Fuld: sluk. Other levels: the device's own value."
+        }
+      }
+    },
+    "fjern_enhed": {
+      "name": "Remove a device",
+      "description": "Remove a device from the level table. If it is saving now, it is put back first.",
+      "fields": {
+        "del": {
+          "name": "Part",
+          "description": "Row id from the attribute del_matrix (kan_fjernes must be true)."
+        }
+      }
     }
   },
   "selector": {
