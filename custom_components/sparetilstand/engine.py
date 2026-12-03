@@ -259,6 +259,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         self._level_now = False
         self._sel: dict[str, Any] = {}
         self._manual_ctx: dict[str, float] = {}
+        self._ambient_ctx: dict[str, float] = {}  # 0.1.0b24: contexts of ambient light automation runs
         self._own_ctx: dict[str, float] = {}  # 0.1.0b15: contexts of the integration's own service calls
         self._ov_watch: set[str] = set()
         self._unsubs: list[Any] = []
@@ -329,10 +330,16 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         hass = self.hass
 
         async def _go(_now: Any = None) -> None:
+            if self._stopping:
+                return
             self._started = True
             await self.async_run(reason="start", periodic=True)
             await self.async_refresh_baselines(force=True)
+            if self._stopping:
+                return  # 0.1.0b24: unloaded meanwhile – register nothing new (it would never be cancelled)
             await self.async_refresh_machines()
+            if self._stopping:
+                return
             self.task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
             # 0.1.0b15: the page is made or brought up to date at every start (where the options say).
             self.task(self._sync_page(), "sparetilstand_page")
@@ -352,7 +359,8 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                 # The price integration may have loaded after us: show the plan now, not only after the first run.
                 self.refresh_plan()
                 self.task(self.emergency_brake(), "sparetilstand_brake")  # 0.1.0b20: at once, not after a minute
-                self._unsubs.append(async_call_later(hass, 60, _go))
+                if not self._stopping:
+                    self._unsubs.append(async_call_later(hass, 60, _go))
 
             unsub_started = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started)
             self._unsubs.append(unsub_started)
@@ -748,7 +756,12 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             self._prices_live = True
             # A sensor that only lists the hours from now on: the earlier hours of the day come from the cache.
             first = real[0].s
-            real = P.merge_slots(real, [x for x in cache if x.e <= first and x.e > since])
+            last = real[-1].e
+            # 0.1.0b24: and real prices already received for after the live list (a tomorrow sensor that drops out
+            # for a while) are kept too, so a running period is not cut at midnight.
+            loc = dt_util.as_local(dt_util.utc_from_timestamp(last))
+            day_end = loc.hour == 0 and loc.minute == 0  # the live list ends at midnight: tomorrow's list is missing
+            real = P.merge_slots(real, [x for x in cache if (x.e <= first and x.e > since) or (day_end and x.s >= last)])
             keep = [[x.s, x.e, x.p] for x in real if x.e > since][:800]
             if keep != self.data.get("price_cache"):
                 self.data["price_cache"] = keep
@@ -1202,12 +1215,74 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
 
     async def _run(self, periodic: bool) -> None:
         d = self.data
-        self.pause_tick()  # 0.1.0b21: a pause that is over ends here (also after a restart)
-        self.away_tick()  # 0.1.0b22: when the house became empty (for "Når ingen er hjemme")
-        self.compute_plan()
-        self.compute_forecast()
-        self.compute_tomorrow()
+        # 0.1.0b24: nothing before the parts loop may stop it – an error in a nicety (the forecast, tomorrow's text,
+        # a pause/away tick) or even in the plan/level decision must never keep things from being put back.
+        for name, fn in (("pause", self.pause_tick), ("away", self.away_tick), ("plan", self.compute_plan),
+                         ("forecast", self.compute_forecast), ("tomorrow", self.compute_tomorrow)):
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Sparetilstand: %s step failed (the run goes on)", name)
         was_on = bool(d["on"])
+        try:
+            on, level, wanted = await self._decide(periodic, was_on)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: working out the level failed – keeping what is saved, putting back the rest")
+            on = bool(d["on"])
+            level = d.get("active_level") or self.levels()[0]
+            wanted = {k: on and k in d["saved"] and not (d["saved"][k] or {}).get("_restoring") for k in self.part_order()}
+            self._force = set()
+
+        # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
+        self._move_changed_custom()
+        ctx = self._ctx(periodic)
+        for key in self.part_order():
+            part = self.part(key)
+            saved = d["saved"].get(key)
+            if part is None:
+                if saved is not None:
+                    _LOGGER.warning("Sparetilstand: cannot put back %s (unknown part)", key)
+                    d["saved"].pop(key, None)
+                continue
+            want = wanted.get(key, False) and part.configured()
+            if saved is not None and self.dry_run and not saved.get("_dry"):
+                want = False  # a real change is never kept in dry run: it is put back (for real) first
+            try:
+                await self._step(key, part, saved, want, ctx)
+            except Exception:  # noqa: BLE001 - one part must never stop the others
+                _LOGGER.exception("Sparetilstand: part %s failed", key)
+            self.save()
+
+        if ctx.get("haste") and not d["on"]:
+            self._haste = False  # 0.1.0b24: the hasty put-back has run
+        # 5. Light profiles, dimming, pre-heating, day report, notification, repairs.
+        if d.get("al_manual"):
+            await self.release_unused_profiles()  # 0.1.0b21: per room, also when only the level changed
+        try:
+            self.al_note()
+            await self.al_guard()  # 0.1.0b21: Adaptive Lighting back as before, retried while Sparetilstand is off
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: Adaptive Lighting guard failed")
+        if on and (d["light"] == LIGHT_DIM or self.profile_rooms() or self.room_actions(level)):
+            await self._dim()
+        await self.handle_preheat()
+        if was_on and not d["on"]:
+            self.est()["report_due"] = True
+        await self._maybe_notify()
+        try:
+            await self.maybe_start_message()  # 0.1.0b21: "Sparetilstand er i gang" with pause buttons
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: start message failed")
+        try:
+            await self.verify.check_report()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: end report failed")
+        self._check_repairs()
+        self.save()
+
+    async def _decide(self, periodic: bool, was_on: bool) -> tuple[bool, str, dict[str, bool]]:
+        """Steps 1-3 of a run: plan control, the active level and which parts are wanted now."""
+        d = self.data
 
         # 1. Plan control (manual has priority: a manual off inside a period pauses the rest of it).
         active = self.plan_active()
@@ -1285,6 +1360,10 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         vent.mode_override = (vact == ACT_LOWEST) if self.cells().get("ventilation") else None
         wanted[PART_VENT] = on and vact != ACT_LEAVE and self.expensive_now()
         ov = self.overridden()
+        try:
+            ov -= self.profile_al_entities()  # 0.1.0b24: the profile wins over "switched on from outside"
+        except Exception:  # noqa: BLE001
+            pass
         for cp in self.custom_parts():
             act = self.cell(cp.key, level)
             cp.target = {ACT_OFF: "off", ACT_CONFIRM: "off", ACT_ON: "on"}.get(act)
@@ -1325,50 +1404,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                     cp.target = "off"
                     self._force.add(cp.entity)
 
-        # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
-        self._move_changed_custom()
-        ctx = self._ctx(periodic)
-        for key in self.part_order():
-            part = self.part(key)
-            saved = d["saved"].get(key)
-            if part is None:
-                if saved is not None:
-                    _LOGGER.warning("Sparetilstand: cannot put back %s (unknown part)", key)
-                    d["saved"].pop(key, None)
-                continue
-            want = wanted.get(key, False) and part.configured()
-            if saved is not None and self.dry_run and not saved.get("_dry"):
-                want = False  # a real change is never kept in dry run: it is put back (for real) first
-            try:
-                await self._step(key, part, saved, want, ctx)
-            except Exception:  # noqa: BLE001 - one part must never stop the others
-                _LOGGER.exception("Sparetilstand: part %s failed", key)
-            self.save()
-
-        # 5. Light profiles, dimming, pre-heating, day report, notification, repairs.
-        if d.get("al_manual"):
-            await self.release_unused_profiles()  # 0.1.0b21: per room, also when only the level changed
-        try:
-            self.al_note()
-            await self.al_guard()  # 0.1.0b21: Adaptive Lighting back as before, retried while Sparetilstand is off
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception("Sparetilstand: Adaptive Lighting guard failed")
-        if on and (d["light"] == LIGHT_DIM or self.profile_rooms() or self.room_actions(level)):
-            await self._dim()
-        await self.handle_preheat()
-        if was_on and not d["on"]:
-            self.est()["report_due"] = True
-        await self._maybe_notify()
-        try:
-            await self.maybe_start_message()  # 0.1.0b21: "Sparetilstand er i gang" with pause buttons
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception("Sparetilstand: start message failed")
-        try:
-            await self.verify.check_report()
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception("Sparetilstand: end report failed")
-        self._check_repairs()
-        self.save()
+        return on, level, wanted
 
     async def pre_save(self, key: str, saved: dict[str, Any]) -> None:
         """0.1.0b18: write what must be put back to disk BEFORE a part switches anything, so a crash or power cut in
@@ -1476,11 +1512,8 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                 if any(not v.get("_dry") for v in d["saved"].values()):
                     self.verify.start_report()
                 self.save()
-            self._haste = True
-            try:
-                await self.async_run(reason="nødbremse")
-            finally:
-                self._haste = False
+            self._haste = True  # 0.1.0b24: kept until a run with Sparetilstand off has put things back
+            await self.async_run(reason="nødbremse")
             return
         if not d.get("on"):
             return
@@ -1555,6 +1588,14 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         if ctx.id in self._own_ctx or (ctx.parent_id and ctx.parent_id in self._own_ctx):
             return  # Sparetilstand put it back itself
         e = event.data["entity_id"]
+        try:
+            pal = self.profile_al_entities()
+        except Exception:  # noqa: BLE001
+            pal = set()
+        if e in pal:
+            # 0.1.0b24: an Adaptive Lighting switch of a room whose light profile is in use: the profile wins (it stays
+            # held, nothing is forgotten), so it is never "switched on from outside" – no on/off ping-pong.
+            return
         if e in self.confirm_entities():
             self.request_run("override")  # 0.1.0b18: "Sluk med bekræft" asks again (warn.py) – no hand rule
             return
@@ -1569,6 +1610,17 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
     @callback
     def _on_automation(self, event: Event) -> None:
         """Remember the runs of the "manual" automations (wall switches in HA): their lights count as by hand."""
+        ent = str(event.data.get("entity_id") or "")
+        if ent.startswith("automation.sparetilstand_"):
+            now = time.time()
+            if len(self._spar_ctx) > 300:
+                self._spar_ctx = {k: t for k, t in self._spar_ctx.items() if now - t < 3600}
+            self._spar_ctx[event.context.id] = now  # 0.1.0b24: our own YAML helpers are not "someone else"
+        if "ambient" in ent:
+            now = time.time()
+            if len(self._ambient_ctx) > 300:
+                self._ambient_ctx = {k: t for k, t in self._ambient_ctx.items() if now - t < 3600}
+            self._ambient_ctx[event.context.id] = now  # 0.1.0b24: ambient lamps are never switched off by _dim
         if event.data.get("entity_id") not in (self.options.get(CONF_MANUAL_AUTOMATIONS) or []):
             return
         now = time.time()
@@ -1678,6 +1730,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         rooms = set(self.profile_rooms())
         prof = self.profiles()
         caps: dict[int, list[str]] = {}
+        bcaps: dict[int, list[str]] = {}  # 0.1.0b24: capped at the scene's own brightness for that lamp (0-255)
         off: list[str] = []
 
         def _auto(st: Any) -> bool:
@@ -1704,6 +1757,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                 rx = re.compile(pat) if pat else None
             except re.error:
                 rx = None
+            targets_by_room: dict[str, dict[str, dict[str, Any]]] = {}
             for e, area in self.lights_in_areas(rooms).items():
                 if e in exclude or (rx and rx.search(e)):
                     continue
@@ -1711,18 +1765,49 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                 if st is None or st.state != STATE_ON or not _auto(st):
                     continue
                 p = prof[area]
-                allowed = self._expand(p["lys"])
+                if area not in targets_by_room:
+                    targets_by_room[area] = self._scene_targets_for(area, p)
+                tg = targets_by_room[area]
+                allowed = self._expand(p["lys"]) | set(tg)
                 if e in allowed:
                     b = st.attributes.get("brightness")
-                    if isinstance(b, (int, float)) and b > round(p["pct"] * 255 / 100) + 3:
-                        caps.setdefault(int(p["pct"]), []).append(e)
+                    want = (tg.get(e) or {}).get("brightness")
+                    lamp = (p.get("lamper") or {}).get(e) or {}
+                    if isinstance(want, (int, float)) and want > 0:
+                        # 0.1.0b24: the scene's own level for this lamp (as the light guard uses), not the room's %
+                        if isinstance(b, (int, float)) and b > int(want) + 3:
+                            bcaps.setdefault(int(want), []).append(e)
+                    else:
+                        pct = int(lamp["pct"]) if isinstance(lamp.get("pct"), (int, float)) else int(p["pct"])
+                        if isinstance(b, (int, float)) and b > round(pct * 255 / 100) + 3:
+                            caps.setdefault(pct, []).append(e)
+                elif self.ambient_context(st.context):
+                    continue  # 0.1.0b24: an ambient lamp the ambient automation switched on (e.g. night light)
                 elif not isinstance(st.attributes.get("entity_id"), (list, tuple)) and not (self._expand([e]) & allowed):
                     off.append(e)  # a single lamp outside the profile (groups are never switched off)
         for pct, ids in caps.items():
             await self.call("light", "turn_on", {"entity_id": sorted(set(ids)), "brightness_pct": pct, "transition": 0},
                             check=False)
+        for bri, ids in bcaps.items():
+            await self.call("light", "turn_on", {"entity_id": sorted(set(ids)), "brightness": bri, "transition": 0},
+                            check=False)
         if off:
             await self.call("light", "turn_off", {"entity_id": sorted(set(off)), "transition": 1}, check=False)
+
+    def _scene_targets_for(self, area: str, p: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """0.1.0b24: the per-lamp targets of the room's preset scene ({} without a scene or targets)."""
+        try:
+            scene = self._room_scene(area, p)
+            return (self.light_guard.scene_targets(scene) or {}) if scene else {}
+        except Exception:  # noqa: BLE001 - a nicety: fall back to the profile's level
+            _LOGGER.debug("Sparetilstand: scene targets for %s failed", area, exc_info=True)
+            return {}
+
+    def ambient_context(self, ctx: Any) -> bool:
+        """0.1.0b24: the change came from an ambient light automation (an automation whose id has "ambient")."""
+        if ctx is None or not self._ambient_ctx:
+            return False
+        return ctx.id in self._ambient_ctx or (ctx.parent_id or "") in self._ambient_ctx
 
     def _room_lights_cache(self, rooms: set[str]) -> set[str]:
         return set(self.lights_in_areas(rooms)) if rooms else set()

@@ -233,10 +233,16 @@ class CellsMixin:
     def own_cell(self, row_id: str, level: str) -> str | None:
         """The stored action of a cell (None: worked out). Room rows in Automatisk use one column for every auto
         level (the auto light level), so the light does not change when the price moves the level."""
-        if row_id.startswith("rum:") and self._auto():
+        if self._auto() and (row_id.startswith("rum:") or self._auto_all_row(row_id)):
+            # 0.1.0b24: an own part marked "alle auto-niveauer" (e.g. an Adaptive Lighting switch) follows the same
+            # column as the rooms, so a stored cell on level 1 never puts it back while the rooms keep their preset.
             level = self.auto_light_level()
         v = (self.cells().get(row_id) or {}).get(level)
         return v if isinstance(v, str) else None
+
+    def _auto_all_row(self, row_id: str) -> bool:
+        cp = self.parts.get(row_id) if row_id.startswith("custom_") else None
+        return cp is not None and bool((getattr(cp, "cfg", None) or {}).get("auto_all"))
 
     def cell(self, row_id: str, level: str | None, light: str | None = None, base: bool = False) -> str:
         lvl = level if level in LEVELS else self.levels()[0]

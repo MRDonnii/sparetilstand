@@ -18,6 +18,7 @@ The last chosen program length and latest finish are kept per row (data["machine
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
@@ -134,6 +135,11 @@ class MachinesMixin:
         r = next((x for x in self._switch_rows() if x["id"] == row), None)
         if r is None:
             raise ValueError("Den række kan ikke startes senere (den skal have ét stik, der kan tændes og slukkes)")
+        old = self.machine_jobs().get(row)
+        if isinstance(old, dict) and old.get("status") == ST_RUN:
+            # 0.1.0b24: a second press while the program runs changes nothing (it must never cut the plug)
+            self.log(f"{old.get('navn') or row}: programmet kører allerede – intet ændret")
+            return self.machine_job_view(row, old)
         cfg = self.machine_cfg(row)
         minutes = float(minutes) if minutes else float(cfg["varighed_min"])
         if not MIN_MINUTES <= minutes <= MAX_MINUTES:
@@ -190,9 +196,11 @@ class MachinesMixin:
             if status == ST_NEW and now >= float(j["start"]) - 60:
                 j["status"] = status = ST_WAIT  # the cheapest time is now: no need to switch it off first
             elif status == ST_NEW:
+                real = not self.simulating
                 if await self.call("homeassistant", "turn_off", {"entity_id": ent}):
                     j["status"] = status = ST_WAIT
                     j["slukket_t"] = now
+                    j["real_off"] = real  # 0.1.0b24: switched off for real -> it is switched on for real
             if status == ST_WAIT:
                 if state == "off":
                     j["set_slukket"] = True
@@ -203,7 +211,7 @@ class MachinesMixin:
                     continue
                 self._machine_replan(j, now, tz)
                 if now >= float(j["start"]):
-                    if await self.call("homeassistant", "turn_on", {"entity_id": ent}):
+                    if await self._machine_on(j, ent):
                         j["status"] = ST_RUN
                         j["startet"] = now
                         late = now > float(j["start"]) + 600
@@ -213,6 +221,18 @@ class MachinesMixin:
                 jobs.pop(row, None)
                 self.log(f"{j['navn']}: programmet skulle være færdigt nu")
         self.save()
+
+    async def _machine_on(self, j: dict[str, Any], ent: str) -> bool:
+        """0.1.0b24: switch the plug on. A plug that was switched off for real is switched on for real, also when a
+        dry run was started meanwhile (else the job says "running" while the plug stays off). The call is read back
+        (verify.py) and repeated if the plug does not follow."""
+        if j.get("real_off") and self.dry_run:
+            prev, self._real_task = self._real_task, asyncio.current_task()
+            try:
+                return await self.call("homeassistant", "turn_on", {"entity_id": ent})
+            finally:
+                self._real_task = prev
+        return await self.call("homeassistant", "turn_on", {"entity_id": ent})
 
     def _machine_replan(self, j: dict[str, Any], now: float, tz: Any) -> None:
         """New prices (tomorrow's arrive in the afternoon): look again for a cheaper start, unless it is about to start."""

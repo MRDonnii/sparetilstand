@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,7 @@ MONTHS = ("januar", "februar", "marts", "april", "maj", "juni", "juli", "august"
           "december")
 KEEP_MONTHS = 13
 TOP = 5
+RETRY_S = 3600.0  # 0.1.0b24: a month report that did not go out is tried again after this
 SEND_FROM_HOUR = 9  # the message on the 1st is sent from 9 o'clock (not at midnight)
 REPORT_ICON = "mdi:calendar-month-outline"
 REPORT_TAG = "sparetilstand_maanedsrapport"
@@ -202,22 +204,36 @@ class MonthReport:
         return bool(self.engine.data.get("month_report", True))
 
     def maybe_send(self, now: datetime) -> None:
+        """0.1.0b24: sent on the 1st from SEND_FROM_HOUR, or caught up on a later day of the month (Home Assistant was
+        down on the 1st). Marked as sent only when it went out; a failed try is repeated after an hour."""
         m = self.store
-        if not m["hist"] or not self.push_on or now.day != 1 or now.hour < SEND_FROM_HOUR:
+        if not m["hist"] or not self.push_on or (now.day == 1 and now.hour < SEND_FROM_HOUR):
             return
         last = m["hist"][-1]
         if m.get("sendt") == last["maaned"] or last["maaned"] != month_key((now.replace(day=1) - _ONE_DAY).date()):
             return
-        if self.engine.simulating:
+        if self.engine.simulating or getattr(self, "_sending", False):
             return
-        m["sendt"] = last["maaned"]  # once, also if the phone call fails (no message every minute)
+        if time.time() - float(m.get("forsoegt") or 0) < RETRY_S:
+            return
+        m["forsoegt"] = time.time()
+        self._sending = True
         self.engine.save()
-        self.engine.task(self.send(last), "sparetilstand_month_report")
+        self.engine.task(self._send_once(last), "sparetilstand_month_report")
+
+    async def _send_once(self, rep: dict[str, Any]) -> None:
+        try:
+            if await self.send(rep, ok_only=True):
+                self.store["sendt"] = rep["maaned"]
+                self.store.pop("forsoegt", None)
+                self.engine.save()
+        finally:
+            self._sending = False
 
     def message(self, rep: dict[str, Any]) -> str:
         return " ".join(rep["linjer"][:3])
 
-    async def send(self, rep: dict[str, Any] | None = None) -> str:
+    async def send(self, rep: dict[str, Any] | None = None, ok_only: bool = False) -> Any:
         e = self.engine
         rep = rep or (self.store["hist"][-1] if self.store["hist"] else self.current())
         msg = self.message(rep)
@@ -226,10 +242,13 @@ class MonthReport:
         if e.options.get(CONF_NOTIFY_URL):
             data["url"] = data["clickAction"] = e.options[CONF_NOTIFY_URL]
         title = f"Sparetilstand i {rep['navn']}"
+        ok = False
         for target in e.options.get(CONF_NOTIFY) or []:
             svc = target.split(".", 1)[1] if target.startswith("notify.") else target
-            await e.call("notify", svc, {"title": title, "message": msg, "data": data}, check=False)
+            ok = await e.call("notify", svc, {"title": title, "message": msg, "data": data}, check=False) or ok
         e.log(("(prøvekørsel) " if e.simulating else "") + f"Månedsrapport: {msg}")
+        if ok_only:
+            return ok or not (e.options.get(CONF_NOTIFY) or [])  # no phones set up: nothing to send, counts as done
         return msg
 
     # ------------------------------------------------------------------ view
