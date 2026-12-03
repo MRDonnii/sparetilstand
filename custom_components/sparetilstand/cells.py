@@ -34,6 +34,7 @@ from homeassistant.helpers import entity_registry as er
 from . import lightprofiles as LP
 from .const import (
     ACT_BLOCK,
+    ACT_CONFIRM,
     ACT_DEFAULT,
     ACT_DIM,
     ACT_LEAVE,
@@ -66,6 +67,7 @@ from .const import (
     LIGHT_DIM,
     LIGHT_NORMAL,
     LIGHT_OFF,
+    OFF_ACTS,
     OUTDOOR_AREAS,
     PART_DECOR,
     PART_EXHAUST,
@@ -86,6 +88,7 @@ if TYPE_CHECKING:
 LIGHT_ACT = {LIGHT_NORMAL: ACT_NORMAL, LIGHT_DIM: ACT_DIM, LIGHT_OFF: ACT_BLOCK}
 ACT_LIGHT = {v: k for k, v in LIGHT_ACT.items()}
 OFF_ONLY = [ACT_LEAVE, ACT_OFF]
+OFF_CONFIRM = [ACT_LEAVE, ACT_OFF, ACT_CONFIRM]  # 0.1.0b11: rows with one device can ask first
 GROUP_ROWS = {PART_DECOR: "pynt:", PART_HEAT: "varme:", PART_PLUGS: "stik:", PART_SCREEN: "skaerm:"}  # per entity
 MATRIX_ROWS = {PART_SCREEN: "s", PART_EXHAUST: "u"}  # single rows kept in the grouped table
 
@@ -136,7 +139,7 @@ class CellsMixin:
             if ents:
                 for e in ents:
                     out.append({"id": f"pynt:{e}", "navn": self._st_name(e), "ikon": "mdi:string-lights",
-                                "gruppe": "pynt", "dele_id": "pynt", "handlinger": OFF_ONLY, "kan_fjernes": True})
+                                "gruppe": "pynt", "dele_id": "pynt", "handlinger": OFF_CONFIRM, "kan_fjernes": True})
             elif o.get(CONF_DECOR_CONTROLLERS):
                 out.append({"id": "pynt", "navn": o.get("decor_name") or "Pynt og udendørslys",
                             "ikon": "mdi:string-lights", "gruppe": "pynt", "dele_id": "pynt", "handlinger": OFF_ONLY,
@@ -146,15 +149,15 @@ class CellsMixin:
             if len(scr) > 1:
                 for e in scr:
                     out.append({"id": f"skaerm:{e}", "navn": self._st_name(e), "ikon": "mdi:monitor",
-                                "gruppe": "skaerm", "dele_id": "skaerm", "handlinger": OFF_ONLY, "kan_fjernes": True})
+                                "gruppe": "skaerm", "dele_id": "skaerm", "handlinger": OFF_CONFIRM, "kan_fjernes": True})
             else:
                 out.append({"id": "skaerm", "navn": o.get("screen_name") or (self._st_name(scr[0]) if scr else "Skærm"),
-                            "ikon": "mdi:monitor", "gruppe": "skaerm", "dele_id": "skaerm", "handlinger": OFF_ONLY,
+                            "ikon": "mdi:monitor", "gruppe": "skaerm", "dele_id": "skaerm", "handlinger": OFF_CONFIRM if scr else OFF_ONLY,
                             "kan_fjernes": bool(scr)})
         for i, u in enumerate(o.get(CONF_HEAT_PUMPS) or []):
             c = u[HP_CLIMATE]
             out.append({"id": f"varme:{c}", "navn": u.get(HP_NAME) or self._st_name(c), "ikon": "mdi:heat-pump-outline",
-                        "gruppe": "varme", "dele_id": f"varme{i}", "handlinger": OFF_ONLY, "kan_fjernes": True})
+                        "gruppe": "varme", "dele_id": f"varme{i}", "handlinger": OFF_CONFIRM, "kan_fjernes": True})
         if self.parts[PART_VENT].configured():
             out.append({"id": "ventilation", "navn": "Ventilation", "ikon": "mdi:fan", "gruppe": "ventilation",
                         "dele_id": "ventilation", "handlinger": [ACT_LEAVE, ACT_STEP, ACT_LOWEST], "kan_fjernes": False})
@@ -163,10 +166,10 @@ class CellsMixin:
             st = self.hass.states.get(e)
             out.append({"id": f"stik:{e}", "navn": self._st_name(e),
                         "ikon": (st.attributes.get("icon") if st else None) or "mdi:power-plug-outline",
-                        "gruppe": "stik", "dele_id": e, "handlinger": OFF_ONLY, "kan_fjernes": e in listed})
+                        "gruppe": "stik", "dele_id": e, "handlinger": OFF_CONFIRM, "kan_fjernes": e in listed})
         if self.parts[PART_EXHAUST].configured():
             out.append({"id": "udsugning", "navn": o.get("exhaust_name") or "Udsugning", "ikon": "mdi:fan-off",
-                        "gruppe": "udsugning", "dele_id": "udsugning", "handlinger": OFF_ONLY, "kan_fjernes": False})
+                        "gruppe": "udsugning", "dele_id": "udsugning", "handlinger": OFF_CONFIRM if o.get("exhaust_switch") else OFF_ONLY, "kan_fjernes": False})
         for cp in self.custom_parts():
             st = self.hass.states.get(cp.entity)
             out.append({"id": cp.key, "navn": cp.cfg.get("name") or (st.name if st else cp.entity),
@@ -237,6 +240,10 @@ class CellsMixin:
         if row_id == "ventilation" and not self.matrix_row(lvl).get("e"):
             return ACT_LEAVE  # on/off of ventilation is the grouped table's "e"; a cell only holds the mode
         own = self.own_cell(row_id, lvl)
+        if own == ACT_CONFIRM and row_id in ("skaerm", "udsugning") and not self.matrix_row(lvl).get(
+            "s" if row_id == "skaerm" else "u"
+        ):
+            own = None  # 0.1.0b11: "ask first" only counts while the grouped table switches it off
         return own if own is not None else self.derived_cell(row_id, lvl, light)
 
     def has_cells(self, prefix: str) -> bool:
@@ -247,11 +254,12 @@ class CellsMixin:
         """Per group the entities to switch off now (None: no own cells in the group -> exactly as before)."""
         out: dict[str, Any] = {}
         for part, prefix in GROUP_ROWS.items():
-            if not self.has_cells(prefix.rstrip(":")):
+            # (the single "skaerm" row's own cell – only "Sluk med bekræft" – does not make the screens a selection)
+            if not self.has_cells(prefix if part == PART_SCREEN else prefix.rstrip(":")):
                 out[part] = None
                 continue
             ids = [r["id"] for r in self.cell_rows() if r["id"].startswith(prefix) or (part == PART_DECOR and r["id"] == "pynt")]
-            out[part] = {i.split(":", 1)[1] if ":" in i else i for i in ids if self.cell(i, level) == ACT_OFF}
+            out[part] = {i.split(":", 1)[1] if ":" in i else i for i in ids if self.cell(i, level) in OFF_ACTS}
         return out
 
     def room_actions(self, level: str | None) -> dict[str, str]:
@@ -300,7 +308,14 @@ class CellsMixin:
                 m[level]["l"] = ACT_LIGHT[action]
         elif row_id in ("skaerm", "udsugning"):
             if action != ACT_DEFAULT:
-                m[level]["s" if row_id == "skaerm" else "u"] = 1 if action == ACT_OFF else 0
+                m[level]["s" if row_id == "skaerm" else "u"] = 1 if action in OFF_ACTS else 0
+            # 0.1.0b11: on/off is in the grouped table; only "ask first" is kept as an own cell
+            col = cells.setdefault(row_id, {})
+            if action == ACT_CONFIRM:
+                col[level] = action
+            else:
+                col.pop(level, None)
+            cells = {k: v for k, v in cells.items() if v}
         else:
             if row_id == "ventilation":
                 if action != ACT_DEFAULT:
@@ -327,11 +342,15 @@ class CellsMixin:
         rows = []
         for r in self.cell_rows():
             own_names = r.pop("navne", {})
-            rows.append({**r, "handlinger": [{"id": a, "navn": own_names.get(a, ACTION_NAMES[a])} for a in r["handlinger"]],
-                         "celler": {x: self.cell(r["id"], x) for x in lv},
-                         "egne": [x for x in lv if self.own_cell(r["id"], x) is not None]})
+            row = {**r, "handlinger": [{"id": a, "navn": own_names.get(a, ACTION_NAMES[a])} for a in r["handlinger"]],
+                   "celler": {x: self.cell(r["id"], x) for x in lv},
+                   "egne": [x for x in lv if self.own_cell(r["id"], x) is not None]}
+            if ACT_CONFIRM in r["handlinger"]:
+                row["advarsel"] = self.adv_row_info(r["id"])  # 0.1.0b11
+            rows.append(row)
         return {"niveauer": [{"id": x, "navn": names[x], "farve": colours[x]} for x in lv], "raekker": rows,
                 "handling_navne": dict(ACTION_NAMES), "auto_lys_niveau": self.auto_light_level(),
+                "advarsel_stille": self.adv_quiet(),
                 "kan_tilfoejes": {"domains": list(CUSTOM_DOMAINS), "forbudte": sorted(FORBIDDEN_DOMAINS)}}
 
     # ------------------------------------------------------------------ adding/removing devices (0.1.0b10)
@@ -452,6 +471,8 @@ def custom_actions(domain: str) -> list[str]:
     acts = [ACT_LEAVE]
     if domain in (*SWITCH_LIKE, "light", "fan", "climate"):
         acts.append(ACT_OFF)
+    if domain in ("switch", "light", "fan", "climate"):
+        acts.append(ACT_CONFIRM)  # 0.1.0b11: real devices only (helpers are never "in use")
     if domain in (*SWITCH_LIKE, "light", "fan"):
         acts.append(ACT_ON)
     acts.append(ACT_VALUE)

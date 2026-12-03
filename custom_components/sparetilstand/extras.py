@@ -24,7 +24,7 @@ from . import lightprofiles as LP
 from . import plan as P
 from .const import (
     ACT_LEAVE,
-    ACT_OFF,
+    OFF_ACTS,
     ACT_PRESET,
     BASELINE_DAYS,
     CONF_AWAY_ENTITY,
@@ -492,14 +492,14 @@ class ExtrasMixin:
         if part == PART_VENT:
             return self.cell("ventilation", level) != ACT_LEAVE
         if part == PART_PLUGS:
-            return self.cell(f"stik:{row}", level) == ACT_OFF
+            return self.cell(f"stik:{row}", level) in OFF_ACTS
         if part == PART_HEAT:
             units = self.options.get(CONF_HEAT_PUMPS) or []
             i = int(row[5:]) if row.startswith("varme") and row[5:].isdigit() else -1
             if 0 <= i < len(units):
-                return self.cell(f"varme:{units[i][HP_CLIMATE]}", level) == ACT_OFF
+                return self.cell(f"varme:{units[i][HP_CLIMATE]}", level) in OFF_ACTS
             return bool(self.matrix_row(level).get("v"))
-        return any(self.cell(r["id"], level) == ACT_OFF for r in self.cell_rows() if r["gruppe"] == "pynt")
+        return any(self.cell(r["id"], level) in OFF_ACTS for r in self.cell_rows() if r["gruppe"] == "pynt")
 
     def planned_periods(self) -> list[dict[str, Any]]:
         """The next day with a planned period (running now or later): all its periods."""
