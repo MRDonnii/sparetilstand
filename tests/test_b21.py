@@ -492,3 +492,46 @@ async def test_light_profile_released_per_room_on_level_change(hass, calls, monk
     eng.data["al_manual"] = ["light.a", "light.b"]
     await eng.release_unused_profiles()
     assert released == ["light.b"] and eng.data["al_manual"] == ["light.a"]
+
+
+async def test_profile_wins_over_al_row_no_ping_pong(hass, calls, monkeypatch):  # noqa: F811
+    """Høj -> Let with the room's light profile in use: the room's AL switch stays off (the row says "leave" on
+    Let and is "in use" by the level select) – no on/off ping-pong, no false "did not follow"."""
+    from homeassistant.core import Context
+
+    set_world(hass)
+    al = "switch.adaptive_lighting_room"
+    hass.states.async_set(al, "on")
+    hass.states.async_set("select.level_now", "Fuld")
+    parts = [{"id": "al1", "entity": al, "name": "AL rum", "value": "off",
+              "busy_entity": "select.level_now", "busy_states": ["Let"]}]
+    _, eng = await setup(hass, monkeypatch, dry=False, options=dict(OPTIONS, custom_parts=parts), calls=calls)
+    monkeypatch.setattr(eng, "al_switches", lambda lights: {al: list(lights)})
+    monkeypatch.setattr(eng, "profiles", lambda: {"room": {"lys": ["light.a"]}})
+    rooms = {"v": []}
+    monkeypatch.setattr(eng, "profile_rooms", lambda **kw: rooms["v"])
+    eng.parts["custom_al1"]._busy_t = 0  # noqa: SLF001 – the quiet time after a start is over
+    await eng.set_cell("custom_al1", "Fuld", "sluk")
+    await eng.set_cell("custom_al1", "Let", "ror_ikke")
+    await eng.set_option("level", "Fuld")
+    await eng.set_on(True)
+    await eng.async_run()
+
+    def flips(name):
+        return [c for c in calls[f"homeassistant.{name}"]
+                if al in (c.data["entity_id"] if isinstance(c.data["entity_id"], list) else [c.data["entity_id"]])]
+
+    assert len(flips("turn_off")) == 1
+    hass.states.async_set(al, "off", context=Context(id=list(eng._own_ctx)[-1]))  # noqa: SLF001
+    await hass.async_block_till_done()
+    rooms["v"] = ["room"]  # Let uses the room's light profile
+    hass.states.async_set("select.level_now", "Let")
+    await eng.set_option("level", "Let")
+    for _ in range(4):
+        await eng.async_run(periodic=True)
+    assert flips("turn_on") == [] and len(flips("turn_off")) == 1
+    # The profile ends with the period: AL back as before.
+    rooms["v"] = []
+    await eng.set_on(False)
+    await eng.async_run()
+    assert len(flips("turn_on")) == 1
