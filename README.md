@@ -305,6 +305,10 @@ sammen. Det er kun visning – valgene på niveauerne står stadig på hver enhe
 `omdoeb_kategori`, `slet_kategori`, `flyt_kategori`, `set_kategori`, `flyt_enhed`; det hele står i
 `sensor.sparetilstand_dele` (attribut `del_matrix`: `kategorier` og `kategori` pr. række).
 
+### Genstart midt i en periode (0.1.0b16)
+- En egen enhed med måler, som Sparetilstand har slukket, tændes kun igen ("brugt mens der spares"), når måleren
+  rigtigt viser forbrug over grænsen – ikke i stille-tiden lige efter en genstart, og ikke når måleren ikke kan læses.
+
 ### Tænder du selv, får den lov at køre (0.1.0b15)
 - Tænder en person (eller noget andet end Sparetilstand) et stik eller en egen enhed i en periode, slukkes den ikke
   igen, før perioden er slut – heller ikke når niveauet skifter, og der spørges ikke. Sparetilstands egne kald har

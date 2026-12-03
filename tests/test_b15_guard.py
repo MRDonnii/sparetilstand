@@ -129,3 +129,30 @@ async def test_meter_from_the_card_and_help(hass, calls, monkeypatch):  # noqa: 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, "ret_enhed", {"del": res["del"], "maaler": "sensor.missing"},
                                        blocking=True)
+
+
+async def test_restart_mid_period_does_not_switch_a_metered_device_on(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass)
+    hass.states.async_set("switch.kaffe", "on")
+    hass.states.async_set("sensor.kaffe_power", "1")
+    parts = [{"id": "ka", "entity": "switch.kaffe", "name": "Kaffemaskine", "value": "off",
+              "busy_entity": "sensor.kaffe_power", "busy_above": 5}]
+    entry, eng = await setup(hass, monkeypatch, dry=False, options=dict(OPTIONS, custom_parts=parts), calls=calls)
+    await eng.set_cell("custom_ka", "Let", "sluk")
+    await eng.set_option("level", "Let")
+    await eng.set_on(True)
+    eng.parts["custom_ka"]._busy_t -= 120  # noqa: SLF001
+    await eng.async_run()
+    assert "switch.kaffe" in ids(calls, "turn_off")
+    hass.states.async_set("switch.kaffe", "off", context=Context(id=list(eng._own_ctx)[-1]))  # noqa: SLF001
+    hass.states.async_set("sensor.kaffe_power", "unavailable")
+    await eng.async_save_now()
+    assert await hass.config_entries.async_reload(entry.entry_id)  # like a restart
+    await hass.async_block_till_done()
+    eng = entry.runtime_data
+    eng._started = True  # noqa: SLF001
+    await eng.async_run()
+    hass.states.async_set("sensor.kaffe_power", "0")
+    await eng.async_run()
+    assert "switch.kaffe" not in ids(calls, "turn_on")
+    assert "custom_ka" in eng.data["saved"]
