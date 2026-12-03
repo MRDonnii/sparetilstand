@@ -1164,6 +1164,15 @@ class ExtrasMixin:
                                                       if act == ACT_PRESET and (prof.get(a) or {}).get("lys")})
         return rooms
 
+    def fade_s(self) -> float:
+        """0.1.0b21: seconds the spare light fades in (setting "Fade ved tænding", default 1)."""
+        try:
+            v = float(self.number("fade_sek"))
+        except (TypeError, ValueError):
+            v = 1.0
+        v = max(0.0, min(5.0, v))
+        return int(v) if v == int(v) else v
+
     def _leaf_lights(self, ids: list[str]) -> list[str]:
         """The single lamps behind `ids` (light groups expanded, the groups themselves left out)."""
         out = []
@@ -1261,7 +1270,7 @@ class ExtrasMixin:
             off = [e for e in on_members if (x := self.hass.states.get(e)) is not None and x.state != STATE_ON]
             if off:
                 await self._al_manual(members, True)
-                await self.call("scene", "turn_on", {"entity_id": scene, "transition": 0}, check=False)
+                await self.call("scene", "turn_on", {"entity_id": scene, "transition": self.fade_s()}, check=False)
             res.update({"scene": scene, "lys": members, "sendt": off})
             return res
         # Only lamps that are off or clearly brighter: a flapping presence sensor must not re-send commands
@@ -1280,7 +1289,7 @@ class ExtrasMixin:
             await self._al_manual(todo, True)
             # Straight to the preset in as few calls as possible: warm white where the lamp can, no fade.
             warm = {e for e in todo if "color_temp" in self._modes(e)}
-            for data in LP.call_groups(p, todo, warm, PROFILE_KELVIN):
+            for data in LP.call_groups(p, todo, warm, PROFILE_KELVIN, transition=self.fade_s()):
                 await self.call("light", "turn_on", data, check=False)
         res["sendt"] = todo
         return res
