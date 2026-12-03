@@ -149,8 +149,8 @@ async def test_user_parts_unchanged(hass, calls, monkeypatch):  # noqa: F811
     _ent(hass, q, "sensor.varmepumpe_stuen_energy_this_month", "qlima-stuen-energy-month", ENERGY,
          platform="qlima_control")
     k = _device(hass, "kiosk")
-    _ent(hass, k, "sensor.teknikrum_kiosk_energy", "AABBCC000015-switch:0-energy", ENERGY, name="Energy")
-    _ent(hass, k, "sensor.shelly1pmminig3_aabbcc000015_energy_consumed", "AABBCC000015-switch:0-consumed_energy_switch",
+    _ent(hass, k, "sensor.teknikrum_kiosk_energy", "AABBCC000005-switch:0-energy", ENERGY, name="Energy")
+    _ent(hass, k, "sensor.shelly1pmminig3_aabbcc000005_energy_consumed", "AABBCC000005-switch:0-consumed_energy_switch",
          ENERGY, tk="energy_consumed")
     hass.states.async_set("sensor.lys_total_energy", "321.0", ENERGY)
 
