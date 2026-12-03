@@ -748,6 +748,11 @@
       "description": "Slå sparetilstand fra og sæt alt tilbage. Inde i en planlagt periode holder planen pause resten af den.",
       "fields": {}
     },
+    "genberegn_besparelse": {
+      "name": "Beregn besparelsen igen",
+      "description": "Læs historikken igen og regn det sædvanlige forbrug og dagens besparelse ud for enheder, hvis måler er beregnet (Powercalc) og endnu har kort historik.",
+      "fields": {}
+    },
     "recompute_plan": {
       "name": "Beregn planen igen",
       "description": "Læs priserne igen og kør motoren.",
