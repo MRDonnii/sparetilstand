@@ -298,8 +298,11 @@ async def _reload(hass: HomeAssistant, entry: SparetilstandConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SparetilstandConfigEntry) -> bool:
-    await entry.runtime_data.async_stop()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    # 0.1.0b13: the entities go first (no entity acts on a stopping engine), then the engine saves and stops.
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if ok:
+        await entry.runtime_data.async_stop()
+    return ok
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SparetilstandConfigEntry) -> None:
@@ -317,5 +320,13 @@ async def async_remove_entry(hass: HomeAssistant, entry: SparetilstandConfigEntr
                 break
             await asyncio.sleep(5)
             await engine.async_run(reason="remove")
+        # 0.1.0b13: wait for a run that is still busy, then nothing more (no timer, no save into the removed store).
         engine._stopping = True  # noqa: SLF001
+        engine.cancel_timers()
+        try:
+            async with asyncio.timeout(30):
+                await engine._lock.acquire()  # noqa: SLF001
+            engine._lock.release()  # noqa: SLF001
+        except TimeoutError:
+            pass
     await engine.store.async_remove()

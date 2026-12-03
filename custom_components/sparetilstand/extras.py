@@ -664,9 +664,8 @@ class ExtrasMixin:
         kr = float(self.data.get("saved_today") or 0)
         if not self.data.get("report", True) or est.get("report_day") == day or kr < 0.5:
             return
-        est["report_day"] = day
         self.save()
-        self.hass.async_create_task(self.send_report())
+        self.task(self.send_report(day), "sparetilstand_report")
 
     def report_text(self) -> str:
         groups = self.group_totals()
@@ -678,17 +677,22 @@ class ExtrasMixin:
             text += f" – mest på {GROUP_NAMES.get(best[0], best[0])} ({P.kr(best[1][1])} kr)"
         return text + "."
 
-    async def send_report(self) -> None:
+    async def send_report(self, day: str | None = None) -> None:
+        """0.1.0b13: report_day is only set when the report was really sent (not in dry run, not on failure)."""
         targets = self.options.get(CONF_NOTIFY) or []
         msg = self.report_text()
         data = {"tag": "sparetilstand_rapport", "group": "sparetilstand", "notification_icon": REPORT_ICON,
                 "notification_icon_color": "white", "color": NOTIFY_COLOR}
         if self.options.get(CONF_NOTIFY_URL):
             data["url"] = data["clickAction"] = self.options[CONF_NOTIFY_URL]
+        sent = False
         for target in targets:
             svc = target.split(".", 1)[1] if target.startswith("notify.") else target
-            await self.call("notify", svc, {"title": "Sparetilstand i dag", "message": msg, "data": data})
-        self.log(f"Dagsrapport: {msg}")
+            sent |= await self.call("notify", svc, {"title": "Sparetilstand i dag", "message": msg, "data": data})
+        if sent and day and not self.simulating:
+            self.est()["report_day"] = day
+            self.save()
+        self.log(("(prøvekørsel) " if self.simulating else "") + f"Dagsrapport: {msg}")
 
     def forecast_text(self) -> str:
         kr = self.forecast.get("kr") or 0
@@ -1143,6 +1147,8 @@ class ExtrasMixin:
             if window and c in climates:
                 continue
             st = self.hass.states.get(c)
+            if (st is None or st.state in ("unavailable", "unknown")) and now - float(info.get("end") or now) < 6 * 3600:
+                continue  # 0.1.0b13: not reachable – put back when it answers again (at most 6 h after the start)
             cur = st.attributes.get("temperature") if st else None
             if c not in heat_climates and cur == info.get("s"):
                 await self.call("climate", "set_temperature", {"entity_id": c, "temperature": info["o"]})

@@ -30,7 +30,9 @@ from homeassistant.util import dt as dt_util
 from . import plan as P
 from .cells import CellsMixin
 from .const import (
+    ACT_BLOCK,
     ACT_DIM,
+    ACT_PRESET,
     ACT_LEAVE,
     ACT_LOWEST,
     ACT_CONFIRM,
@@ -43,6 +45,7 @@ from .const import (
     CONF_DH_PRICE,
     CONF_DH_PRICE_VALUE,
     CONF_DIM_AREAS,
+    CONF_LIGHT_AMBIENT_ROOMS,
     CONF_DIM_EXCLUDE,
     CONF_DIM_EXCLUDE_PATTERN,
     CONF_EXHAUST_CO2,
@@ -132,6 +135,9 @@ _LOGGER = logging.getLogger(__name__)
 NO_DAY = "2000-01-01"
 
 
+ANSWERS = ("JA", "NEJ", "SPRING", "TVING", "OK")
+
+
 def default_data() -> dict[str, Any]:
     return {
         "on": False,
@@ -216,6 +222,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
                 part = CustomPart(self, cfg)
                 self.parts[part.key] = part
         self.slots: list[P.Slot] = []
+        self.real_end = 0.0  # 0.1.0b13: end of the last real price (later slots are forecast guesses)
         self._restore_now = False  # True when removing the integration: put everything back at once
         self.plan: dict[str, list[dict[str, Any]]] = {"perioder": [], "dyre": []}
         self.dry_log: deque[str] = deque(maxlen=60)
@@ -254,7 +261,24 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         self.compute_plan()
 
     def save(self) -> None:
+        if self._stopping:
+            return  # 0.1.0b13: after unload the new engine owns the store (no stale writes after a reload)
         self.store.async_delay_save(lambda: self.data, 1)
+
+    def task(self, coro: Any, name: str = "sparetilstand") -> None:
+        """0.1.0b13: background work tied to the config entry (cancelled on unload); nothing new once stopping."""
+        if self._stopping:
+            coro.close()
+            return
+        self.entry.async_create_background_task(self.hass, coro, name)
+
+    def cancel_timers(self) -> None:
+        if self._later:
+            self._later()
+            self._later = None
+        if self._dim_timer:
+            self._dim_timer()
+            self._dim_timer = None
 
     async def async_save_now(self) -> None:
         await self.store.async_save(self.data)
@@ -268,9 +292,9 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             await self.async_run(reason="start", periodic=True)
             await self.async_refresh_baselines(force=True)
             await self.async_refresh_machines()
-            self.entry.async_create_background_task(self.hass, self.adv_prepare_audio(), "sparetilstand_adv_audio")
+            self.task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
             if self.fresh_install and not self.data.get("page_made"):
-                self.hass.async_create_background_task(self._first_page(), "sparetilstand_page")
+                self.task(self._first_page(), "sparetilstand_page")
 
         if hass.state is CoreState.running:
             self._unsubs.append(async_call_later(hass, 30, _go))
@@ -298,9 +322,9 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
                 key = json.dumps({r: v["ids"] for r, v in self.row_sources().items()}, sort_keys=True)
                 age = time.time() - self._base_t
                 if age >= 3600 or (key != self._base_key and age >= 120):
-                    self.hass.async_create_task(self.async_refresh_baselines())
+                    self.task(self.async_refresh_baselines(), "sparetilstand_baselines")
                 if self.options.get("machines") and time.time() - self._mach_t >= 6 * 3600:
-                    self.hass.async_create_task(self.async_refresh_machines())
+                    self.task(self.async_refresh_machines(), "sparetilstand_machines")
 
         async def _state_run() -> None:
             await self.async_run(reason="state")
@@ -331,18 +355,14 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         self._stopping = True
         if self._debouncer:
             self._debouncer.async_cancel()
-        if self._later:
-            self._later()
-            self._later = None
+        self.cancel_timers()
         for u in self._unsubs:
             try:
                 u()
             except Exception:  # noqa: BLE001
                 pass
         self._unsubs.clear()
-        if self._dim_timer:
-            self._dim_timer()
-            self._dim_timer = None
+        self.cancel_timers()
         # Let a run that is busy finish first, so what it changed is saved (and can be put back after the restart).
         try:
             async with asyncio.timeout(30):
@@ -388,7 +408,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         # Sensors such as CO2 or power can change every few seconds: at most one run per STATE_DEBOUNCE_S.
         if self._debouncer is None:
             return
-        self.hass.async_create_task(self._debouncer.async_call())
+        self.task(self._debouncer.async_call(), "sparetilstand_state")
 
     @callback
     def request_run(self, reason: str = "change") -> None:
@@ -398,7 +418,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             self.compute_plan()
             self.notify_entities()
             return
-        self.hass.async_create_task(self.async_run(reason=reason))
+        self.task(self.async_run(reason=reason), "sparetilstand_run")
 
     @callback
     def run_later(self, seconds: float) -> None:
@@ -570,9 +590,26 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             return default
 
     # ------------------------------------------------------------------ prices and plan
+    def _cache_from(self, now: float) -> float:
+        """0.1.0b13: remembered prices are kept from midnight yesterday (local), so a running period is worked out
+        from the whole day when the price sensor is briefly gone (plan.days() needs every slot of the day)."""
+        local = dt_util.as_local(dt_util.utc_from_timestamp(now))
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        return (midnight - timedelta(days=1)).timestamp()
+
+    def _cached_slots(self) -> list[P.Slot]:
+        out = []
+        for x in self.data.get("price_cache") or []:
+            try:
+                out.append(P.Slot(float(x[0]), float(x[1]), float(x[2])))
+            except (TypeError, ValueError, IndexError):
+                continue
+        return out
+
     def read_slots(self) -> list[P.Slot]:
         o = self.options
         lists: list[list[P.Slot]] = []
+        guesses: list[list[P.Slot]] = []  # 0.1.0b13: "forecast" prices are guesses: only after the last real price
         for ent, tomorrow in ((o.get(CONF_PRICE_ENTITY), False), (o.get(CONF_TOMORROW_ENTITY), True)):
             st = self.hass.states.get(ent) if ent else None
             if st is None:
@@ -582,16 +619,21 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             attrs = st.attributes
             for key in ("prices", "raw_today", "today_prices", "forecast"):
                 if key in attrs and not (tomorrow and key == "raw_today" and ent == o.get(CONF_PRICE_ENTITY)):
-                    lists.append(P.parse_price_list(attrs.get(key)))
+                    (guesses if key == "forecast" else lists).append(P.parse_price_list(attrs.get(key)))
             if attrs.get("tomorrow_valid", True) is not False:
                 for key in ("raw_tomorrow", "tomorrow_prices"):
                     if key in attrs:
                         lists.append(P.parse_price_list(attrs.get(key)))
-        slots = P.merge_slots(*lists)
+        real = P.merge_slots(*lists)
         now = time.time()
-        if slots:
+        since = self._cache_from(now)
+        cache = self._cached_slots()
+        if real:
             self._prices_live = True
-            keep = [[x.s, x.e, x.p] for x in slots if x.e > now - 3600][:500]
+            # A sensor that only lists the hours from now on: the earlier hours of the day come from the cache.
+            first = real[0].s
+            real = P.merge_slots(real, [x for x in cache if x.e <= first and x.e > since])
+            keep = [[x.s, x.e, x.p] for x in real if x.e > since][:800]
             if keep != self.data.get("price_cache"):
                 self.data["price_cache"] = keep
             self.data["no_price_since"] = 0.0
@@ -599,19 +641,20 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             self._prices_live = False
             if not self.data.get("no_price_since"):
                 self.data["no_price_since"] = now
-            cache = []
-            for x in self.data.get("price_cache") or []:
-                try:
-                    cache.append(P.Slot(float(x[0]), float(x[1]), float(x[2])))
-                except (TypeError, ValueError, IndexError):
-                    continue
-            slots = [x for x in cache if x.e > now - 3600]
+            real = [x for x in cache if x.e > since]
+        self.real_end = max((x.e for x in real), default=0.0)
+        guess = [x for x in P.merge_slots(*guesses) if x.s >= self.real_end] if real else []
+        slots = P.merge_slots(real, guess) if guess else real
         res = o.get(CONF_RESOLUTION)
         hour = res == RES_HOUR
         if res == RES_ENTITY and o.get(CONF_RESOLUTION_ENTITY):
             st = self.hass.states.get(o[CONF_RESOLUTION_ENTITY])
             hour = bool(st and st.state in ("hour", "time", "60"))
         return P.to_hours(slots) if hour else slots
+
+    def real_price_now(self) -> bool:
+        """0.1.0b13: the price for now is a real price (not a forecast guess)."""
+        return time.time() < float(getattr(self, "real_end", 0.0) or 0.0)
 
     def settings(self) -> P.PlanSettings:
         n = self.number
@@ -624,7 +667,11 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
     def compute_plan(self) -> None:
         self.slots = self.read_slots()
         try:
-            self.plan = P.build_plan(self.slots, self.settings(), dt_util.get_default_time_zone())
+            plan = P.build_plan(self.slots, self.settings(), dt_util.get_default_time_zone())
+            # 0.1.0b13: yesterday's prices are only there so a period over midnight is worked out whole; periods that
+            # ended before today are left out (as before).
+            today = dt_util.start_of_local_day().timestamp()
+            self.plan = {k: [p for p in v if P.ts(p["slut"]) > today] for k, v in plan.items()}
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Sparetilstand: could not compute the plan")
             self.plan = {"perioder": [], "dyre": []}
@@ -665,6 +712,19 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
 
     def plan_active(self) -> bool:
         return self.current_block() is not None and time.time() >= float(self.data.get("pause_until") or 0)
+
+    def frozen_period_active(self) -> bool:
+        """0.1.0b13: while the prices are not live, a period the plan is running keeps the start/end it had when the
+        prices were last seen (a gap in the price sensor never switches it off and on again)."""
+        d = self.data
+        rp = d.get("run_period")
+        if self._prices_live or not d.get("on") or d.get("source") != SOURCE_PLAN or not isinstance(rp, dict):
+            return False
+        try:
+            now = time.time()
+            return P.ts(rp["start"]) <= now < P.ts(rp["slut"]) and now >= float(d.get("pause_until") or 0)
+        except (KeyError, TypeError, ValueError):
+            return False
 
     def expensive_now(self) -> bool:
         now = time.time()
@@ -723,6 +783,8 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
     def _fix_levels(self) -> None:
         d = self.data
         d["level_count"] = self.level_count()
+        if not d.get("levels_seen"):
+            d["levels_seen"] = d["level_count"]  # 0.1.0b13: levels up to here have been set up by the user
         if not isinstance(d.get("level_names"), dict):
             d["level_names"] = {}
         if d.get("level") not in self.level_options():
@@ -757,6 +819,8 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
                         d["pause_until"] = P.ts(end)
         else:
             d["source"] = source
+        if on and d.get("source") != SOURCE_PLAN or on and not d.get("session"):
+            d["session"] = time.time()  # 0.1.0b13: a new period (a switch-on inside a planned period keeps its id)
         d["on"] = on
         if on:
             d["light_since"] = time.time()
@@ -827,6 +891,27 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
                     out[lv] = cast(v)
         return out
 
+    def _copy_level(self, src: str, dst: str) -> None:
+        d = self.data
+        row = dict(d["matrix"].get(src) or DEFAULT_MATRIX[src])
+        if row.get("l") == LIGHT_OFF:
+            row["l"] = LIGHT_DIM
+        d["matrix"][dst] = row
+        prof = self.profiles()
+        cells = {}
+        for rid, col in self.cells().items():
+            col = dict(col) if isinstance(col, dict) else {}
+            v = col.get(src)
+            if isinstance(v, str):
+                if rid.startswith("rum:") and v == ACT_BLOCK:
+                    v = ACT_PRESET if (prof.get(rid[4:]) or {}).get("lys") else ACT_DIM
+                col[dst] = v
+            else:
+                col.pop(dst, None)
+            cells[rid] = col
+        d["cells"] = {k: v for k, v in cells.items() if v}
+        self.log(f"{self.level_name(dst)} starter som en kopi af {self.level_name(src)}")
+
     def check_levels(self, count: int, limits: dict[str, float]) -> str | None:
         """None when the limits of the levels in use rise (equal is allowed: the higher level wins), else a text."""
         lv = active_levels(count)
@@ -859,6 +944,14 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             d["level_names"] = own
         for lv, v in lim.items():
             d["numbers"][LEVEL_LIMIT_KEYS[lv]] = v
+        old_n = self.level_count()
+        if n > old_n:
+            # 0.1.0b13: a level that was never used before starts as a copy of the level below it (not "everything
+            # off"); the light of a copied level is never "Slukket" (Svagt / the room's preset instead).
+            seen = max(int(d.get("levels_seen") or old_n), old_n)
+            for i in range(seen, n):
+                self._copy_level(LEVELS[i - 1], LEVELS[i])
+            d["levels_seen"] = max(seen, n)
         if parts is not None:
             rows = self._by_level(parts, lambda v: v if isinstance(v, dict) else {})
             d["matrix"] = normalise_matrix({**d["matrix"], **{lv: {**d["matrix"].get(lv, {}), **r}
@@ -897,6 +990,8 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         """Answer from the notification (or the service): JA / NEJ / SPRING / TVING / OK."""
         d = self.data
         action = action.upper()
+        if action not in ANSWERS:
+            raise ValueError(f"Ukendt svar: {action}")
         day = day or (dt_util.now().date() + timedelta(days=1)).isoformat()
         if action == "JA":
             d["auto"] = True
@@ -918,7 +1013,11 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             return
         rest = a[len(ACTION_PREFIX):]
         act, _, day = rest.partition("_")
-        self.hass.async_create_task(self.answer(act, day or None))
+        # 0.1.0b13: only our own answers with a real date (another app's action with the same prefix is ignored).
+        if act.upper() not in ANSWERS or (day and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)):
+            _LOGGER.debug("Sparetilstand: ignored notification action %s", a)
+            return
+        self.task(self.answer(act, day or None), "sparetilstand_answer")
 
     # ------------------------------------------------------------------ parts
     def part_order(self) -> list[str]:
@@ -936,6 +1035,19 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
 
     def custom_parts(self) -> list[CustomPart]:
         return [p for p in self.parts.values() if isinstance(p, CustomPart)]
+
+    def _move_changed_custom(self) -> None:
+        """0.1.0b13: an own part whose entity was changed while it saved: the old entity is put back from what was
+        saved with it (its own key, so the new entity is handled as a new part)."""
+        saved = self.data["saved"]
+        for cp in self.custom_parts():
+            s = saved.get(cp.key)
+            old = ((s or {}).get("cfg") or {}).get("entity")
+            if s is None or not old or old == cp.entity:
+                continue
+            saved[f"{cp.key}~{old}"] = s
+            saved.pop(cp.key)
+            self.log(f"{old} er skiftet ud med {cp.entity} – {old} sættes tilbage")
 
     # ------------------------------------------------------------------ main run
     def _ctx(self, periodic: bool = False) -> dict[str, Any]:
@@ -956,7 +1068,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         self.notify_entities()
         if self._dirty and not self._stopping:
             self._dirty = False
-            self.hass.async_create_task(self.async_run(reason="again"))
+            self.task(self.async_run(reason="again"), "sparetilstand_run")
 
     async def _run(self, periodic: bool) -> None:
         d = self.data
@@ -966,8 +1078,10 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
 
         # 1. Plan control (manual has priority: a manual off inside a period pauses the rest of it).
         active = self.plan_active()
-        if active and not d["on"] and not self._prices_live:
-            # Never start from remembered prices: only a running period may continue on them.
+        if not active and self.frozen_period_active():
+            active = True  # 0.1.0b13: no live prices – the running period keeps its start/end
+        if active and not d["on"] and (not self._prices_live or not self.real_price_now()):
+            # Never start from remembered prices or forecast guesses: only a running period may continue on them.
             if not self._no_start_logged:
                 self.log("Ingen elpriser fra prissensoren lige nu – planen starter ikke")
                 self._no_start_logged = True
@@ -975,12 +1089,18 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             self._no_start_logged = False
             d["source"] = SOURCE_PLAN
             d["on"] = True
+            d["session"] = time.time()
             d["light_since"] = time.time()
             self.log("Planen slog sparetilstand til")
         elif not active and d["on"] and d["source"] == SOURCE_PLAN:
             d["source"] = SOURCE_PLAN_END
             d["on"] = False
+            d.pop("run_period", None)
             self.log("Planen slog sparetilstand fra")
+        if d["on"] and d["source"] == SOURCE_PLAN and self._prices_live:
+            blk = self.current_block()
+            if blk is not None:
+                d["run_period"] = {"start": blk["start"], "slut": blk["slut"]}
 
         # 2. Active level (Automatisk: by the price). 0.1.0b9: the hold time only delays a step DOWN; a step up, a
         # new choice and new limits apply at once. The light choice stays the same on every auto level.
@@ -1026,6 +1146,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             self._force = set()
 
         # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
+        self._move_changed_custom()
         ctx = self._ctx(periodic)
         for key in self.part_order():
             part = self.part(key)
@@ -1123,6 +1244,38 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             await self._dim()
 
         self._dim_timer = async_call_later(self.hass, 2, _later)
+
+    def ambient_rooms(self) -> set[str]:
+        """0.1.0b13: rooms whose ambient helpers the light part may switch off."""
+        own = self.options.get(CONF_LIGHT_AMBIENT_ROOMS)
+        if isinstance(own, list) and own:
+            return set(own)
+        return set(self.options.get(CONF_DIM_AREAS) or []) | set(self.profiles())
+
+    def entity_area(self, entity_id: str) -> str | None:
+        """The room of an entity: its own area, its device's area, else a room whose id or name is part of the
+        entity id/name (helpers seldom have an area, e.g. input_boolean.ambient_mads -> mads)."""
+        ent = er.async_get(self.hass).async_get(entity_id)
+        if ent is not None and ent.area_id:
+            return ent.area_id
+        if ent is not None and ent.device_id:
+            dev = dr.async_get(self.hass).async_get(ent.device_id)
+            if dev is not None and dev.area_id:
+                return dev.area_id
+        st = self.hass.states.get(entity_id)
+        text = f"{entity_id.split('.', 1)[-1]} {(st.name if st else '') or ''}".lower()
+        words = set(re.split(r"[^a-z0-9æøå]+", text))
+        for area in ar.async_get(self.hass).async_list_areas():
+            names = {area.id.lower(), (area.name or "").lower()}
+            if any(n and (n in words or ("_" in n and n in text)) for n in names):
+                return area.id
+        return None
+
+    def ambient_may_off(self, entity_id: str) -> bool:
+        """0.1.0b13: an ambient helper in a room outside ambient_rooms() (bedroom, children's room) stays on; a helper
+        without a room is global and is switched off as before."""
+        area = self.entity_area(entity_id)
+        return area is None or area in self.ambient_rooms()
 
     def dim_targets(self) -> list[str]:
         """Lights capped at svagt_procent now: with the light choice Svagt every lamp in the dim rooms (as before);
@@ -1243,9 +1396,11 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
 
     # ------------------------------------------------------------------ notification the day before
     def tomorrow_has_prices(self) -> bool:
+        """Real prices for tomorrow (0.1.0b13: forecast guesses do not count)."""
         tomorrow = dt_util.now().date() + timedelta(days=1)
         tz = dt_util.get_default_time_zone()
-        return any(datetime.fromtimestamp(x.s, tz).date() == tomorrow for x in self.slots)
+        end = float(getattr(self, "real_end", 0.0) or 0.0)
+        return any(datetime.fromtimestamp(x.s, tz).date() == tomorrow and x.e <= end for x in self.slots)
 
     def message_colour(self, day: str) -> str:
         """0.1.0b10: the colour of the highest level planned that day (the chosen level when picked by hand)."""
@@ -1269,7 +1424,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         times = []
         for p in pp:
             span = P.time_span(p["start"], p["slut"])
-            times.append("hele dagen" if span == "hele dagen" else f"fra kl. {P.hhmm(p['start'])} til {P.hhmm(p['slut'])}")
+            times.append(span if span.startswith("hele dagen") else f"fra kl. {P.hhmm(p['start'])} til {P.hhmm(p['slut'])}")
         tider = " og ".join(times)
         dyr_tid = " og ".join(f"kl. {P.hhmm(p['start'])}–{P.hhmm(p['slut'])}" for p in dyre)
         lvl = self.selected_level()
@@ -1321,6 +1476,8 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         day = (now.date() + timedelta(days=1)).isoformat()
         if not force and (d.get("notified_for") or NO_DAY) >= day:
             return
+        if not force and self.simulating and (d.get("dry_notified_for") or NO_DAY) >= day:
+            return  # 0.1.0b13: in dry run it is only written down once a day (and the real message is still sent later)
         if not force and now.hour < int(self.options.get(CONF_NOTIFY_AFTER, 13)):
             return
         if not self.tomorrow_has_prices():
@@ -1340,9 +1497,18 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         if self.options.get(CONF_NOTIFY_URL):
             data["url"] = self.options[CONF_NOTIFY_URL]
             data["clickAction"] = self.options[CONF_NOTIFY_URL]
+        sent = False
         for target in targets:
             svc = target.split(".", 1)[1] if target.startswith("notify.") else target
-            await self.call("notify", svc, {"title": title, "message": msg, "data": data})
+            sent |= await self.call("notify", svc, {"title": title, "message": msg, "data": data})
+        if self.simulating:
+            d["dry_notified_for"] = day
+            self.log(f"(prøvekørsel) besked for {day}: {msg}")
+            return
+        if not sent:
+            self.log(f"Beskeden for {day} kunne ikke sendes – prøver igen")
+            return
+        # 0.1.0b13: only a message that was really sent counts as sent.
         d["notified_for"] = day
         self.log(f"Besked for {day}: {msg}")
 
@@ -1397,7 +1563,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             return
         if old not in json.dumps({"o": self.options, "p": self.data.get("profiles"), "s": self.data["saved"]}):
             return
-        self.hass.async_create_task(self._follow_rename(old, new))
+        self.task(self._follow_rename(old, new), "sparetilstand_rename")
 
     async def _follow_rename(self, old: str, new: str) -> None:
         async with self._lock:
@@ -1589,7 +1755,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
                 info += f" – i den billigste time inden for {h:g} t".replace(".", ",")
                 if cp.cfg.get("restore_by"):
                     info += f", senest kl. {str(cp.cfg['restore_by'])[:5]}"
-            if cp.cfg.get("only_if_unchanged"):
+            if cp.only_if_unchanged():
                 info += ". Kun hvis ingen har ændret den imens"
             if cp.cfg.get("busy_entity"):
                 info += ". Venter, mens den er i brug"
