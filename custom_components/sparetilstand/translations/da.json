@@ -113,14 +113,16 @@
           "dim_areas": "Rum hvor automatisk lys dæmpes",
           "dim_exclude": "Lys der aldrig dæmpes",
           "dim_exclude_pattern": "Dæmp aldrig lys, hvis id passer med",
-          "light_automations": "Automationer der slås fra, mens lyset er slukket"
+          "light_automations": "Automationer der slås fra, mens lyset er slukket",
+          "manual_automations": "Automationer der er en persons kontakt"
         },
         "data_description": {
           "light_ambient": "Fx en kontakt til stemningslys. Tændes igen bagefter, hvis den var tændt.",
           "dim_areas": "Kun lys, som en automation tænder, dæmpes – aldrig lys, en person tænder.",
           "dim_exclude": "Fx udendørslys eller natlys.",
           "dim_exclude_pattern": "Valgfri. Et tekstmønster (regulært udtryk), fx 'udendors|nat'.",
-          "light_automations": "Valgfri – betingelsen ovenfor er som regel bedre. De slås til igen bagefter."
+          "light_automations": "Valgfri – betingelsen ovenfor er som regel bedre. De slås til igen bagefter.",
+          "manual_automations": "Fx en vægkontakt, som en automation styrer. Det, de tænder, regnes som tændt i hånden og dæmpes aldrig."
         }
       },
       "decor": {
@@ -332,7 +334,7 @@
           "preheat_max": "Aldrig over"
         },
         "data_description": {
-          "away_entity": "Valgfri. Uden den: ingen i zonen Hjem. Bruges af 'Fuld når alle er væk'.",
+          "away_entity": "Valgfri. Uden den: ingen i zonen Hjem. Bruges af 'Høj når alle er væk'.",
           "machines": "Effekt-sensorer på opvaskemaskine, vaskemaskine, tørretumbler.",
           "preheat_climates": "Termostater eller varmepumper, der varmer lidt ekstra før en dyr periode.",
           "preheat_degrees": "°C.",
@@ -349,20 +351,22 @@
       },
       "lightprofile_room": {
         "title": "Lys i {area}",
-        "description": "På de valgte niveauer tænder kun disse lamper, svagt (og kun når det er mørkt, hvis valgt). Rum med 'altid svagt' tænder også svagt på Fuld.",
+        "description": "På de valgte niveauer tænder kun disse lamper, svagt (og kun når det er mørkt, hvis valgt). Rum med 'altid svagt' tænder også svagt på Høj.",
         "data": {
           "lys": "Lamper der må tænde",
           "pct": "Lysstyrke",
           "mork": "Kun når det er mørkt",
-          "altid": "Altid svagt, også på Fuld (fx badeværelse)",
+          "altid": "Altid svagt, også på Høj (fx badeværelse)",
           "niveauer": "Niveauer",
           "lux": "Lyssensor",
           "lux_max": "Mørkt under",
-          "delete": "Slet profilen for dette rum"
+          "delete": "Slet profilen for dette rum",
+          "scene": "Scene med rummets preset"
         },
         "data_description": {
           "lux": "Valgfri. Uden den bruges solens stilling.",
-          "lux_max": "lux."
+          "lux_max": "lux.",
+          "scene": "Valgfri. En almindelig Home Assistant-scene (ret den i scene-editoren). Den tændes i ét kald uden overgang. 'Gem det lys der er tændt nu' opdaterer den."
         }
       },
       "custom": {
@@ -399,7 +403,7 @@
         "data_description": {
           "entity": "En kontakt, lampe, blæser, valgliste, talværdi, hjælper eller termostat.",
           "name": "Valgfri. Uden den bruges enhedens eget navn.",
-          "levels": "Let er det mildeste, Fuld sparer mest."
+          "levels": "Let er det mildeste, Høj sparer mest."
         }
       },
       "custom_value": {
@@ -417,7 +421,9 @@
           "restore_max_h": "Vent højst",
           "restore_by": "Senest kl.",
           "restore_tol": "Tag en tidligere time, hvis den højst er så meget dyrere",
-          "only_if_unchanged": "Sæt kun tilbage, hvis ingen har ændret den imens"
+          "only_if_unchanged": "Sæt kun tilbage, hvis ingen har ændret den imens",
+          "auto_all": "I 'Automatisk efter pris': på alle niveauer",
+          "no_power": "Bruger ingen strøm selv"
         },
         "data_description": {
           "pct": "Kun til 'dæmp' eller 'kør med'.",
@@ -429,7 +435,9 @@
           "restore_max_h": "Timer efter sparetilstanden slutter.",
           "restore_by": "Valgfrit klokkeslæt, fx 02:00.",
           "restore_tol": "I prisens enhed, fx 0,10 kr. En tidligere time er bedre for maden og komforten.",
-          "only_if_unchanged": "Fx en kompressor: tændes den igen i hånden under sparetilstanden, får den lov at være bagefter."
+          "only_if_unchanged": "Fx en kompressor: tændes den igen i hånden under sparetilstanden, får den lov at være bagefter.",
+          "auto_all": "Fx Adaptive Lighting-kontakter: lyset er det samme, selv om prisen flytter det automatiske niveau. Vælger du selv et niveau, gælder de valgte niveauer.",
+          "no_power": "Fx en hjælper eller en Adaptive Lighting-kontakt. Den skal ikke have en måler og tælles ikke som 'uden måler'."
         }
       },
       "preview": {
@@ -479,7 +487,7 @@
         "name": "Dagsrapport"
       },
       "tomt_hus_fuld": {
-        "name": "Fuld når alle er væk"
+        "name": "Høj når alle er væk"
       },
       "maskineforslag": {
         "name": "Starttids-forslag til maskiner"
@@ -513,7 +521,7 @@
         "name": "Automatisk Mellem fra"
       },
       "auto_fuld": {
-        "name": "Automatisk Fuld fra"
+        "name": "Automatisk Høj fra"
       },
       "auto_hold_min": {
         "name": "Hold et niveau mindst"
@@ -710,7 +718,7 @@
         },
         "altid": {
           "name": "Altid svagt",
-          "description": "Også på Fuld."
+          "description": "Også på Høj."
         },
         "niveauer": {
           "name": "Niveauer",
@@ -723,6 +731,10 @@
         "lux_max": {
           "name": "Mørkt under",
           "description": "Lux-grænse."
+        },
+        "scene": {
+          "name": "Scene",
+          "description": "En scene med rummets preset."
         }
       }
     },

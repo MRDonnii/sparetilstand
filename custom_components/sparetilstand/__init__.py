@@ -80,7 +80,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         return {"rum": out}
 
     async def _set_profile(call: ServiceCall) -> None:
-        vals = {k: call.data.get(k) for k in ("lys", "pct", "mork", "altid", "niveauer", "lux", "lux_max")}
+        vals = {k: call.data.get(k) for k in ("lys", "pct", "mork", "altid", "niveauer", "lux", "lux_max", "scene")}
         for eng in _engines(hass):
             await eng.set_profile(call.data["area_id"], vals)
 
@@ -131,6 +131,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 vol.Optional("niveauer"): [vol.In(LEVELS)],
                 vol.Optional("lux"): vol.Any(None, cv.entity_id),
                 vol.Optional("lux_max"): vol.Coerce(float),
+                vol.Optional("scene"): vol.Any(None, cv.entity_id),
             }
         ),
     )
