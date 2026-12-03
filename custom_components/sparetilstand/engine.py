@@ -30,6 +30,7 @@ from homeassistant.util import dt as dt_util
 from . import plan as P
 from .control import ControlMixin
 from .categories import CategoriesMixin
+from .suggest import SuggestMixin
 from .cells import CellsMixin
 from .const import (
     ACT_BLOCK,
@@ -226,7 +227,7 @@ def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) ->
     return out
 
 
-class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
+class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin, SuggestMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -324,6 +325,9 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             self.task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
             # 0.1.0b15: the page is made or brought up to date at every start (where the options say).
             self.task(self._sync_page(), "sparetilstand_page")
+            # 0.1.0b24: the weekly suggestions (new devices, level limits): ten minutes after the start, then 6-hourly.
+            self._unsubs.append(async_call_later(hass, 600, self.async_suggest_weekly))
+            self._unsubs.append(async_track_time_interval(hass, self.async_suggest_weekly, timedelta(hours=6)))
 
         if hass.state is CoreState.running:
             self.task(self.emergency_brake(), "sparetilstand_brake")

@@ -425,6 +425,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         DOMAIN, "dagsrapport", _report, schema=vol.Schema({vol.Optional("send", default=False): cv.boolean}),
         supports_response=SupportsResponse.OPTIONAL,
     )
+    # 0.1.0b24: suggestions (new devices, level limits)
+    from .suggest import register_services  # noqa: PLC0415
+
+    register_services(hass, _engines)
     # 0.1.0b15: the cards come with the integration (no card pack needed).
     from .page import async_register_cards  # noqa: PLC0415
 
