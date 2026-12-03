@@ -221,6 +221,10 @@ tilbage) bevares over genindlæsningen.
   der allerede var slukket, kommer tilbage. De kan ikke tilføjes som enheder og tælles ikke med som stik.
 - Tjenestekald til enheder afbrydes efter 30 sekunder (tæller som fejlet).
 
+### Printer med slukket stik (0.1.0b14)
+- Er printerstikket slukket (fx af Sparetilstand selv), regnes printeren ikke som i gang, selv om dens integration
+  er utilgængelig – kun en effektmåling over grænsen siger andet. Så holder udsugningen sig ikke kørende hele perioden.
+
 ### Rettelser fra kodegennemgangen (0.1.0b13)
 - **Prisudfald midt i en periode:** priserne huskes fra midnat i går, og en periode, planen kører, beholder sin start
   og slut, mens prissensoren er væk. Den slukkes altså ikke og tændes igen. Gætte-priser (`forecast`) bruges kun

@@ -551,6 +551,18 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         idle = [s.strip() for s in (o.get(CONF_PRINTER_IDLE_STATES) or DEFAULT_PRINTER_IDLE)]
         plug_on = any(self.hass.states.get(e) is not None and self.hass.states.get(e).state == "on"
                       for e in o.get(CONF_PRINTER_PLUGS, []))
+        plugs = o.get(CONF_PRINTER_PLUGS, [])
+        if plugs and all(self.hass.states.get(e) is not None and self.hass.states.get(e).state == "off" for e in plugs):
+            # 0.1.0b14: every printer plug is off (e.g. switched off by Sparetilstand): no power, no print – the
+            # printer integration is naturally unavailable then. Only a power reading over the limit says otherwise.
+            pst = self.hass.states.get(o[CONF_PRINTER_POWER]) if o.get(CONF_PRINTER_POWER) else None
+            try:
+                high = pst is not None and float(pst.state) >= float(o.get(CONF_PRINTER_POWER_MAX, 30))
+            except (TypeError, ValueError):
+                high = False
+            if not high:
+                self._printer_low_since = None
+                return True
         for e in o.get(CONF_PRINTER_STATUS, []):
             st = self.hass.states.get(e)
             state = st.state if st else "unavailable"
