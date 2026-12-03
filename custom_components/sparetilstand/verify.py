@@ -315,6 +315,7 @@ class Check:
     on: bool  # Sparetilstand was on when the call was made (a switch-off), else a put-back
     session: Any
     back: bool = False  # part of putting things back at the end of a period (for the end report)
+    held: bool = False  # 0.1.0b24: a saved part held the device when the check started (a switch-off)
     tries: int = 0
     seen_ok: bool = False
     t0: float = field(default_factory=time.time)
@@ -358,10 +359,22 @@ class Verifier:
                 rep.setdefault("want", {})[e] = {"d": domain, "s": service, "data": {**data, "entity_id": e}, "w": w}
         if not self.on:
             return
+        held = self._held() if d.get("on") else set()
         for e, w in wants.items():
-            chk = Check(e, domain, service, {**data, "entity_id": e}, w, bool(d.get("on")), d.get("session"), back)
+            chk = Check(e, domain, service, {**data, "entity_id": e}, w, bool(d.get("on")), d.get("session"), back,
+                        held=e in held)
             self.checks[e] = chk
             eng.task(self._run(chk), "sparetilstand_check")
+
+    def _held(self) -> set[str]:
+        """0.1.0b24: the devices a saved part holds now."""
+        try:
+            from .parts import orig_held  # noqa: PLC0415
+
+            return orig_held(self.engine)[0]
+        except Exception:  # noqa: BLE001 - only a safety net
+            _LOGGER.debug("Sparetilstand: held list failed", exc_info=True)
+            return set()
 
     def current(self, chk: Check) -> bool:
         eng = self.engine
@@ -369,6 +382,8 @@ class Verifier:
             return False
         if chk.entity in eng.never_touch():
             return False
+        if chk.on and chk.held and chk.entity not in self._held():
+            return False  # 0.1.0b24: the part was put back (level down, pause, "Lad den køre"): the old off is void
         d = eng.data
         # A switch-off check ends with the period; a put-back check ends when a new period starts.
         return bool(d.get("on")) == chk.on and (not chk.on or d.get("session") == chk.session)
@@ -420,7 +435,8 @@ class Verifier:
                  ("svarer ikke" if st is None or st.state in BAD_STATES else f"er {self._now_text(st, chk.want)}"))
         new = e not in self.failed
         self.failed[e] = {"t": now, "navn": self.name(e), "tekst": tekst, "entity": e,
-                          "d": chk.domain, "s": chk.service, "data": chk.data, "w": chk.want}
+                          "d": chk.domain, "s": chk.service, "data": chk.data, "w": chk.want,
+                          "on": chk.on, "sess": chk.session}
         if not resting:
             self.rest[e] = now
             self.engine.log(f"Tjek: {self.name(e)} {tekst} efter tre forsøg")
@@ -639,12 +655,27 @@ class Verifier:
         d = eng.data
         items: dict[str, dict[str, Any]] = {}
         rep = d.get("slut")
-        if isinstance(rep, dict):
+        on = bool(d.get("on"))
+        if isinstance(rep, dict) and not on:
+            # 0.1.0b24: the end report's put-backs only while Sparetilstand is off (an old button pressed in a new
+            # period must never switch a device on in the middle of it)
             for x in rep.get("fejl") or []:
                 if x.get("entity") and (x.get("d") or isinstance(x.get("orig"), dict)):
                     items[x["entity"]] = x
         for e, x in self.failed.items():
+            if "on" in x and (bool(x["on"]) != on or (on and x.get("sess") != d.get("session"))):
+                continue  # 0.1.0b24: a check from another period / state: void now
             items.setdefault(e, x)
+        held = self._held() if on else set()
+        for e in list(items):
+            x = items[e]
+            st = self.hass.states.get(e)
+            want = x.get("w") if isinstance(x.get("w"), dict) else None
+            if (not on and e in held) or (want and st is not None and matches(st, want)) or (
+                    isinstance(x.get("orig"), dict) and st is not None and same(x["orig"], st)):
+                items.pop(e)  # already right (or still held by a part): nothing to send
+                if e not in held:
+                    self.failed.pop(e, None)
         if not items:
             return 0
         self.rest = {k: v for k, v in self.rest.items() if k not in items}

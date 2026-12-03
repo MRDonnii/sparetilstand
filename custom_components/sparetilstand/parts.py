@@ -88,6 +88,7 @@ HEAT_RESTORE_MAX_S = 600.0  # after this, try to put the settings back even if t
 HEAT_SETTLE_S = 120.0  # 0.1.0b12: the longest wait for a unit to stop before its supply is cut
 RESTORE_RETRY_MAX_S = 6 * 3600.0  # 0.1.0b18: a failed put-back is tried again this long
 HEAT_GIVE_UP_S = 900.0  # 0.1.0b18: a unit that does not stop in this time keeps its supply this period
+FORCED_AGAIN_S = 300.0  # 0.1.0b24: a forced part switched on by others is switched off again at most this often
 HEAT_IDLE_W = 30.0  # 0.1.0b12: under this (or the standby limit) a unit counts as stopped
 BAD = (STATE_UNAVAILABLE, STATE_UNKNOWN, None)
 
@@ -143,14 +144,39 @@ def orig_take(engine: Engine, entity: str, live: dict[str, Any]) -> dict[str, An
     if not fresh and "b" in ent and live.get("s") not in (*BAD_STATES, None) and not same(ent["f"], _State(entity, live)):
         # Taken again after it was put back, and it differs from the state from before now: either our put-back has
         # not landed yet (keep the stored state) or someone changed it after it was back (their state counts).
+        # 0.1.0b24: only a PERSON's change counts (a tap in the app, a wall switch automation marked as manual, or a
+        # change the read-back check saw a person make). An automation (e.g. a YAML guard or the room's own light
+        # automation) that changed it after it was back never becomes the new "before": that gave on/off ping-pong
+        # and the wrong state at the end of the period.
         left = float((getattr(getattr(engine, "verify", None), "left", None) or {}).get(entity, 0.0))
-        fresh = bool(ent.get("ok")) or left >= float(ent["b"])
+        fresh = left >= float(ent["b"]) or _person_changed(engine, entity, float(ent["b"]))
     if fresh:
         ent = {"f": dict(live), "t": time.time()}
         store[entity] = ent
     for k in ("b", "ok", "skip"):
         ent.pop(k, None)
     return dict(ent["f"])
+
+
+def _person_changed(engine: Engine, entity: str, since: float) -> bool:
+    """0.1.0b24: the entity's last change after `since` was made by a person (user id, or a "manual" automation)."""
+    hass = getattr(engine, "hass", None)
+    st = hass.states.get(entity) if hass is not None else None
+    ctx = getattr(st, "context", None)
+    if st is None or ctx is None:
+        return False
+    try:
+        if st.last_updated.timestamp() < since - 1:
+            return False
+    except (AttributeError, TypeError):
+        return False
+    if ctx.user_id:
+        return True
+    manual = getattr(engine, "manual_context", None)
+    try:
+        return bool(manual and manual(ctx))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def orig_skip(engine: Engine, ids: Any, person: bool = False) -> None:
@@ -1760,6 +1786,12 @@ class CustomPart(Part):
             cyc = await self._cycle(saved, now)
             if cyc is not None:
                 return cyc
+        if (self._forced(ctx) and str(self.value()) == "off" and self.state(self.entity) == STATE_ON
+                and now - float(saved.get("fx") or 0) >= FORCED_AGAIN_S):
+            # 0.1.0b24: held by force (a light profile wins over its Adaptive Lighting switch) and switched on by
+            # something else: off again – at most once per FORCED_AGAIN_S, so it never becomes a fast to and fro.
+            await self._set("off")
+            return dict(saved, fx=now)
         if saved.get("paused"):
             if self.busy():
                 return dict(saved, pt=now)
@@ -1790,9 +1822,12 @@ class CustomPart(Part):
         if saved.get("paused"):
             return None
         prev = saved.get("prev") or {}
-        if self.only_if_unchanged() and not self.still_saving(saved.get("v")):
+        changed = not self.still_saving(saved.get("v"))
+        if changed and (self.only_if_unchanged() or _person_changed(
+                self.engine, self.entity, float(_f(saved.get("ot"), None) or _f(saved.get("_t"), 0.0) or 0.0))):
+            # changed while saving – by anyone for an "only if unchanged" part, else by a PERSON (0.1.0b24): leave it
             orig_skip(self.engine, [self.entity], person=True)
-            return None  # changed by hand while saving: leave it as the user set it
+            return None
         if (self.cfg.get("restore_cheap") and not ctx.get("now") and not ctx.get("haste")
                 and not same(prev, self.hass.states.get(self.entity))):
             now = time.time()
@@ -1803,11 +1838,28 @@ class CustomPart(Part):
                     self.engine.log(f"{self.cfg.get('name') or self.entity} sættes tilbage kl. "
                                     f"{dt_util.as_local(dt_util.utc_from_timestamp(at)).strftime('%H:%M')} (billigste time)")
                 saved = {**saved, "rt": at}
-            if now < at:
+            if now < at and not self._must_put_back(saved, now):
                 return saved
         if not await self._put_back(prev):
             return self._retry(saved)  # 0.1.0b18: the call failed – try again next run
         return None
+
+    def _must_put_back(self, saved: dict[str, Any], now: float) -> bool:
+        """0.1.0b24: waiting for the cheapest hour never beats the safety rules: a device that has been off for its
+        "Højst slukket" time, or whose temperature is over the limit (or cannot be read), is put back now."""
+        if str(saved.get("v", self.cfg.get("value", "off"))) != "off":
+            return False
+        if self.max_off_s():
+            ot = _f(saved.get("ot"), None) or _f(saved.get("_t"), None)
+            if ot is not None and now - ot >= self.max_off_s():
+                self.engine.log(f"{self.cfg.get('name') or self.entity} har været slukket i "
+                                f"{round(self.max_off_s() / 60)} min – sættes tilbage nu")
+                return True
+        if self.cfg.get("temp_entity") and self.domain in TEMP_DOMAINS and self.temp_hot():
+            self.engine.log(f"{self.cfg.get('name') or self.entity} er for varm ({self._temp_text()}) – "
+                            "sættes tilbage nu")
+            return True
+        return False
 
     def only_if_unchanged(self) -> bool:
         """Put back only when nobody changed it meanwhile. 0.1.0b13: Adaptive Lighting switches default to yes (other

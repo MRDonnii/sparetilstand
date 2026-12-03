@@ -520,6 +520,13 @@ class SuggestMixin:
             price_ent = self.options.get(CONF_PRICE_ENTITY)
             prow = await self._suggest_stats({price_ent} if price_ent else set(), DAYS_PRICE, {"mean", "state"})
             prices_all = hourly_prices(prow.get(price_ent) or [])
+            if not prices_all:
+                # 0.1.0b24: no history (no recorder yet, or no price statistics): keep the list as it is and look
+                # again tomorrow, not in a week
+                d["status"] = "ingen historik"
+                d["t"] = time.time() - WEEK_S + 86400
+                self.save()
+                return {"status": d["status"], "antal": len(d["liste"]), "maalere": 0}
             d["graenser"] = self._limit_view(prices_all)
             cutoff = time.time() - DAYS_USE * 86400
             prices = {h: p for h, p in prices_all.items() if h >= cutoff}
@@ -604,8 +611,8 @@ class SuggestMixin:
             machines = list(self.options.get(CONF_MACHINES) or [])
             if meter not in machines:
                 machines.append(meter)
-                d["liste"] = [x for x in d["liste"] if x.get("entity_id") != entity_id]
                 await self._update_options({CONF_MACHINES: machines})
+            d["liste"] = [x for x in d["liste"] if x.get("entity_id") != entity_id]  # 0.1.0b24: only once it worked
             return "maskine"
         guard = dict(sug.get("vagt") or {})
         power = self.power_entity(entity_id)
@@ -615,8 +622,10 @@ class SuggestMixin:
         if power and sug.get("i_brug_over_w"):
             guard["under_watt"] = sug["i_brug_over_w"]  # "in use" starts above its own standby
         acts = {lv: sug["handling"] for lv in self.levels()}
-        d["liste"] = [x for x in d["liste"] if x.get("entity_id") != entity_id]
-        return await self.add_device(entity_id, name=sug.get("navn"), actions=acts, guard=guard or None)
+        res = await self.add_device(entity_id, name=sug.get("navn"), actions=acts, guard=guard or None)
+        d["liste"] = [x for x in d["liste"] if x.get("entity_id") != entity_id]  # 0.1.0b24: only once it was added
+        self.save()
+        return res
 
     def dismiss_suggestion(self, entity_id: str, undo: bool = False) -> None:
         d = self._sugg()
