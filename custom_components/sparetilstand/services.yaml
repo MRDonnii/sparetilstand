@@ -127,7 +127,7 @@ set_del_niveau:
       required: true
       selector:
         select:
-          options: ["ror_ikke", "sluk", "taend", "vaerdi", "trin_ned", "laveste", "normalt", "svagt", "preset", "slukket", "standard"]
+          options: ["ror_ikke", "sluk", "taend", "vaerdi", "trin_ned", "laveste", "normalt", "svagt", "preset", "slukket", "bevaegelse", "standard"]
 tilfoej_enhed:
   fields:
     entity_id:

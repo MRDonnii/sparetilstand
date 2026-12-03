@@ -45,6 +45,7 @@ from .const import (
     CONF_NOTIFY,
     CONF_NOTIFY_AFTER,
     CONF_NOTIFY_URL,
+    CONF_OUTDOOR_AREAS,
     CONF_PLUG_LABEL,
     CONF_PLUGS,
     CONF_PREHEAT_CLIMATES,
@@ -101,6 +102,7 @@ from .const import (
     LEVEL_NAMES,
     LEVELS,
     NUMBERS,
+    OUTDOOR_AREAS,
     PLUG_LABEL_COLOR,
     PLUG_LABEL_DESCRIPTION,
     PLUG_LABEL_ICON,
@@ -363,6 +365,9 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_DIM_EXCLUDE_PATTERN, o): sel.TextSelector(),
                 _opt(CONF_LIGHT_AUTOMATIONS, o): _ent(["automation"], True),
                 _opt(CONF_MANUAL_AUTOMATIONS, o): _ent(["automation"], True),
+                _opt(CONF_OUTDOOR_AREAS, o): sel.SelectSelector(sel.SelectSelectorConfig(
+                    options=[sel.SelectOptionDict(value=k, label=v[0]) for k, v in OUTDOOR_AREAS.items()],
+                    multiple=True)),
             }
         )
 
