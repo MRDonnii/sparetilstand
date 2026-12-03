@@ -411,3 +411,31 @@ async def test_scene_targets_expand_a_light_group(hass):
     from types import SimpleNamespace
     eng = SimpleNamespace(hass=hass, _expand=expand, never_touch=set)
     assert sorted(LightGuard(eng).scene_targets("scene.wc")) == ["light.wc_2", "light.wc_3"]
+
+
+async def test_fade_when_turning_on_presets(hass, calls, monkeypatch):  # noqa: F811
+    """0.1.0b21: "Fade ved tænding" (default 1 s, 0-5 in half seconds) on the scene, the lamp fallback and the guard's
+    retries – never on the dimming cap."""
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    from custom_components.sparetilstand import lightprofiles as LP
+
+    set_world(hass)
+    scene_on = async_mock_service(hass, "scene", "turn_on")
+    _, eng = await setup(hass, monkeypatch, dry=False, calls=calls)
+    assert eng.fade_s() == 1 and hass.states.get("number.sparetilstand_fade_sek").state == "1.0"
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set("scene.sparetilstand_k", "2026-12-03", {"entity_id": ["light.a"], "id": "sk"})
+    hass.states.async_set("light.a", "off")
+    await eng.set_profile("k", {"lys": ["light.a"], "pct": 10, "niveauer": ["Let", "Mellem", "Fuld"]})
+    await eng.set_option("profiles_on", True)
+    await eng.set_option("level", "Automatisk efter pris")
+    await eng.set_on(True)
+    await eng.async_run()
+    await eng.turn_on_room("k")
+    assert scene_on[-1].data["transition"] == 1
+    await eng.set_number("fade_sek", 2.5)
+    hass.states.async_set("light.a", "off")
+    await eng.turn_on_room("k")
+    assert scene_on[-1].data["transition"] == 2.5
+    assert LP.call_groups({"pct": 10}, ["light.x"], set(), 2400, transition=eng.fade_s())[0]["transition"] == 2.5

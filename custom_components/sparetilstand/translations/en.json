@@ -627,6 +627,9 @@
       },
       "nedetid_timer": {
         "name": "Put everything back after a downtime of"
+      },
+      "fade_sek": {
+        "name": "Fade when turning on"
       }
     },
     "sensor": {

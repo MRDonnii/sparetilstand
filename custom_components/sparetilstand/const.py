@@ -185,6 +185,8 @@ NUMBERS: dict[str, tuple[float, float, float, float, str | None, str]] = {
     # 0.1.0b20: after a downtime this long (hours) everything is put back at once at the start (0: only when the period
     # ended meanwhile)
     "nedetid_timer": (2.0, 0.0, 24.0, 0.5, "h", "mdi:restart-alert"),
+    # 0.1.0b21: the spare light (room presets) turns on softly over this many seconds (0 = at once)
+    "fade_sek": (1.0, 0.0, 5.0, 0.5, "s", "mdi:transition"),
 }
 
 # Option keys

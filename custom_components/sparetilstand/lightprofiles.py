@@ -88,7 +88,8 @@ def _lamps(raw: Any, lys: list[str]) -> dict[str, dict[str, int | None]]:
     return out
 
 
-def call_groups(profile: dict[str, Any], lamps: list[str], warm: set[str], kelvin: int) -> list[dict[str, Any]]:
+def call_groups(profile: dict[str, Any], lamps: list[str], warm: set[str], kelvin: int,
+                transition: float = 0) -> list[dict[str, Any]]:
     """light.turn_on calls that put `lamps` straight at the profile (no fade): one per brightness/colour."""
     saved = profile.get("lamper") or {}
     groups: dict[tuple[int, int | None], list[str]] = {}
@@ -102,7 +103,7 @@ def call_groups(profile: dict[str, Any], lamps: list[str], warm: set[str], kelvi
         data: dict[str, Any] = {"entity_id": ids, "brightness_pct": pct}
         if k:
             data["color_temp_kelvin"] = k
-        data["transition"] = 0
+        data["transition"] = transition  # 0.1.0b21: "Fade ved tænding" (a fade from off up to the preset)
         out.append(data)
     return out
 

@@ -627,6 +627,9 @@
       },
       "nedetid_timer": {
         "name": "Sæt alt tilbage efter nedetid på"
+      },
+      "fade_sek": {
+        "name": "Fade ved tænding"
       }
     },
     "sensor": {

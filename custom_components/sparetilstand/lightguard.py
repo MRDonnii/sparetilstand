@@ -4,7 +4,7 @@ Read HA's loaded scene definition, so scene-editor changes apply immediately.
 Never replay a whole room: retry only lamps that missed the requested state.
 
 0.1.0b18 (review of the first version):
-  * a retry always carries the lamp's own brightness from the scene (transition 0); a lamp whose scene entry has no
+  * a retry always carries the lamp's own brightness from the scene (0.1.0b21: with the "Fade ved tænding" fade); a lamp whose scene entry has no
     brightness is not retried, so a retry can never light it at full first and dim it after;
   * a lamp that matched once and then changed by itself (a person, a Hue dimmer or the app) is left alone;
   * a lamp that is unavailable is not retried; a lamp that failed three times rests for an hour (FAILED_REST_S),
@@ -229,7 +229,8 @@ class LightGuard:
                 for eid, attrs in missing.items():
                     if not self.active(request):
                         return
-                    await self.engine.call("light", "turn_on", {"entity_id": eid, **attrs, "transition": 0}, check=False)
+                    fade = self.engine.fade_s() if hasattr(self.engine, "fade_s") else 0
+                    await self.engine.call("light", "turn_on", {"entity_id": eid, **attrs, "transition": fade}, check=False)
             await self.wait(3)
             if not self.active(request):
                 return
