@@ -818,6 +818,11 @@ washing machines/dishwashers/dryers go to the start-time tips. Constant use of 1
 limits are suggested from the last 90 days of prices (top 10/5/2 % with three levels) and set with
 `sparetilstand.brug_graenseforslag`. Nothing is switched or changed until "Tilføj" or "Brug forslaget" is pressed.
 
+### Overview (0.1.0b25)
+- **Slukket lige nu** (`sensor.sparetilstand_slukket_nu`): every device Sparetilstand holds right now, with its status (switched off, waiting for the cheapest hour, waiting because it is in use, failed, switched on by a person). "Tænd igen" (service `sparetilstand.taend_igen`, field `del`) puts it back at once and leaves it alone for the rest of the period.
+- **Besparelse over tid** (`sensor.sparetilstand_besparelse_historik`): the saving per day (kept for 400 days in its own store), the last 12 months and the devices that saved the most. Months before the daily history come from the month report.
+- **Expected saving per hour**: the plan sensor's `forventet_pr_time` (per price slot). The price charts show it in the tooltip and as a total next to the plan line.
+
 ### FAQ
 - **HA restarts during a period?** Nothing is lost; the period continues and everything is restored on time.
 - **Can I still switch lights on myself?** Always.

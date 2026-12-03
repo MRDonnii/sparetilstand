@@ -18,12 +18,13 @@ const pkg = JSON.parse(fs.readFileSync(path.join(cards, "package.json"), "utf8")
 let rev = "";
 try { rev = execSync("git rev-parse --short HEAD", { cwd: cards }).toString().trim(); } catch { /* not a checkout */ }
 
-const TAGS = [["ha-power-save-card", "sparetilstand-card"], ["th-electricity-price-card", "sparetilstand-price-card"]];
+const TAGS = [["ha-power-save-card", "sparetilstand-card"], ["th-electricity-price-card", "sparetilstand-price-card"],
+  ["ha-power-save-off-card", "sparetilstand-slukket-card"]]; // b25: the small "Slukket lige nu" card
 const NAMES = [["HA Power Save Card", "Sparetilstand"], ["TH Electricity Price Card", "Sparetilstand – elpris"]];
 const rename = {
   name: "rename-tags",
   setup(b) {
-    b.onLoad({ filter: /(ha-power-save-card|th-electricity-price-card)\.js$/ }, (args) => {
+    b.onLoad({ filter: /(ha-power-save-card|th-electricity-price-card|ha-power-save-card[\\/]overview)\.js$/ }, (args) => {
       let src = fs.readFileSync(args.path, "utf8");
       for (const [a, z] of [...TAGS, ...NAMES]) src = src.split(a).join(z);
       return { contents: src, loader: "js" };

@@ -719,6 +719,12 @@
       },
       "maanedsrapport": {
         "name": "Sparet denne måned"
+      },
+      "slukket_nu": {
+        "name": "Slukket lige nu"
+      },
+      "besparelse_historik": {
+        "name": "Besparelse over tid"
       }
     },
     "binary_sensor": {
@@ -1340,6 +1346,16 @@
     "brug_graenseforslag": {
       "name": "Brug de foreslåede grænser",
       "description": "Sætter niveauernes prisgrænser til forslaget ud fra de sidste måneders priser."
+    },
+    "taend_igen": {
+      "name": "Tænd igen",
+      "description": "Sæt én enhed tilbage nu og lad den være resten af perioden (knappen «Tænd igen»).",
+      "fields": {
+        "del": {
+          "name": "Enhed",
+          "description": "Rækkens id fra sensor.sparetilstand_slukket_nu (attributten liste)."
+        }
+      }
     }
   },
   "selector": {
