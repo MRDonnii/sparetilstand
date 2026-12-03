@@ -238,8 +238,11 @@ class CellsMixin:
         v = (self.cells().get(row_id) or {}).get(level)
         return v if isinstance(v, str) else None
 
-    def cell(self, row_id: str, level: str | None, light: str | None = None) -> str:
+    def cell(self, row_id: str, level: str | None, light: str | None = None, base: bool = False) -> str:
         lvl = level if level in LEVELS else self.levels()[0]
+        away = None if base else self.away_cell(row_id, lvl)  # 0.1.0b22: "Når ingen er hjemme" (away.py)
+        if away is not None:
+            return away
         if row_id == "ventilation" and not self.matrix_row(lvl).get("e"):
             return ACT_LEAVE  # on/off of ventilation is the grouped table's "e"; a cell only holds the mode
         own = self.own_cell(row_id, lvl)
@@ -250,7 +253,7 @@ class CellsMixin:
         return own if own is not None else self.derived_cell(row_id, lvl, light)
 
     def has_cells(self, prefix: str) -> bool:
-        return any(k.startswith(prefix) and v for k, v in self.cells().items())
+        return any(k.startswith(prefix) and v for k, v in self.cells().items()) or self.away_has(prefix)
 
     # ------------------------------------------------------------------ what the run uses
     def selection(self, level: str | None) -> dict[str, Any]:
@@ -272,6 +275,8 @@ class CellsMixin:
         for k, v in self.cells().items():
             if k.startswith("rum:") and isinstance(v, dict) and isinstance(v.get(lvl), str):
                 out[k[4:]] = v[lvl]
+        if level == self.data.get("active_level"):
+            out.update(self.away_rooms())  # 0.1.0b22: "Når ingen er hjemme"
         return out
 
     def outdoor_areas(self) -> list[str]:
@@ -347,7 +352,7 @@ class CellsMixin:
         for r in arranged:
             own_names = r.pop("navne", {})
             row = {**r, "handlinger": [{"id": a, "navn": own_names.get(a, ACTION_NAMES[a])} for a in r["handlinger"]],
-                   "celler": {x: self.cell(r["id"], x) for x in lv},
+                   "celler": {x: self.cell(r["id"], x, base=True) for x in lv},
                    "egne": [x for x in lv if self.own_cell(r["id"], x) is not None]}
             if ACT_CONFIRM in r["handlinger"]:
                 row["advarsel"] = self.adv_row_info(r["id"])  # 0.1.0b11
@@ -367,8 +372,10 @@ class CellsMixin:
                                             "temp_graense": cp.cfg.get("temp_max"), "temp_standard": cp.temp_default(),
                                             "temp_nu": cp.temp_now(), "temp_margen": TEMP_MARGIN_C})
             rows.append(row)
+        self.b22_matrix(rows)  # 0.1.0b22: "Når ingen er hjemme" and "Start når det er billigst" per row
         return {"niveauer": [{"id": x, "navn": names[x], "farve": colours[x]} for x in lv], "raekker": rows,
-                "kategorier": cats, "hjaelp": general_help(self),
+                "vaek": self.away_view(),
+                "kategorier": cats, "hjaelp": general_help(self) + self.b22_help(),
                 "handling_navne": dict(ACTION_NAMES), "auto_lys_niveau": self.auto_light_level(),
                 "advarsel_stille": self.adv_quiet(),
                 "kan_tilfoejes": {"domains": list(CUSTOM_DOMAINS), "forbudte": sorted(FORBIDDEN_DOMAINS)}}
