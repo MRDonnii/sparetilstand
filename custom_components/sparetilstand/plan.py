@@ -8,7 +8,7 @@ The rule is the same as the YAML version (custom_templates/sparetilstand.jinja):
 * build_plan(...)              "Over prisgrænsen" = expensive periods; "Kun de dyreste timer" = periods over the
                                "always" price (they always run); "Hele dagen" = 00-24 on days that run.
 * level_times(...)             which level each part of a period gets ("Automatisk efter pris" = by the price,
-                               a level is held at least hold seconds, except a jump up to Fuld).
+                               only a step down waits for the hold time; 0.1.0b10: 1-5 levels).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
-from .const import LEVEL_AUTO, LEVEL_FULD, LEVEL_LET, LEVEL_MELLEM, LEVEL_NAMES, LEVELS, WHEN_DAY, WHEN_TOP
+from .const import LEVEL_AUTO, LEVEL_LET, LEVEL_MELLEM, LEVEL_NAMES, LEVELS, WHEN_DAY, WHEN_TOP
 
 
 @dataclass(frozen=True)
@@ -205,17 +205,17 @@ def days(
 
 
 def level_up(cur: str | None, new: str) -> bool:
-    """True when `new` saves more than `cur` (Let < Mellem < Fuld)."""
-    order = [LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD]
-    return cur in order and new in order and order.index(new) > order.index(cur)
+    """True when `new` saves more than `cur` (Let < Mellem < Fuld < Niveau4 < Niveau5)."""
+    return cur in LEVELS and new in LEVELS and LEVELS.index(new) > LEVELS.index(cur)
 
 
-def level_for_price(price: float, mellem: float, fuld: float) -> str:
-    """The highest level whose limit the price has reached (equal limits: the higher level wins)."""
-    if price >= fuld:
-        return LEVEL_FULD
-    if price >= mellem:
-        return LEVEL_MELLEM
+def level_for_price(price: float, *limits: float) -> str:
+    """The highest level whose limit the price has reached (equal limits: the higher level wins).
+    `limits` are the limits of level 2, 3, ... (level 1 has no limit here: inside a period it is the floor), so
+    level_for_price(p, mellem, fuld) works as before, and with no limits (1 level) it is always level 1."""
+    for i in range(min(len(limits), len(LEVELS) - 1) - 1, -1, -1):
+        if price >= limits[i]:
+            return LEVELS[i + 1]
     return LEVEL_LET
 
 
@@ -228,10 +228,13 @@ def level_times(
     fuld: float,
     hold_s: float,
     tz: tzinfo,
+    limits: list[float] | tuple[float, ...] | None = None,
 ) -> list[dict[str, str]]:
-    """Same as st_niveau_tider in the YAML version."""
+    """Same as st_niveau_tider in the YAML version. `limits` (0.1.0b10) are the limits of level 2..N; when not given
+    they are (mellem, fuld) as before."""
     if choice != LEVEL_AUTO:
         return [{"start": start_iso, "slut": end_iso, "niveau": choice if choice in LEVELS else LEVEL_LET}]
+    lims = tuple(limits) if limits is not None else (mellem, fuld)
     s0 = datetime.fromisoformat(start_iso).timestamp()
     e0 = datetime.fromisoformat(end_iso).timestamp()
     out: list[dict[str, str]] = []
@@ -240,7 +243,7 @@ def level_times(
     for x in slots:
         if not (x.e > s0 and x.s < e0):
             continue
-        t = level_for_price(x.p, mellem, fuld)
+        t = level_for_price(x.p, *lims)
         xs = max(x.s, s0)
         if cur is None:
             cur, since = t, s0
@@ -264,6 +267,8 @@ class PlanSettings:
     auto_mellem: float = 6.5
     auto_fuld: float = 8.0
     hold_min: float = 30.0
+    # 0.1.0b10: the limits of level 2..N (None: (auto_mellem, auto_fuld), i.e. 3 levels as before)
+    limits: tuple[float, ...] | None = None
 
 
 def build_plan(slots: list[Slot], cfg: PlanSettings, tz: tzinfo) -> dict[str, list[dict[str, Any]]]:
@@ -290,7 +295,8 @@ def build_plan(slots: list[Slot], cfg: PlanSettings, tz: tzinfo) -> dict[str, li
         plan = dyre
     hold = cfg.hold_min * 60
     plan = [
-        dict(p, niveauer=level_times(p["start"], p["slut"], cfg.level, slots, cfg.auto_mellem, cfg.auto_fuld, hold, tz))
+        dict(p, niveauer=level_times(p["start"], p["slut"], cfg.level, slots, cfg.auto_mellem, cfg.auto_fuld, hold, tz,
+                                     limits=cfg.limits))
         for p in plan
     ]
     return {"perioder": plan, "dyre": dyre}
@@ -314,8 +320,9 @@ def time_span(start: str, end: str) -> str:
     return "hele dagen" if a == "00.00" and b == "00.00" else f"kl. {a}–{b}"
 
 
-def level_text(levels: list[dict[str, str]]) -> str:
-    return ", ".join(f"{hhmm(x['start'])}–{hhmm(x['slut'])} {LEVEL_NAMES.get(x['niveau'], x['niveau'])}" for x in levels)
+def level_text(levels: list[dict[str, str]], names: dict[str, str] | None = None) -> str:
+    nm = {**LEVEL_NAMES, **(names or {})}
+    return ", ".join(f"{hhmm(x['start'])}–{hhmm(x['slut'])} {nm.get(x['niveau'], x['niveau'])}" for x in levels)
 
 
 def kr(value: float) -> str:
