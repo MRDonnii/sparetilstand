@@ -15,13 +15,16 @@ from .entity import SpareEntity
 from .extras import GROUP_NAMES
 
 KEYS = ["status", "tekst", "plan", "dele", "aktivt_niveau", "sparet_effekt", "sparet_i_dag", "sparet_i_alt",
-        "forventet", "sparet_kwh_i_alt", "logbog", "maanedsrapport"]
+        "forventet", "sparet_kwh_i_alt", "logbog", "maanedsrapport", "slukket_nu", "besparelse_historik",
+        "sundhed"]
 ICONS = {
     "status": "mdi:leaf", "tekst": "mdi:text", "plan": "mdi:calendar-clock", "dele": "mdi:format-list-checks",
     "aktivt_niveau": "mdi:gauge", "sparet_effekt": "mdi:flash-off", "sparet_i_dag": "mdi:piggy-bank-outline",
     "sparet_i_alt": "mdi:piggy-bank",
     "forventet": "mdi:piggy-bank-outline", "sparet_kwh_i_alt": "mdi:lightning-bolt-outline",
     "logbog": "mdi:book-clock-outline", "maanedsrapport": "mdi:calendar-month-outline",
+    "slukket_nu": "mdi:power-plug-off-outline", "besparelse_historik": "mdi:chart-bar",  # 0.1.0b25
+    "sundhed": "mdi:clipboard-check-outline",  # 0.1.0b26
 }
 GROUP_LABEL = {
     "lys": "Lys", "pynt": "Pynt", "skaerm": "Skærm", "varme": "Varmepumper", "ventilation": "Ventilation",
@@ -50,6 +53,8 @@ class SpareSensor(SpareEntity, SensorEntity):
         "perioder", "dyre", "blocks", "log", "niveau_indhold", "aktive_dele", "saetter_tilbage",
         "niveau_liste", "del_matrix", "tjek", "forslag_nye",
         "poster", "enheder", "slags", "denne_maaned", "tidligere", "forklaring",  # 0.1.0b23
+        "forventet_pr_time", "liste", "pr_status", "dage", "maaneder", "top_maaned", "top_aar",  # 0.1.0b25
+        "problemer", "sundhed",  # 0.1.0b26
     })
 
     def __init__(self, engine, key: str) -> None:
@@ -66,7 +71,7 @@ class SpareSensor(SpareEntity, SensorEntity):
                 # 0.1.0b13: TOTAL (not TOTAL_INCREASING) – a total can go down (a part removed, a correction), and a
                 # drop must not be read as a meter reset by the statistics.
                 self._attr_state_class = SensorStateClass.TOTAL
-        elif key == "maanedsrapport":
+        elif key in ("maanedsrapport", "besparelse_historik"):
             self._attr_native_unit_of_measurement = "kr"
             self._attr_suggested_display_precision = 2
         elif key == "forventet":
@@ -110,6 +115,12 @@ class SpareSensor(SpareEntity, SensorEntity):
             return e.logbook.state()
         if k == "maanedsrapport":
             return e.month.state()
+        if k == "slukket_nu":
+            return e.overview.summary()["slukket"]
+        if k == "besparelse_historik":
+            return e.overview.history.state()
+        if k == "sundhed":
+            return e.health.state()
         return None
 
     @property
@@ -123,7 +134,8 @@ class SpareSensor(SpareEntity, SensorEntity):
                     "forventet_kr": f.get("kr"), "forventet_kwh": f.get("kwh"), "forventet_dag": f.get("dag"),
                     "forventet_periode": f.get("periode"),
                     "i_morgen": e.tomorrow, "laast_niveau": d.get("lock_level") or None,
-                    "hvidevare_start": e.machine_jobs_view()}  # 0.1.0b22: shown in the price graph
+                    "hvidevare_start": e.machine_jobs_view(),  # 0.1.0b22: shown in the price graph
+                    "forventet_pr_time": e.overview.hour_savings()}  # 0.1.0b25: expected saving per price slot
         if k == "dele":
             lv = e.levels()
             names = e.level_names()
@@ -178,6 +190,8 @@ class SpareSensor(SpareEntity, SensorEntity):
                 "vaek": e.away_view(),
                 # 0.1.0b24: suggested new devices (own section for high standby) and level limits
                 "forslag_nye": e.suggestions_view(),
+                # 0.1.0b26: the health check ("Alt klar" or the list)
+                "sundhed": e.health.view(),
             }
         if k == "status":
             return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),
@@ -200,6 +214,13 @@ class SpareSensor(SpareEntity, SensorEntity):
             return e.logbook.view()
         if k == "maanedsrapport":
             return e.month.view()
+        if k == "slukket_nu":
+            rows = e.overview.off_now()
+            return {"liste": rows, **e.overview.summary(rows), "aktiv": bool(d.get("on")), "provekorsel": e.dry_run}
+        if k == "besparelse_historik":
+            return e.overview.history.view()
+        if k == "sundhed":
+            return e.health.view()
         if k == "forventet":
             f = e.forecast
             return {"kwh": f.get("kwh"), "dag": f.get("dag"), "periode": f.get("periode"),

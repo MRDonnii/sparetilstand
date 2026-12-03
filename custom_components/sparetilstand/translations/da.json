@@ -719,6 +719,15 @@
       },
       "maanedsrapport": {
         "name": "Sparet denne måned"
+      },
+      "slukket_nu": {
+        "name": "Slukket lige nu"
+      },
+      "besparelse_historik": {
+        "name": "Besparelse over tid"
+      },
+      "sundhed": {
+        "name": "Sundhedstjek"
       }
     },
     "binary_sensor": {
@@ -1340,6 +1349,84 @@
     "brug_graenseforslag": {
       "name": "Brug de foreslåede grænser",
       "description": "Sætter niveauernes prisgrænser til forslaget ud fra de sidste måneders priser."
+    },
+    "taend_igen": {
+      "name": "Tænd igen",
+      "description": "Sæt én enhed tilbage nu og lad den være resten af perioden (knappen «Tænd igen»).",
+      "fields": {
+        "del": {
+          "name": "Enhed",
+          "description": "Rækkens id fra sensor.sparetilstand_slukket_nu (attributten liste)."
+        }
+      }
+    },
+    "sundhedstjek": {
+      "name": "Sundhedstjek nu",
+      "description": "Tjekker at alle enheder, målere, prissensoren og telefonerne, som Sparetilstand bruger, findes, svarer og viser fornuftige tal. Ændrer intet."
+    },
+    "proev_i_morgen": {
+      "name": "Prøv i morgen",
+      "description": "Viser hvad morgendagens plan vil gøre – niveau, hvad hver del slukker og hvornår, og hvad der sættes tilbage – uden at røre noget.",
+      "fields": {
+        "dato": {
+          "name": "Dato",
+          "description": "I dag eller i morgen (standard i morgen)."
+        }
+      }
+    },
+    "eksporter_opsaetning": {
+      "name": "Eksportér opsætning",
+      "description": "Indstillinger, niveauer, grænser, rækker, kategorier, egne dele, lysprofiler, advarsler og Rør aldrig disse som én tekst (også en sikkerhedskopi). Telefoner står for sig og indlæses aldrig blindt.",
+      "fields": {
+        "fra_backup": {
+          "name": "Fra kopien",
+          "description": "Opsætningen som den var før sidste indlæsning."
+        }
+      }
+    },
+    "importer_opsaetning": {
+      "name": "Indlæs opsætning",
+      "description": "Tjekker en eksporteret opsætning (ændrer intet) eller indlæser den. Enheder, som denne Home Assistant ikke har, skal vælges eller springes over først. Kun mens Sparetilstand er slået fra.",
+      "fields": {
+        "opsaetning": {
+          "name": "Opsætning",
+          "description": "Den eksporterede opsætning (tekst eller objekt)."
+        },
+        "kort": {
+          "name": "Valg",
+          "description": "En oversigt: enhed eller rum i filen → enhed eller rum her (tom for at springe over)."
+        },
+        "anvend": {
+          "name": "Indlæs",
+          "description": "Indlæs opsætningen (fra: kun tjek)."
+        },
+        "med_telefoner": {
+          "name": "Med telefoner",
+          "description": "Tag også telefonerne fra filen, som findes på denne Home Assistant."
+        }
+      }
+    },
+    "set_forbered": {
+      "name": "Forbered før perioden",
+      "description": "Et forspring til én enhed i de billige minutter lige før en planlagt periode (koldere, varmere, holdt tændt eller et højere ventilationstrin). Sættes tilbage som før, når perioden starter. 0 minutter slår det fra.",
+      "fields": {
+        "del": {
+          "name": "Enhed",
+          "description": "Rækkens id (custom_..., varme:climate..., ventilation)."
+        },
+        "minutter": {
+          "name": "Minutter",
+          "description": "Hvor længe før starten (0 = fra)."
+        },
+        "maal": {
+          "name": "Hvad",
+          "description": "koldere, varmere, taendt (hold tændt) eller trin (ventilationstrin)."
+        },
+        "vaerdi": {
+          "name": "Værdi",
+          "description": "Grader (0,5-5) eller ventilationstrinnet (1-10)."
+        }
+      }
     }
   },
   "selector": {
@@ -1392,6 +1479,14 @@
         "own": "Egen side i sidemenuen",
         "tab": "Som fane på en eksisterende side",
         "none": "Opret ikke side"
+      }
+    },
+    "maal": {
+      "options": {
+        "koldere": "Koldere",
+        "varmere": "Varmere",
+        "taendt": "Hold tændt",
+        "trin": "Højere trin"
       }
     }
   },

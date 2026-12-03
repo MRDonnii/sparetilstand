@@ -594,6 +594,18 @@ af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvo
   niveauerne ud fra de sidste 90 dages priser (fx de 10/5/2 % dyreste timer), med knappen **Brug forslaget**.
   Tjenester: `sparetilstand.analyser_forslag`, `tilfoej_forslag`, `afvis_forslag`, `brug_graenseforslag`.
 
+## Sundhedstjek, Prøv i morgen, Kopiér opsætning (0.1.0b26)
+- **Sundhedstjek** (`sensor.sparetilstand_sundhed`, tjenesten `sparetilstand.sundhedstjek`): tjekker hver dag kl. 14 og en time før hver periode, at alle enheder, målere, prisen og telefonerne svarer. Én besked om dagen, hvis noget skal ses efter.
+- **Prøv i morgen** (`sparetilstand.proev_i_morgen`): regner morgendagens plan igennem med præcis de samme regler som den rigtige kørsel – niveauer, hvad der slukkes og tændes hvornår – uden at røre noget.
+- **Kopiér opsætning** (`sparetilstand.eksporter_opsaetning` / `importer_opsaetning`): alle valg som én tekst (også som backup). Enheder, der ikke findes i det andet Home Assistant, skal vælges eller springes over først.
+
+## Forbered før perioden (0.1.0b27, slået fra som standard)
+En række kan få et forspring i de billige minutter lige før en planlagt periode: et køleskab/en fryser med indstillelig temperatur køles lidt ekstra (eller et stik holdes tændt), en varmepumpe varmer lidt mere (eller køler, når den køler), ventilationen kører et trin højere. Vælges på rækkens (i) i kortet eller med `sparetilstand.set_forbered` (`del`, `minutter` – 0 = fra, `maal` koldere/varmere/taendt/trin, `vaerdi`).
+- Kun når prisen lige nu er under startgrænsen og ikke i en dyr strækning, perioden faktisk kører, og tabellen faktisk slukker rækken i perioden («Sluk med bekræft»-rækker og hvidevarer, der venter på billig start, røres ikke).
+- Aldrig noget under «Rør aldrig disse» (fx køkkenets køleskab og fryser). Én gang pr. periode.
+- Når perioden starter, tager delen over, og «sådan var den før» er værdien fra FØR forberedelsen – så slutningen sætter alt tilbage præcis som før. Tager ingen del den (perioden springes over, enheden er i brug), sættes den tilbage senest 5 minutter efter starten. Ændrer en person den imens, får den lov at blive.
+- Prøvekørsel skriver kun i loggen. «Prøv i morgen» viser forberedelsen i tidslinjen.
+
 ## Entiteter
 | Entitet | Hvad |
 |---|---|
@@ -817,6 +829,19 @@ category; fridges/freezers, network, alarm and PCs only ever get "Sluk med bekr�
 washing machines/dishwashers/dryers go to the start-time tips. Constant use of 10 W or more is listed apart. The level
 limits are suggested from the last 90 days of prices (top 10/5/2 % with three levels) and set with
 `sparetilstand.brug_graenseforslag`. Nothing is switched or changed until "Tilføj" or "Brug forslaget" is pressed.
+
+### Overview (0.1.0b25)
+- **Slukket lige nu** (`sensor.sparetilstand_slukket_nu`): every device Sparetilstand holds right now, with its status (switched off, waiting for the cheapest hour, waiting because it is in use, failed, switched on by a person). "Tænd igen" (service `sparetilstand.taend_igen`, field `del`) puts it back at once and leaves it alone for the rest of the period.
+- **Besparelse over tid** (`sensor.sparetilstand_besparelse_historik`): the saving per day (kept for 400 days in its own store), the last 12 months and the devices that saved the most. Months before the daily history come from the month report.
+- **Expected saving per hour**: the plan sensor's `forventet_pr_time` (per price slot). The price charts show it in the tooltip and as a total next to the plan line.
+
+### Health check, Try tomorrow, Copy setup (0.1.0b26)
+- `sensor.sparetilstand_sundhed` / `sparetilstand.sundhedstjek`: daily at 14 and an hour before every period; one message a day when something needs a look.
+- `sparetilstand.proev_i_morgen`: tomorrow's plan worked out with the run's own rules, touching nothing.
+- `sparetilstand.eksporter_opsaetning` / `importer_opsaetning`: every choice as one text (also a backup).
+
+### Prepare before the period (0.1.0b27, off by default)
+Per row (own parts with a temperature/number or on/off, heat pumps, ventilation): a head start in the cheap minutes right before a planned period – colder, warmer, kept on or a higher ventilation step (`sparetilstand.set_forbered`). Only when the price now is cheap, the period runs and the row is really switched in it; never "never touch" devices; once per period. The part that takes the row at the start uses the value from before the preparation as its "before", so everything ends exactly as before; untaken rows are put back at the latest 5 minutes after the start; a person's change wins.
 
 ### FAQ
 - **HA restarts during a period?** Nothing is lost; the period continues and everything is restored on time.

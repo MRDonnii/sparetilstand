@@ -151,6 +151,9 @@ def orig_take(engine: Engine, entity: str, live: dict[str, Any]) -> dict[str, An
         left = float((getattr(getattr(engine, "verify", None), "left", None) or {}).get(entity, 0.0))
         fresh = left >= float(ent["b"]) or _person_changed(engine, entity, float(ent["b"]))
     if fresh:
+        prep = getattr(engine, "prep_orig", None)
+        if prep is not None:
+            live = prep(entity, live)  # 0.1.0b27: prepared before the period – the value from before that counts
         ent = {"f": dict(live), "t": time.time()}
         store[entity] = ent
     for k in ("b", "ok", "skip"):

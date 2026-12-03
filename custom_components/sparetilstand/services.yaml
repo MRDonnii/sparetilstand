@@ -538,3 +538,63 @@ afvis_forslag:
       selector:
         boolean: null
 brug_graenseforslag:
+taend_igen:
+  fields:
+    del:
+      required: true
+      selector:
+        text: null
+sundhedstjek:
+proev_i_morgen:
+  fields:
+    dato:
+      selector:
+        date: null
+eksporter_opsaetning:
+  fields:
+    fra_backup:
+      selector:
+        boolean: null
+importer_opsaetning:
+  fields:
+    opsaetning:
+      required: true
+      selector:
+        object: null
+    kort:
+      selector:
+        object: null
+    anvend:
+      selector:
+        boolean: null
+    med_telefoner:
+      selector:
+        boolean: null
+set_forbered:
+  fields:
+    del:
+      required: true
+      selector:
+        text: null
+    minutter:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 240
+          step: 5
+    maal:
+      selector:
+        select:
+          translation_key: maal
+          options:
+            - koldere
+            - varmere
+            - taendt
+            - trin
+    vaerdi:
+      selector:
+        number:
+          min: 0.5
+          max: 10
+          step: 0.5

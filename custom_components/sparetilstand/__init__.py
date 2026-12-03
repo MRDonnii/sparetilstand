@@ -458,11 +458,21 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     from .services_b22 import async_register_b22  # noqa: PLC0415 - 0.1.0b22: machines + "Når ingen er hjemme"
 
     async_register_b22(hass, _engines)
+    from .services_b26 import async_register_b26  # noqa: PLC0415 - 0.1.0b26: health, Prøv i morgen, Kopiér opsætning
+
+    async_register_b26(hass, _engines)
+    from .services_b27 import async_register_b27  # noqa: PLC0415 - 0.1.0b27: Forbered før perioden
+
+    async_register_b27(hass, _engines)
 
     # 0.1.0b24: suggestions (new devices, level limits)
     from .suggest import register_services  # noqa: PLC0415
 
     register_services(hass, _engines)
+    # 0.1.0b25: "Tænd igen" (the list of what is off right now)
+    from .overview import register_services as register_b25  # noqa: PLC0415
+
+    register_b25(hass, _engines)
     # 0.1.0b15: the cards come with the integration (no card pack needed).
     from .page import async_register_cards  # noqa: PLC0415
 
