@@ -365,6 +365,12 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(DOMAIN, "genoptag", _resume, schema=vol.Schema({}))
+
+    async def _until_cheap(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            await eng.start_until_cheap()
+
+    hass.services.async_register(DOMAIN, "start_til_billig", _until_cheap, schema=vol.Schema({}))
     hass.services.async_register(
         DOMAIN, "spring_periode", _skip,
         schema=vol.Schema({vol.Required("start"): cv.string, vol.Optional("spring", default=True): cv.boolean}),

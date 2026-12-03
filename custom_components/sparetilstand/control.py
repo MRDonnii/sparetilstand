@@ -177,6 +177,16 @@ class ControlMixin:
         day = "" if end.date() == dt_util.now().date() else "i morgen "
         return f"Pause til {day}kl. {end.strftime('%H.%M')} · så fortsætter planen"
 
+    async def start_until_cheap(self) -> None:
+        """0.1.0b21: "Start nu – til strømmen er billig": on now, off by itself when the price is under the limit (and
+        no plan period runs). Kept in the Store (survives a restart); switching off by hand ends it."""
+        if not self.data["on"]:
+            await self.set_on(True)
+        self.data["until_cheap"] = True
+        self.log("Startet til strømmen er billig")
+        self.save()
+        self.request_run("til billig")
+
     # ------------------------------------------------------------------ skip a period / lock the level
     def period_skipped(self, p: dict[str, Any]) -> bool:
         skip = self.data.get("skip_periods") or []

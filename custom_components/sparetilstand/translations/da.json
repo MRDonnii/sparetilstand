@@ -1208,6 +1208,10 @@
           "description": "SLUKNU, UDSAET, LADKOER eller FAERDIG."
         }
       }
+    },
+    "start_til_billig": {
+      "name": "Start nu – til strømmen er billig",
+      "description": "Slår sparetilstand til nu. Den slår selv fra, når prisen er under grænsen, og planen ikke kører. Slås den fra i hånden, stopper valget."
     }
   },
   "selector": {
