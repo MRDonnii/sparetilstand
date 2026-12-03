@@ -412,14 +412,24 @@
           "temperature": "Temperature",
           "busy_entity": "Wait while this is in use",
           "busy_states": "In use in these states",
-          "busy_above": "In use above"
+          "busy_above": "In use above",
+          "restore_cheap": "Put back in the cheapest hour afterwards",
+          "restore_max_h": "Wait at most",
+          "restore_by": "Put back by",
+          "restore_tol": "Take an earlier hour if at most this much dearer",
+          "only_if_unchanged": "Only put back if nobody changed it meanwhile"
         },
         "data_description": {
           "pct": "Only for 'dim' or 'run at'.",
           "temperature": "Only for 'set temperature'.",
           "busy_entity": "Optional. E.g. a printer status or a power sensor. While it is in use, the part waits – and if it gets used while saving, the part is put back until it has been free for 5 minutes.",
           "busy_states": "E.g. 'printing' or 'playing'.",
-          "busy_above": "For a number or power sensor, e.g. 20 (W)."
+          "busy_above": "For a number or power sensor, e.g. 20 (W).",
+          "restore_cheap": "Instead of right away when saving ends: the part is put back at the start of the cheapest hour (e.g. a fridge cools down again cheaply).",
+          "restore_max_h": "Hours after saving ends.",
+          "restore_by": "Optional clock time, e.g. 02:00.",
+          "restore_tol": "In the price unit, e.g. 0.10 kr. An earlier hour is better for food and comfort.",
+          "only_if_unchanged": "E.g. a compressor: if someone switches it on again while saving, it is left alone afterwards."
         }
       },
       "preview": {

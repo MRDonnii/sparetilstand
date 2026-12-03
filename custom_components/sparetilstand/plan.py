@@ -117,6 +117,28 @@ def to_hours(slots: list[Slot]) -> list[Slot]:
     return out
 
 
+def cheapest_start(slots: list[Slot], start: float, deadline: float, window: float = 3600.0, tol: float = 0.0,
+                   min_cover: float = 0.9) -> float | None:
+    """When to put something back cheaply (0.1.0b9): the earliest start in [start, deadline] whose average price over
+    `window` seconds is at most `tol` above the cheapest such window. Candidates are `start` itself and every slot
+    start inside the range. None when no candidate window is (almost) covered by prices."""
+    cands = [start, *sorted({x.s for x in slots if start < x.s <= deadline})]
+    scored: list[tuple[float, float]] = []
+    for c in cands:
+        cover = total = 0.0
+        for x in slots:
+            o = min(x.e, c + window) - max(x.s, c)
+            if o > 0:
+                cover += o
+                total += o * x.p
+        if cover >= window * min_cover:
+            scored.append((c, total / cover))
+    if not scored:
+        return None
+    best = min(p for _, p in scored)
+    return next(c for c, p in scored if p <= best + max(tol, 0.0) + 1e-9)
+
+
 def price_at(slots: list[Slot], ts: float) -> float | None:
     for x in slots:
         if x.s <= ts < x.e:

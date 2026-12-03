@@ -177,6 +177,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: SparetilstandConfigEntr
     if any(not v.get("_dry") for v in engine.data["saved"].values()):
         engine.data.update(on=False, dry_run=False, auto=False, varsel=False, force_day="2000-01-01")
         engine._started = True  # noqa: SLF001
+        engine._restore_now = True  # noqa: SLF001 – no waiting for a cheap hour when the integration goes away
         await engine.async_run(reason="remove")
         # Heat pumps are put back in steps (they must answer first): give them up to two minutes.
         for _ in range(24):
