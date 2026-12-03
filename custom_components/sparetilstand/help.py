@@ -99,6 +99,7 @@ def row_help(engine: Engine, row: dict[str, Any]) -> dict[str, Any]:
     elif rid.startswith("custom_"):
         cp = next((p for p in engine.custom_parts() if p.key == rid), None)
         val = row.get("vaerdi")
+        shown = {"off": "slukket", "on": "tændt"}.get(str(val), f"«{val}»")
         if cp is not None and cp.cfg.get("busy_entity"):
             b = cp.cfg["busy_entity"]
             rule = (f"under {_w(cp.cfg.get('busy_above'))} W" if cp.cfg.get("busy_above") is not None
@@ -118,7 +119,7 @@ def row_help(engine: Engine, row: dict[str, Any]) -> dict[str, Any]:
             ACT_OFF: off,
             ACT_CONFIRM: f"{off} {CONFIRM}",
             ACT_ON: "Tændes, mens der spares, og sættes tilbage, som den var, bagefter.",
-            ACT_VALUE: (f"Sættes til «{val}», mens der spares, og tilbage til det, den var, bagefter." if val not in
+            ACT_VALUE: (f"Sættes til {shown}, mens der spares, og tilbage til det, den var, bagefter." if val not in
                         (None, "") else "Sættes til sin spare-værdi, mens der spares, og tilbage bagefter."),
         })
     allowed = {a["id"] if isinstance(a, dict) else a for a in row.get("handlinger") or []}
