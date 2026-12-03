@@ -113,7 +113,8 @@ class SpareSensor(SpareEntity, SensorEntity):
             return {"perioder": e.plan["perioder"], "dyre": e.plan["dyre"], "blocks": e.blocks(),
                     "forventet_kr": f.get("kr"), "forventet_kwh": f.get("kwh"), "forventet_dag": f.get("dag"),
                     "forventet_periode": f.get("periode"),
-                    "i_morgen": e.tomorrow, "laast_niveau": d.get("lock_level") or None}
+                    "i_morgen": e.tomorrow, "laast_niveau": d.get("lock_level") or None,
+                    "hvidevare_start": e.machine_jobs_view()}  # 0.1.0b22: shown in the price graph
         if k == "dele":
             lv = e.levels()
             names = e.level_names()
@@ -162,6 +163,9 @@ class SpareSensor(SpareEntity, SensorEntity):
                 "spoergsmaal": e.adv_questions(),
                 "startbesked": bool(d.get("start_msg", True)),
                 "til_billig": bool(d.get("until_cheap")),
+                # 0.1.0b22: "Start når det er billigst" and "Når ingen er hjemme"
+                "hvidevare_start": e.machine_jobs_view(),
+                "vaek": e.away_view(),
             }
         if k == "status":
             return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),

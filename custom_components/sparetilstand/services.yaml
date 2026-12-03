@@ -390,3 +390,53 @@ svar_spoergsmaal:
         select:
           options: ["SLUKNU", "UDSAET", "LADKOER", "FAERDIG"]
 start_til_billig:
+start_billigst:
+  fields:
+    del:
+      required: true
+      example: "custom_ab12cd34"
+      selector:
+        text:
+    varighed_min:
+      example: 120
+      selector:
+        number:
+          min: 15
+          max: 720
+          step: 15
+          unit_of_measurement: min
+    senest:
+      example: "07:00"
+      selector:
+        time:
+annuller_billigst:
+  fields:
+    del:
+      required: true
+      example: "custom_ab12cd34"
+      selector:
+        text:
+    start_nu:
+      selector:
+        boolean:
+set_vaek:
+  fields:
+    del:
+      required: true
+      example: "skaerm"
+      selector:
+        text:
+    handling:
+      example: "sluk"
+      selector:
+        text:
+vaek_forsinkelse:
+  fields:
+    minutter:
+      required: true
+      example: 30
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: min
