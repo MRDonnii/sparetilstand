@@ -205,6 +205,22 @@ tilbage) bevares over genindlæsningen.
 `sensor.sparetilstand_status` har også `niveau_antal` og `niveau_navn`; `sensor.sparetilstand_aktivt_niveau` har
 `visning` og `navn`.
 
+### Sikkerhed (0.1.0b12)
+- **3D-printer:** slukkes kun, når alle statusfølere står i hvile, effekten har været under grænsen i 5 minutter i træk,
+  og der er gået 10 minutter efter "finish"/"failed" (dysen køler af). Mens printerstikket er tændt, tæller
+  `unknown`/`unavailable`/`offline` som i gang; kan effekten ikke læses, regnes printeren for at være i gang.
+  Gælder også udsugningens printer-vagt.
+- **Varmepumper:** strømmen afbrydes først, når anlægget står på off og bruger lidt strøm (højst 2 minutters venten).
+  Tilbage: indstillingerne huskes, til de faktisk er sat (kaldet lykkedes); der ventes op til 6 timer på et anlæg,
+  der ikke svarer.
+- **Ventilation:** de gemte værdier huskes, til styringen svarer og værdierne er sat (forsøg hvert minut, op til 6 timer).
+- **Følere der ikke kan læses** tæller som den sikre side: "i brug"-følere = i brug, manglende CO2-/fugtføler =
+  kun ét trin ned, manglende CO2 i garagen = udsugningen kører.
+- **Rør aldrig disse** (*Konfigurer → Rør aldrig disse*, option `never_touch`): entiteter, som Sparetilstand aldrig
+  slukker eller ændrer (computere, servere, netværk, køleskabe, udelys-relæer). De kan stadig tændes igen, så noget
+  der allerede var slukket, kommer tilbage. De kan ikke tilføjes som enheder og tælles ikke med som stik.
+- Tjenestekald til enheder afbrydes efter 30 sekunder (tæller som fejlet).
+
 ### Sluk med bekræft (0.1.0b11)
 Rækker med én enhed (stik, pynt, skærm, varmepumpe, udsugning og egne kontakter/lamper/blæsere/klimaanlæg) har ud over
 **Sluk** handlingen **Sluk med bekræft** (`sluk_bekraeft`). Ting der er i gang, slukkes så aldrig af sig selv:

@@ -365,6 +365,8 @@ class CellsMixin:
             raise ValueError("Låse, alarmer, kameraer og lignende kan aldrig bruges")
         if dom not in CUSTOM_DOMAINS:
             raise ValueError("Denne slags enhed kan ikke bruges her")
+        if entity_id in self.never_touch():
+            raise ValueError(f"{entity_id} står under Rør aldrig disse")
         st = self.hass.states.get(entity_id)
         if st is None:
             raise ValueError(f"{entity_id} findes ikke")
