@@ -136,7 +136,8 @@
           "dim_exclude": "Lights that are never dimmed",
           "dim_exclude_pattern": "Never dim lights whose id matches",
           "light_automations": "Automations to switch off while lights are off",
-          "manual_automations": "Automations that are a person's switch"
+          "manual_automations": "Automations that are a person's switch",
+          "outdoor_light_areas": "Outdoor light areas"
         },
         "data_description": {
           "light_ambient": "E.g. an 'ambient light' switch. Switched back on afterwards if it was on.",
@@ -144,7 +145,8 @@
           "dim_exclude": "E.g. outdoor lights or night lights.",
           "dim_exclude_pattern": "Optional. A text pattern (regular expression), e.g. 'udendors|nat'.",
           "light_automations": "Optional – the condition above is usually better. They are switched back on afterwards.",
-          "manual_automations": "E.g. a wall switch handled by an automation. What they turn on counts as turned on by hand and is never dimmed."
+          "manual_automations": "E.g. a wall switch handled by an automation. What they turn on counts as turned on by hand and is never dimmed.",
+          "outdoor_light_areas": "Shown as own rows in the level table (Normal / Only on motion / Off). Sparetilstand does not switch them: your own automations read the attribute udelys_tilstand."
         }
       },
       "decor": {
