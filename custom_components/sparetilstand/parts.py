@@ -55,6 +55,7 @@ from .const import (
     HP_CLIMATE,
     HP_FLAGS,
     HP_POWER,
+    HEAT_WAIT_MAX_S,
     HP_SUPPLY,
     LEVELS,
     PART_DECOR,
@@ -81,7 +82,9 @@ _LOGGER = logging.getLogger(__name__)
 RUNNING_HVAC = ["heat", "heat_cool", "cool", "dry", "fan_only", "auto"]
 RESTORABLE_HVAC = [*RUNNING_HVAC, "off"]
 HEAT_START_S = 20.0  # a heat pump gets this long to start up after it is reachable again
-HEAT_RESTORE_MAX_S = 600.0  # after this, put the settings back anyway
+HEAT_RESTORE_MAX_S = 600.0  # after this, try to put the settings back even if the unit does not look reachable
+HEAT_SETTLE_S = 120.0  # 0.1.0b12: the longest wait for a unit to stop before its supply is cut
+HEAT_IDLE_W = 30.0  # 0.1.0b12: under this (or the standby limit) a unit counts as stopped
 BAD = (STATE_UNAVAILABLE, STATE_UNKNOWN, None)
 
 
@@ -389,9 +392,33 @@ class HeatPart(Part):
         running = [r["id"] for r in rows if self.state(r["id"]) not in ("off", *BAD)]
         if running:
             await self.engine.call("climate", "set_hvac_mode", {"entity_id": running, "hvac_mode": "off"})
-            if any(r.get("sup") for r in rows):
-                await self.engine.sleep(10)
-        await self._off([r["sup"] for r in rows if r.get("sup") and r.get("q") == STATE_ON and self.state(r["sup"]) == STATE_ON])
+        await self._cut_supply(rows)
+
+    def _settled(self, r: dict[str, Any]) -> bool:
+        """0.1.0b12: the unit has stopped (mode off and drawing little), so its power may be cut without harm."""
+        if self.state(r["id"]) != "off":
+            return False
+        unit = next((u for u in self.units() if u[HP_CLIMATE] == r["id"]), {})
+        p = self.num(unit.get(HP_POWER), None) if unit.get(HP_POWER) else None
+        return p is None or p < max(self.engine.number("standby_watt"), HEAT_IDLE_W)
+
+    async def _cut_supply(self, rows: list[dict[str, Any]]) -> None:
+        """Cut the supply of units whose supply we switch off – only once the unit has stopped, or after
+        HEAT_SETTLE_S at the latest (never in the middle of a defrost or a running compressor). Non-blocking: rows
+        still waiting keep the time ("ps") and the engine looks again shortly."""
+        now = time.time()
+        cut = []
+        for r in rows:
+            sup = r.get("sup")
+            if not sup or r.get("q") != STATE_ON or self.state(sup) != STATE_ON:
+                r.pop("ps", None)
+                continue
+            if self.engine.simulating or self._settled(r) or now - float(r.setdefault("ps", now)) >= HEAT_SETTLE_S:
+                cut.append(sup)
+                r.pop("ps", None)
+        await self._off(cut)
+        if any(r.get("ps") for r in rows):
+            self.engine.run_later(20)
 
     def _rows(self, saved: dict[str, Any]) -> list[dict[str, Any]]:
         """Saved rows with their entity ids (older saves only had the position in the settings)."""
@@ -418,9 +445,9 @@ class HeatPart(Part):
         if sel is not None:
             saved = await self._keep_sel(ctx, saved, rows, sel)
             rows = self._rows(saved)
-        # Keep the supply off (a smart plug may switch itself on after a power cut). Only on the periodic run.
-        if ctx.get("periodic"):
-            await self._off([r["sup"] for r in rows if r.get("sup") and r.get("q") == STATE_ON and self.state(r["sup"]) == STATE_ON])
+        # Keep the supply off (a smart plug may switch itself on after a power cut), once the unit has stopped.
+        if ctx.get("periodic") or any(r.get("ps") for r in rows):
+            await self._cut_supply(rows)
         return saved
 
     async def release(self, ctx, saved, entity):
@@ -481,7 +508,12 @@ class HeatPart(Part):
             rs = {"t0": now, "todo": [r["id"] for r in rows], "seen": {}, "sup": [r["id"] for r in back]}
         rs = {**rs, "seen": dict(rs.get("seen", {})), "todo": list(rs.get("todo", []))}
         dry = self.engine.simulating
-        late = now - float(rs.get("t0", now)) >= HEAT_RESTORE_MAX_S
+        age = now - float(rs.get("t0", now))
+        late = age >= HEAT_RESTORE_MAX_S  # after 10 min: try even if it does not look reachable
+        give_up = age >= HEAT_WAIT_MAX_S or bool(ctx.get("now"))
+        if rs.get("sup"):
+            # 0.1.0b12: the supply must really be on again before anything else (a failed call is tried again).
+            await self._on([s for s in (r.get("sup") for r in rows if r["id"] in rs["sup"]) if s and self.state(s) != STATE_ON])
         for r in rows:
             c = r["id"]
             if c not in rs["todo"]:
@@ -493,21 +525,24 @@ class HeatPart(Part):
                 first = rs["seen"].setdefault(c, now)
                 if c in rs.get("sup", []) and now - first < HEAT_START_S:
                     continue
-            if late and not self._reachable(r):
-                _LOGGER.warning("Sparetilstand: %s still not reachable after %s s; restoring anyway", c, HEAT_RESTORE_MAX_S)
             st = self.hass.states.get(c)
             t = r.get("t")
+            ok = True
             if isinstance(t, (int, float)) and st is not None and st.attributes.get("temperature") != t:
-                await self.engine.call("climate", "set_temperature", {"entity_id": c, "temperature": t})
+                ok &= await self.engine.call("climate", "set_temperature", {"entity_id": c, "temperature": t})
             mode = r.get("c")
             if mode in RESTORABLE_HVAC and self.state(c) != mode:
-                await self.engine.call("climate", "set_hvac_mode", {"entity_id": c, "hvac_mode": mode})
+                ok &= await self.engine.call("climate", "set_hvac_mode", {"entity_id": c, "hvac_mode": mode})
             for flag, val in r.get("fl", {}).items():
                 if val in ("on", "off") and self.state(flag) != val:
-                    await self.engine.call("homeassistant", f"turn_{val}", {"entity_id": flag})
-            rs["todo"].remove(c)
+                    ok &= await self.engine.call("homeassistant", f"turn_{val}", {"entity_id": flag})
+            if ok or give_up:
+                if not ok:
+                    _LOGGER.warning("Sparetilstand: could not put %s back after %s h; giving up", c, HEAT_WAIT_MAX_S // 3600)
+                    self.engine.log(f"Kunne ikke sætte {c} tilbage – opgivet efter {HEAT_WAIT_MAX_S // 3600} timer")
+                rs["todo"].remove(c)
         if rs["todo"]:
-            self.engine.run_later(HEAT_START_S + 5)
+            self.engine.run_later(HEAT_START_S + 5 if not late else 60)
             return {**saved, "rs": rs}
         extra = saved.get("extra", {})
         await self._on([e for e, s in extra.items() if s == STATE_ON and self.state(e) != STATE_ON])
@@ -642,40 +677,45 @@ class VentPart(Part):
             if s == STATE_ON or (v is not None and v > 0):
                 boost = "ventilationens egen boost/køl kører"
                 break
+        missing = [e for e in [*o.get(CONF_VENT_CO2, []), *o.get(CONF_VENT_HUM, [])] if self.num(e, None) is None]
+        if missing and not boost:
+            # 0.1.0b12: a CO2/humidity sensor that cannot be read -> only one step down (the safe side)
+            return ESC_STEP, f"føler mangler: {self.engine.place_name(missing[0])}", True
         return vent_need(
             self._named(o.get(CONF_VENT_CO2, [])), self._named(o.get(CONF_VENT_HUM, [])), boost,
             float(o.get(CONF_VENT_CO2_LIMIT, 1000)), float(o.get(CONF_VENT_HUM_LIMIT, 65)),
             int(saved.get("esc", ESC_SAVE)), str(saved.get("why", "")), float(saved.get("esc_t", 0)), time.time(),
         )
 
-    async def _set_level(self, ent: str, value: int) -> None:
+    async def _set_level(self, ent: str, value: int) -> bool:
         if ent.startswith("select."):
-            await self.engine.call("select", "select_option", {"entity_id": ent, "option": str(value)})
-        else:
-            await self.engine.call(ent.split(".")[0], "set_value", {"entity_id": ent, "value": value})
+            return await self.engine.call("select", "select_option", {"entity_id": ent, "option": str(value)})
+        return await self.engine.call(ent.split(".")[0], "set_value", {"entity_id": ent, "value": value})
 
-    async def _set_num(self, ent: str, value: int) -> None:
-        await self.engine.call(ent.split(".")[0], "set_value", {"entity_id": ent, "value": value})
+    async def _set_num(self, ent: str, value: int) -> bool:
+        return await self.engine.call(ent.split(".")[0], "set_value", {"entity_id": ent, "value": value})
 
-    async def _write(self, saved: dict[str, Any], t: dict[str, int]) -> None:
+    async def _write(self, saved: dict[str, Any], t: dict[str, int]) -> bool:
         """Set the auto levels in a safe order, so the unit never sees min > max (some units then reset both):
         going up: max, normal, min; going down: min, normal, max."""
         ids = self._ids(saved)
         r = self._read(ids)
+        ok = True
         if saved.get("m") in self._auto_modes():
             ne, xe, me = ids.get("n"), ids.get("x"), ids.get("mi")
             if xe and t["x"] and t["x"] > r["maks"]:
-                await self._set_num(xe, t["x"])
+                ok &= await self._set_num(xe, t["x"])
             if me and t["mi"] and t["mi"] < r["mi"]:
-                await self._set_num(me, t["mi"])
+                ok &= await self._set_num(me, t["mi"])
             if ne and t["n"] and t["n"] != r["norm"]:
-                await self._set_num(ne, t["n"])
+                ok &= await self._set_num(ne, t["n"])
             if me and t["mi"] and t["mi"] > r["mi"]:
-                await self._set_num(me, t["mi"])
+                ok &= await self._set_num(me, t["mi"])
             if xe and t["x"] and t["x"] < r["maks"]:
-                await self._set_num(xe, t["x"])
+                ok &= await self._set_num(xe, t["x"])
         elif ids.get("l") and saved.get("m") == r["mode"] and t["l"] > 0 and t["l"] != r["trin"]:
-            await self._set_level(ids["l"], t["l"])
+            ok &= await self._set_level(ids["l"], t["l"])
+        return ok
 
     async def apply(self, ctx):
         o = self.opts
@@ -703,6 +743,11 @@ class VentPart(Part):
         return saved
 
     async def keep(self, ctx, saved):
+        if saved.get("rs"):
+            saved = {k: v for k, v in saved.items() if k != "rs"}  # saving again while it waited to be put back
+            esc = int(saved.get("esc", ESC_SAVE))
+            t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
+            await self._write(saved, t)
         if (self.mode_override is not None or "lm" in saved) and bool(
             saved.get("lm", self.opts.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST)) != self.lowest_mode:
             # 0.1.0b10: another level with another ventilation choice (one step down / lowest).
@@ -723,10 +768,23 @@ class VentPart(Part):
         return new
 
     async def restore(self, ctx, saved):
+        """0.1.0b12: the saved values are kept until the unit (e.g. a Pi controller) can be reached and every value
+        was set; tried again every minute, for up to HEAT_WAIT_MAX_S."""
         t = vent_targets(saved, ESC_NORMAL, False, 1)
         if not saved.get("mi"):
             t["mi"] = 0
-        await self._write(saved, t)
+        rs = saved.get("rs") or {"t0": time.time()}
+        give_up = time.time() - float(rs.get("t0") or 0) >= HEAT_WAIT_MAX_S or bool(ctx.get("now"))
+        ids = self._ids(saved)
+        reachable = all(self.state(e) not in BAD for e in (ids.get("n"), ids.get("x"), ids.get("mi"), ids.get("l")) if e)
+        ok = (reachable or self.engine.simulating) and await self._write(saved, t)
+        if ok or give_up:
+            if not ok:
+                _LOGGER.warning("Sparetilstand: could not put the ventilation back; giving up")
+                self.engine.log("Kunne ikke sætte ventilationen tilbage – opgivet")
+            return None
+        self.engine.run_later(60)
+        return {**{k: v for k, v in saved.items() if k != "rs"}, "rs": rs}
 
     def status(self, saved: dict[str, Any]) -> str:
         trin = saved.get("nn") if saved.get("m") in self._auto_modes() else saved.get("nl")
@@ -739,7 +797,7 @@ class VentPart(Part):
 
     def watts(self, saved):
         ent = self.opts.get(CONF_VENT_POWER)
-        if not ent:
+        if not ent or saved.get("rs"):
             return 0.0, 0.0
         now = self.num(ent, None)
         if now is None:
@@ -850,8 +908,9 @@ class ExhaustPart(Part):
             limit = self.num(o.get(CONF_EXHAUST_CO2_LIMIT), None) if o.get(CONF_EXHAUST_CO2_LIMIT) else None
             if limit is None:
                 limit = _f(o.get(CONF_EXHAUST_CO2_LIMIT_VALUE), 1200.0)
-            if (self.num(o[CONF_EXHAUST_CO2], 0.0) or 0.0) >= (limit or 1200.0):
-                return True
+            co2 = self.num(o[CONF_EXHAUST_CO2], None)
+            if co2 is None or co2 >= (limit or 1200.0):
+                return True  # 0.1.0b12: no CO2 reading -> the exhaust is needed
         if o.get(CONF_EXHAUST_PRINTER) and not self.engine.printer_free():
             return True
         return any(self.state(e) == STATE_ON for e in o.get(CONF_EXHAUST_KEEP, []))
@@ -1002,6 +1061,8 @@ class CustomPart(Part):
         if not b:
             return False
         st = self.state(b)
+        if st in BAD:
+            return True  # 0.1.0b12: cannot tell -> in use (never switch off blind)
         states = [str(x).strip() for x in self.cfg.get("busy_states") or [] if str(x).strip()]
         if states and st in states:
             return True

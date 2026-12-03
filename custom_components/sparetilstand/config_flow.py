@@ -117,6 +117,7 @@ from .const import (
     VENT_STEP,
     active_levels,
     inherit_levels,
+    CONF_NEVER_TOUCH,
 )
 from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, custom_value_error
 
@@ -279,7 +280,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
         return self.async_show_menu(
             step_id="init",
             menu_options=["price", "levels", "lights_menu", "devices", "climate_menu", "custom", "notify",
-                          "savings_menu", "extras", "page", "preview", "save"],
+                          "savings_menu", "extras", "never", "page", "preview", "save"],
         )
 
     # Groups (each ends with "back")
@@ -426,6 +427,11 @@ class SparetilstandOptionsFlow(OptionsFlow):
             }
         )
         return await self._page("plugs", schema, user_input, back="devices")
+
+    async def async_step_never(self, user_input=None) -> ConfigFlowResult:
+        """0.1.0b12: entities Sparetilstand must never switch off or change (computers, servers, network, fridges)."""
+        schema = vol.Schema({_opt(CONF_NEVER_TOUCH, self.o): sel.EntitySelector(sel.EntitySelectorConfig(multiple=True))})
+        return await self._page("never", schema, user_input)
 
     async def async_step_exhaust(self, user_input=None) -> ConfigFlowResult:
         o = self.o

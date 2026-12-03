@@ -44,7 +44,8 @@
           "extras": "Ekstra",
           "preview": "Se hvad hvert niveau gør",
           "save": "Gem og luk",
-          "page": "Opret/genskab Sparetilstand-side"
+          "page": "Opret/genskab Sparetilstand-side",
+          "never": "Rør aldrig disse"
         }
       },
       "lights_menu": {
@@ -474,6 +475,13 @@
         "description": "Opretter dashboardet Sparetilstand (i sidepanelet) med sparekortet sat op til denne integration. Kortet kræver Smart Home Cards fra HACS. En side, der findes, laves kun forfra, når du sætter flueben (den gamle gemmes).",
         "data": {
           "genskab": "Lav en eksisterende side forfra"
+        }
+      },
+      "never": {
+        "title": "Rør aldrig disse",
+        "description": "Sparetilstand slukker eller ændrer aldrig disse (computere, servere, netværk, køleskabe og frysere, udelys-relæer …), uanset niveautabellen. De kan stadig tændes igen.",
+        "data": {
+          "never_touch": "Entiteter"
         }
       }
     },

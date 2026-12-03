@@ -248,6 +248,9 @@ CONF_VENT_LEVEL = "vent_level"
 CONF_VENT_POWER = "vent_power"
 
 CONF_NOTIFY = "notify"
+CONF_NEVER_TOUCH = "never_touch"  # 0.1.0b12: entities Sparetilstand must never switch off or change
+SERVICE_TIMEOUT_S = 30  # 0.1.0b12: a device call that hangs longer counts as failed
+HEAT_WAIT_MAX_S = 6 * 3600  # 0.1.0b12: heat pumps/ventilation are put back when reachable, waiting up to 6 hours
 CONF_NOTIFY_URL = "notify_url"
 CONF_NOTIFY_AFTER = "notify_after"
 
@@ -257,6 +260,10 @@ CONF_COP = "cop"
 CONF_COP_VALUE = "cop_value"
 
 DEFAULT_PLUG_LABEL = "sparetilstand_sluk"
+PRINTER_UNSURE = ("unknown", "unavailable", "offline")  # 0.1.0b12: busy while the plug is on
+PRINTER_ENDED = ("finish", "failed")  # 0.1.0b12: a print just ended -> cool down first
+PRINTER_COOL_S = 600
+PRINTER_LOW_S = 300  # 0.1.0b12: the power must be low this long
 DEFAULT_PRINTER_IDLE = ["finish", "idle", "failed", "offline", "unknown", "unavailable"]
 DEFAULT_VENT_AUTO = ["smart_auto", "local_auto", "auto"]
 DEFAULT_VENT_MANUAL = ["manual"]

@@ -174,6 +174,11 @@ async def test_level_up_and_down_stepwise(hass, calls, monkeypatch):
     await eng.async_run()
     assert {"varme", "ventilation", "pynt", "lys"} <= set(eng.data["saved"])
     assert calls["climate.set_hvac_mode"][-1].data["hvac_mode"] == "off"
+    # 0.1.0b12: the supply is cut only once the unit has stopped (mode off, little power) – not while it runs.
+    assert ["switch.heat_pump_living_supply"] not in [ids(calls["homeassistant.turn_off"], i) for i in range(len(calls["homeassistant.turn_off"]))]
+    hass.states.async_set("climate.heat_pump_living", "off", {"temperature": 22})
+    hass.states.async_set("sensor.heat_pump_living_power", "6")
+    await eng.async_run()
     assert ["switch.heat_pump_living_supply"] in [ids(calls["homeassistant.turn_off"], i) for i in range(len(calls["homeassistant.turn_off"]))]
     vent = {c.data["entity_id"]: c.data["value"] for c in calls["number.set_value"]}
     assert vent == {"number.vent_normal": 2, "number.vent_max": 3}  # one step down, never below min 2
