@@ -828,6 +828,24 @@
           "description": "Per level id the parts to change, e.g. l (Normalt, Svagt or Slukket), p, s, k, u, v, e (1 or 0)."
         }
       }
+    },
+    "set_del_niveau": {
+      "name": "Set one cell of the level table",
+      "description": "What one part does on one level.",
+      "fields": {
+        "del": {
+          "name": "Part",
+          "description": "Row id from the attribute del_matrix, e.g. stik:switch.tv, varme:climate.living, rum:kitchen, custom_x."
+        },
+        "niveau": {
+          "name": "Level",
+          "description": "Level id: Let, Mellem, Fuld, Niveau4 or Niveau5."
+        },
+        "handling": {
+          "name": "Action",
+          "description": "ror_ikke, sluk, taend, vaerdi, trin_ned, laveste, normalt, svagt, preset or slukket; standard removes the cell's own choice."
+        }
+      }
     }
   },
   "selector": {

@@ -133,6 +133,11 @@ class Part:
     def entities(self) -> list[str]:
         return []
 
+    def sel(self, ctx: dict[str, Any]) -> set[str] | None:
+        """0.1.0b10: the entities of this group to switch off at this level (None: all, as before)."""
+        v = (ctx.get("sel") or {}).get(self.key)
+        return None if v is None else set(v)
+
     async def _on(self, ids: list[str]) -> None:
         if ids:
             await self.engine.call("homeassistant", "turn_on", {"entity_id": ids})
@@ -250,12 +255,32 @@ class DecorPart(Part):
         return [*self.opts.get(CONF_DECOR_CONTROLLERS, []), *self.opts.get(CONF_DECOR_ENTITIES, [])]
 
     async def apply(self, ctx):
+        sel = self.sel(ctx)
         ctl = {e: self.state(e) for e in self.opts.get(CONF_DECOR_CONTROLLERS, [])}
-        ent = {e: self.state(e) for e in self.opts.get(CONF_DECOR_ENTITIES, [])}
+        ent = {e: self.state(e) for e in self.opts.get(CONF_DECOR_ENTITIES, []) if sel is None or e in sel}
         w = sum(self.engine.power_of(e) for e, s in ent.items() if s == STATE_ON)
         await self._off([e for e, s in ctl.items() if s == STATE_ON])
         await self._off([e for e, s in ent.items() if s == STATE_ON])
         return {"ctl": ctl, "ent": ent, "w": round(w, 1)}
+
+    async def keep(self, ctx, saved):
+        """0.1.0b10 (only with own cells): lights added to/left out of this level are switched off/put back."""
+        sel = self.sel(ctx)
+        if sel is None:
+            return saved
+        ent = dict(saved.get("ent", {}))
+        new = [e for e in self.opts.get(CONF_DECOR_ENTITIES, []) if e in sel and e not in ent]
+        gone = [e for e in ent if e not in sel]
+        if not new and not gone:
+            return saved
+        await self._on([e for e in gone if ent[e] == STATE_ON])
+        for e in gone:
+            ent.pop(e)
+        add = {e: self.state(e) for e in new}
+        await self._off([e for e, s in add.items() if s == STATE_ON])
+        ent.update(add)
+        w = sum(self.engine.power_of(e) for e, s in ent.items() if s == STATE_ON)
+        return dict(saved, ent=ent, w=round(w, 1))
 
     async def restore(self, ctx, saved):
         await self._on([e for e, s in saved.get("ent", {}).items() if s == STATE_ON])
@@ -290,9 +315,17 @@ class HeatPart(Part):
 
     async def apply(self, ctx):
         extra = {e: self.state(e) for e in self.opts.get(CONF_HEAT_EXTRA_OFF, [])}
+        sel = self.sel(ctx)
+        units, w, wd = self._snap([u for u in self.units() if sel is None or u[HP_CLIMATE] in sel])
+        saved = {"extra": extra, "u": units, "w": round(w, 1), "wd": round(wd, 1)}
+        await self._off([e for e, s in extra.items() if s == STATE_ON])
+        await self._switch_off(units)
+        return saved
+
+    def _snap(self, chosen: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float, float]:
         units = []
         w = wd = 0.0
-        for u in self.units():
+        for u in chosen:
             c = u[HP_CLIMATE]
             st = self.hass.states.get(c)
             sup = u.get(HP_SUPPLY)
@@ -315,10 +348,7 @@ class HeatPart(Part):
                     "fl": {f: self.state(f) for f in u.get(HP_FLAGS, [])},
                 }
             )
-        saved = {"extra": extra, "u": units, "w": round(w, 1), "wd": round(wd, 1)}
-        await self._off([e for e, s in extra.items() if s == STATE_ON])
-        await self._switch_off(units)
-        return saved
+        return units, w, wd
 
     async def _switch_off(self, rows: list[dict[str, Any]]) -> None:
         running = [r["id"] for r in rows if self.state(r["id"]) not in ("off", *BAD)]
@@ -347,10 +377,44 @@ class HeatPart(Part):
             # saved again – the saved state is still the one from before the mode).
             await self._switch_off(rows)
             return {k: v for k, v in saved.items() if k != "rs"}
+        sel = self.sel(ctx)
+        if sel is not None:
+            saved = await self._keep_sel(ctx, saved, rows, sel)
+            rows = self._rows(saved)
         # Keep the supply off (a smart plug may switch itself on after a power cut). Only on the periodic run.
         if ctx.get("periodic"):
             await self._off([r["sup"] for r in rows if r.get("sup") and r.get("q") == STATE_ON and self.state(r["sup"]) == STATE_ON])
         return saved
+
+    async def _keep_sel(self, ctx, saved, rows, sel: set[str]) -> dict[str, Any]:
+        """0.1.0b10 (only with own cells): units added to this level are switched off; units left out are put
+        back step by step (the same steps as at the end) while the others stay off."""
+        new = dict(saved)
+        have = {r["id"] for r in rows} | {r["id"] for r in (saved.get("ud") or {}).get("u", [])}
+        add, _w, _wd = self._snap([u for u in self.units() if u[HP_CLIMATE] in sel and u[HP_CLIMATE] not in have])
+        if add:
+            await self._switch_off(add)
+            new["u"] = [*rows, *add]
+        out = [r for r in self._rows(new) if r["id"] not in sel]
+        ud = dict(saved.get("ud") or {"u": []})
+        if out:
+            new["u"] = [r for r in self._rows(new) if r["id"] in sel]
+            ud = {"u": [*ud.get("u", []), *out]}  # a new restore of these (already restored ones are left as they are)
+        back = [r for r in ud.get("u", []) if r["id"] in sel]
+        if back:  # chosen again before it was back: off again
+            ud["u"] = [r for r in ud["u"] if r["id"] not in sel]
+            ud.pop("rs", None)
+            await self._switch_off(back)
+            new["u"] = [*self._rows(new), *back]
+        if ud.get("u"):
+            left = await self.restore(ctx, {"u": ud["u"], "extra": {}, **({"rs": ud["rs"]} if ud.get("rs") else {})})
+            if left:
+                new["ud"] = {"u": ud["u"], "rs": left.get("rs")}
+            else:
+                new.pop("ud", None)
+        else:
+            new.pop("ud", None)
+        return new
 
     def _reachable(self, r: dict[str, Any]) -> bool:
         if r.get("av"):
@@ -361,6 +425,10 @@ class HeatPart(Part):
         """Step by step, never waiting inside the run: 1) the supply switches on, 2) each unit gets its mode,
         set point and flags back once it is reachable again (and has had 20 s to start up), or after 10 minutes
         at the latest, 3) the extra helpers. Returns the remaining work (the engine calls again) or None."""
+        if saved.get("ud"):
+            # Units being put back already (0.1.0b10 own cells): put back together with the others now.
+            saved = {**saved, "u": [*self._rows(saved), *saved["ud"].get("u", [])]}
+            saved.pop("ud")
         rows = self._rows(saved)
         now = time.time()
         rs = saved.get("rs")
@@ -475,8 +543,12 @@ class VentPart(Part):
         keys = (CONF_VENT_MODE, CONF_VENT_NORMAL, CONF_VENT_MAX, CONF_VENT_MIN, CONF_VENT_LEVEL, CONF_VENT_POWER)
         return [o[k] for k in keys if o.get(k)] + list(o.get(CONF_VENT_CO2, [])) + list(o.get(CONF_VENT_HUM, []))
 
+    mode_override: bool | None = None  # 0.1.0b10: set by the engine from the level table (None: the setting)
+
     @property
     def lowest_mode(self) -> bool:
+        if self.mode_override is not None:
+            return self.mode_override
         return self.opts.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST
 
     def _ids(self, saved: dict[str, Any] | None = None) -> dict[str, str | None]:
@@ -582,10 +654,19 @@ class VentPart(Part):
         saved.update(esc=esc, why=why, esc_t=time.time() if esc else 0.0)
         t = vent_targets(saved, esc, self.lowest_mode, int(o.get(CONF_VENT_LOWEST, 1)))
         saved.update(nn=t["n"], nx=t["x"], nl=t["l"])
+        if self.mode_override is not None:
+            saved["lm"] = self.lowest_mode
         await self._write(saved, t)
         return saved
 
     async def keep(self, ctx, saved):
+        if (self.mode_override is not None or "lm" in saved) and bool(
+            saved.get("lm", self.opts.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST)) != self.lowest_mode:
+            # 0.1.0b10: another level with another ventilation choice (one step down / lowest).
+            esc = int(saved.get("esc", ESC_SAVE))
+            t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
+            saved = dict(saved, nn=t["n"], nx=t["x"], nl=t["l"], lm=self.lowest_mode)
+            await self._write(saved, t)
         esc, why, fresh = self.safety(saved)
         if esc == saved.get("esc", ESC_SAVE) and why == saved.get("why", "") and not (fresh and esc):
             return saved
@@ -661,11 +742,24 @@ class PlugsPart(Part):
         return {"off": off, "wait": wait, "w": round(w, 1)}
 
     async def apply(self, ctx):
-        a = self._assess(None, [])
+        sel = self.sel(ctx)
+        a = self._assess(None if sel is None else list(sel), [])
         await self._off(a["off"])
         return {"off": a["off"], "wait": a["wait"], "w": a["w"], "wait_t": time.time()}
 
     async def keep(self, ctx, saved):
+        sel = self.sel(ctx)
+        if sel is not None:
+            # 0.1.0b10 (only with own cells): plugs left out of this level go back on; new ones wait like at the start.
+            gone = [e for e in saved.get("off", []) if e not in sel]
+            known = set(saved.get("off", [])) | {x.rstrip("*") for x in saved.get("wait", [])}
+            new = [e for e in sel if e not in known]
+            if gone or new or any(x.rstrip("*") not in sel for x in saved.get("wait", [])):
+                await self._on(gone)
+                a = self._assess(new, []) if new else {"off": [], "wait": [], "w": 0.0}
+                await self._off(a["off"])
+                saved = dict(saved, off=[e for e in saved.get("off", []) if e in sel] + a["off"],
+                             wait=[x for x in saved.get("wait", []) if x.rstrip("*") in sel] + a["wait"])
         waiting = [x.rstrip("*") for x in saved.get("wait", [])]
         # "Two checks in a row" means checks at least a minute apart.
         if not waiting or time.time() - float(saved.get("wait_t") or 0) < 60:
@@ -826,6 +920,10 @@ class CustomPart(Part):
         self.cfg = dict(cfg)
         self.key = f"custom_{cfg.get('id')}"
         self.waiting = False
+        self.target: Any = None  # 0.1.0b10: the value for this level ("off"/"on" from the level table; None: own value)
+
+    def value(self) -> Any:
+        return self.target if self.target is not None else self.cfg.get("value", "off")
 
     @property
     def entity(self) -> str:
@@ -950,25 +1048,32 @@ class CustomPart(Part):
         prev = self.snapshot()
         if prev is None:
             return None  # unavailable now – try again on the next run
-        await self._set(self.cfg.get("value", "off"))
-        return {"cfg": dict(self.cfg), "prev": prev}
+        await self._set(self.value())
+        out = {"cfg": dict(self.cfg), "prev": prev}
+        if self.target is not None:
+            out["v"] = self.value()
+        return out
 
     async def keep(self, ctx, saved):
         if saved.get("rs") or "rt" in saved:
             # Saving again while it waited to be put back (unreachable, or waiting for a cheap hour).
-            await self._set(self.cfg.get("value", "off"))
+            await self._set(self.value())
             return {k: v for k, v in saved.items() if k not in ("rs", "rt")}
         now = time.time()
         if saved.get("paused"):
             if self.busy():
                 return dict(saved, pt=now)
             if now - float(saved.get("pt") or 0) >= CUSTOM_HOLD_S:
-                await self._set(self.cfg.get("value", "off"))
+                await self._set(self.value())
                 return {k: v for k, v in saved.items() if k not in ("paused", "pt")}
             return saved
         if self.busy():
             await self._put_back(saved.get("prev") or {})
             return dict(saved, paused=True, pt=now)
+        if str(saved.get("v", self.cfg.get("value", "off"))) != str(self.value()):
+            # 0.1.0b10: another level with another action for this part (e.g. Sluk -> Tænd).
+            await self._set(self.value())
+            return dict(saved, v=self.value())
         return saved
 
     async def restore(self, ctx, saved):
@@ -982,7 +1087,7 @@ class CustomPart(Part):
         if saved.get("paused"):
             return None
         prev = saved.get("prev") or {}
-        if self.cfg.get("only_if_unchanged") and not self.still_saving():
+        if self.cfg.get("only_if_unchanged") and not self.still_saving(saved.get("v")):
             return None  # changed by hand while saving: leave it as the user set it
         if self.cfg.get("restore_cheap") and not ctx.get("now") and self.snapshot() != prev:
             now = time.time()
@@ -1022,9 +1127,10 @@ class CustomPart(Part):
         at = P.cheapest_start(slots, now, self.restore_deadline(now), tol=_f(self.cfg.get("restore_tol"), 0.0) or 0.0)
         return now if at is None else at
 
-    def still_saving(self) -> bool:
+    def still_saving(self, value: Any = None) -> bool:
         """True while the entity still has the value it got while saving (nobody changed it)."""
-        e, dom, v = self.entity, self.domain, str(self.cfg.get("value", "off"))
+        e, dom = self.entity, self.domain
+        v = str(value if value is not None else self.cfg.get("value", "off"))
         st = self.hass.states.get(e)
         if st is None or st.state in BAD:
             return True

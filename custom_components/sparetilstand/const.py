@@ -62,6 +62,48 @@ def inherit_levels(chosen: list[str] | None, seen: int | None = None) -> list[st
     return lst
 
 
+# 0.1.0b10: one colour per level; the scale depends on the number of levels (lowest level first).
+COLOUR_GREEN = "#16a34a"
+COLOUR_YELLOW = "#eab308"
+COLOUR_ORANGE = "#f97316"
+COLOUR_RED = "#dc2626"
+COLOUR_PURPLE = "#9333ea"
+_COLOUR_SCALES = {
+    1: [COLOUR_RED],
+    2: [COLOUR_YELLOW, COLOUR_RED],
+    3: [COLOUR_GREEN, COLOUR_YELLOW, COLOUR_RED],
+    4: [COLOUR_GREEN, COLOUR_YELLOW, COLOUR_ORANGE, COLOUR_RED],
+    5: [COLOUR_GREEN, COLOUR_YELLOW, COLOUR_ORANGE, COLOUR_RED, COLOUR_PURPLE],
+}
+
+
+def level_colours(n: int | None) -> list[str]:
+    """Hex colours of level 1..n: 1 red; 2 yellow, red; 3 green, yellow, red; 4 green, yellow, orange, red;
+    5 green, yellow, orange, red, purple."""
+    return list(_COLOUR_SCALES[len(active_levels(n))])
+
+
+# 0.1.0b10: the per-part level table ("del_matrix"). One cell per part and level holds an action. Only cells the user
+# sets are stored (data["cells"] = {row id: {level id: action}}); every other cell is worked out from the settings of
+# before (the grouped level table, own parts' levels/auto_all, the light choice and the light profiles).
+ACT_LEAVE = "ror_ikke"  # leave it as it is
+ACT_OFF = "sluk"
+ACT_ON = "taend"
+ACT_VALUE = "vaerdi"  # own parts: the value set in the part's settings
+ACT_STEP = "trin_ned"  # ventilation one step down
+ACT_LOWEST = "laveste"  # ventilation lowest step
+ACT_NORMAL = "normalt"  # light: as usual
+ACT_DIM = "svagt"  # light: dimmed (Svagt)
+ACT_PRESET = "preset"  # a room: the room's own spare-preset (light profile/scene)
+ACT_BLOCK = "slukket"  # light: does not turn on by itself
+ACT_DEFAULT = "standard"  # service only: remove the cell's own choice (back to the worked-out one)
+ACTION_NAMES = {
+    ACT_LEAVE: "Rør ikke", ACT_OFF: "Sluk", ACT_ON: "Tænd", ACT_VALUE: "Sæt værdi", ACT_STEP: "Ét trin ned",
+    ACT_LOWEST: "Laveste trin", ACT_NORMAL: "Normalt", ACT_DIM: "Svagt", ACT_PRESET: "Spare-preset",
+    ACT_BLOCK: "Tænder ikke selv",
+}
+
+
 def level_name(level: str | None, auto: bool = False, names: dict[str, str] | None = None) -> str:
     """"Høj" for Fuld; with auto=True "Automatisk høj" etc. `names` are the user's own names (0.1.0b10).
     Unknown values are returned as they are."""

@@ -130,6 +130,55 @@ data:
 | `aktivt_niveau` / `valgt_niveau` / `niveau_visning` | som før (visning bruger navnene, fx "Automatisk maks") |
 
 Egne dele i `dele` (`"del": "c"`) har `"med": {id: true/false}` for niveauerne i brug.
+`niveau_liste`-punkterne har også `"nr"` (= `nummer`) og `"farve"`; `niveau_farver` er `{id: farve}`. Farverne
+afhænger af antallet: 1 rød; 2 gul, rød; 3 grøn, gul, rød; 4 grøn, gul, orange, rød; 5 grøn, gul, orange, rød, lilla
+(`#16a34a`, `#eab308`, `#f97316`, `#dc2626`, `#9333ea`). Beskeden dagen før får farven fra det højeste planlagte
+niveau (det valgte niveau, når det er valgt i hånden).
+
+### Niveautabel pr. del (0.1.0b10)
+Ud over den samlede tabel (l/p/s/k/u/v/e) kan hver enkelt del have sit eget valg pr. niveau. **Rækker** (faste id'er):
+
+| Række-id | Del | Handlinger |
+|---|---|---|
+| `lys` | lysvalget for niveauet (= nøglen `l`) | `normalt`, `svagt`, `slukket` |
+| `rum:<område-id>` | lyset i ét rum (dæmpede rum + rum med lysprofil) | `normalt`, `svagt`, `preset` (kun med lysprofil), `slukket` |
+| `pynt:<entity_id>` | én pynt/udendørslampe (`pynt`, hvis der kun er hjælpere) | `ror_ikke`, `sluk` |
+| `skaerm`, `udsugning` | skærm, udsugning (= nøglerne `s`/`u`) | `ror_ikke`, `sluk` |
+| `varme:<climate-id>` | én varmepumpe | `ror_ikke`, `sluk` |
+| `ventilation` | ventilation | `ror_ikke`, `trin_ned`, `laveste` |
+| `stik:<entity_id>` | ét standby-stik (listen, printeren og mærket) | `ror_ikke`, `sluk` |
+| `custom_<id>` | én egen del | `ror_ikke`, `sluk`/`taend` (hvor enheden har det), `vaerdi` (delens egen værdi) |
+
+**Gemt:** kun de celler man selv sætter, i `cells` = `{række-id: {niveau-id: handling}}`. **Forrang:** en egen celle
+vinder; ellers regnes cellen ud som før 0.1.0b10 – fra den samlede tabel, egne deles niveauer og "alle niveauer i
+Automatisk", lysvalget og lysprofilerne. Uden egne celler opfører alt sig derfor præcis som før (ingen migrering af
+gemte data). `lys`, `skaerm`, `udsugning` og ventilationens til/fra skrives direkte i den samlede tabel (så
+`text.sparetilstand_niveau_dele` passer); ventilationens trin og alle andre rækker gemmes som celler. Nye stik/dele/rum
+får automatisk den udregnede standard; celler for dele, stik, rum eller niveauer der er væk, gemmes og bruges igen,
+hvis de kommer tilbage.
+
+Det gælder stadig: der ventes, mens noget er i brug (printer, watt, "i brug"-entitet), alt sættes præcist tilbage
+ved skift af niveau og til sidst (også "billigste time" og "kun hvis uændret"), og i **Automatisk** bruger
+rum-rækkerne én kolonne (niveau 2's, `auto_lys_niveau`) på alle niveauer, så lyset ikke skifter med prisen. En del
+sat til `taend` tændes på det niveau og sættes tilbage bagefter. `preset` kræver, at lysprofiler er slået til. Rum
+med `slukket` står i `lys_blokeret_rum` (rummets egen automation bør tjekke den; `binary_sensor.sparetilstand_lys_blokeret`
+følger som før lysvalget). Pynt: hjælperne (pyntens automatik) holder pause, når mindst én pyntlampe slukkes.
+Varmepumpernes ekstra hjælpere slukkes, når mindst én varmepumpe slukkes.
+
+Attribut `del_matrix` på `sensor.sparetilstand_dele`:
+
+```json
+{"niveauer": [{"id": "Let", "navn": "Let", "farve": "#16a34a"}],
+ "raekker": [{"id": "stik:switch.tv", "navn": "TV", "ikon": "mdi:power-plug-outline", "gruppe": "stik",
+              "dele_id": "switch.tv", "handlinger": [{"id": "ror_ikke", "navn": "Rør ikke"}, {"id": "sluk", "navn": "Sluk"}],
+              "celler": {"Let": "sluk"}, "egne": []}],
+ "handling_navne": {"ror_ikke": "Rør ikke"}, "auto_lys_niveau": "Mellem"}
+```
+
+`gruppe` er `lys`, `rum`, `pynt`, `skaerm`, `varme`, `ventilation`, `stik`, `udsugning` eller `egne`; `dele_id` er
+rækkens id i `dele`; `egne` er de niveauer, hvor cellen er sat i hånden; egne dele har også `vaerdi`. Tjenesten
+**`sparetilstand.set_del_niveau`** sætter én celle: `del` (række-id), `niveau` (niveau-id), `handling` (handlings-id,
+eller `standard` for at fjerne cellens eget valg). Ukendt del/niveau/handling afvises.
 `sensor.sparetilstand_status` har også `niveau_antal` og `niveau_navn`; `sensor.sparetilstand_aktivt_niveau` har
 `visning` og `navn`.
 
@@ -316,7 +365,7 @@ Tjenester: `sparetilstand.start` (valgfrit niveau), `sparetilstand.stop`, `spare
 Tjenester: `sparetilstand.start` (valgfrit niveau), `sparetilstand.stop`, `sparetilstand.recompute_plan`,
 `sparetilstand.answer`, `sparetilstand.send_notification`, `sparetilstand.taend_rum`, `sparetilstand.set_lysprofil`,
 `sparetilstand.slet_lysprofil`, `sparetilstand.foreslaa_lysprofiler`, `sparetilstand.dagsrapport`,
-`sparetilstand.set_niveauer`.
+`sparetilstand.set_niveauer`, `sparetilstand.set_del_niveau`.
 
 ## Eksempel 1: Strømligning
 1. Installer via HACS (brugerdefineret repo `MRDonnii/sparetilstand`, type Integration) og genstart.
@@ -422,7 +471,16 @@ save on Høj also save on levels 4/5 until changed. The text entity still holds 
 character limit); use the service `sparetilstand.set_niveauer` (`antal`, `navne`, `fra_kr`, `dele`; list in level
 order or mapping by id) for the rest. For the card, `sensor.sparetilstand_dele` has `niveau_antal`, `niveauer`,
 `niveau_liste` (`[{"id", "nummer", "navn", "fra_kr", "graense_entity", "dele"}]` for the levels in use),
-`niveau_navne`, `niveau_dele`, `niveau_indhold`, `niveau_valg` and `auto_lys_niveau` (see the Danish table above).
+`niveau_navne`, `niveau_dele`, `niveau_indhold`, `niveau_valg`, `auto_lys_niveau`, `niveau_farver` (`{id: hex}`; the
+scale depends on N: red; yellow/red; green/yellow/red; +orange; +purple) and `del_matrix` (see the Danish section).
+
+**Per-part level table (0.1.0b10).** Every single part (each heat pump, plug, decoration light, own part, the
+screen, exhaust, ventilation step, and light per room) can have its own action per level: `ror_ikke` (leave), `sluk`
+(off), `taend` (on), `vaerdi` (the own part's value), `trin_ned`/`laveste` (ventilation), `normalt`/`svagt`/`preset`/
+`slukket` (light). Only cells set by the user are stored (`cells`); a stored cell wins, every other cell is worked out
+from the settings of before, so an install without own cells behaves exactly as before. Set one cell with
+`sparetilstand.set_del_niveau` (`del`, `niveau`, `handling`; `standard` removes it). Safety rules (wait while in use,
+exact restore, cheapest hour, only if unchanged, one light choice in Automatisk) still apply.
 
 ### Your own parts
 Configure → **Your own parts** turns any switch, helper, automation, light, fan, select, number or thermostat into a

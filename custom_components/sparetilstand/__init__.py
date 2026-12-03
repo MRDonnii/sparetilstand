@@ -12,7 +12,17 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .config_flow import ensure_plug_label
-from .const import CONF_PLUG_LABEL, DEFAULT_PLUG_LABEL, DOMAIN, LEVEL_COUNT_DEFAULT, LEVEL_COUNT_MAX, LEVEL_OPTIONS, LEVELS
+from .const import (
+    ACT_DEFAULT,
+    ACTION_NAMES,
+    CONF_PLUG_LABEL,
+    DEFAULT_PLUG_LABEL,
+    DOMAIN,
+    LEVEL_COUNT_DEFAULT,
+    LEVEL_COUNT_MAX,
+    LEVEL_OPTIONS,
+    LEVELS,
+)
 from .engine import Engine
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH, Platform.TEXT]
@@ -115,6 +125,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             except ValueError as err:
                 raise ServiceValidationError(str(err)) from err
 
+    async def _set_cell(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            try:
+                await eng.set_cell(call.data["del"], call.data["niveau"], call.data["handling"])
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
     async def _report(call: ServiceCall) -> ServiceResponse:
         out = ""
         for eng in _engines(hass):
@@ -163,6 +180,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 vol.Optional("navne"): by_level,
                 vol.Optional("fra_kr"): by_level,
                 vol.Optional("dele"): by_level,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN, "set_del_niveau", _set_cell,
+        schema=vol.Schema(
+            {
+                vol.Required("del"): cv.string,
+                vol.Required("niveau"): vol.In(LEVELS),
+                vol.Required("handling"): vol.In([*ACTION_NAMES, ACT_DEFAULT]),
             }
         ),
     )

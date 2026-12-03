@@ -47,7 +47,7 @@ class SpareSensor(SpareEntity, SensorEntity):
     _unrecorded_attributes = frozenset({
         "dele", "niveau_dele", "lysprofiler", "lysprofil_rum", "forslag", "fejl", "besparelse", "funktioner",
         "perioder", "dyre", "blocks", "log", "niveau_indhold", "aktive_dele", "saetter_tilbage",
-        "niveau_liste",
+        "niveau_liste", "del_matrix",
     })
 
     def __init__(self, engine, key: str) -> None:
@@ -126,6 +126,10 @@ class SpareSensor(SpareEntity, SensorEntity):
                 "niveau_liste": level_list(e),
                 "niveau_valg": e.level_options(),
                 "auto_lys_niveau": e.auto_light_level(),
+                "niveau_farver": e.level_colours(),
+                # 0.1.0b10: the per-part level table (parts x levels -> action) and rooms whose light is blocked now
+                "del_matrix": e.cell_matrix(),
+                "lys_blokeret_rum": e.blocked_rooms(),
                 "lys_valg": d.get("light"),
                 "pris_nu": e.price_now(),
                 "dele": e.parts_list(),
@@ -173,8 +177,9 @@ def level_list(e) -> list[dict[str, Any]]:
     """0.1.0b10: one entry per level in use, lowest first. "fra_kr": the level is used when the price is at least this
     (level 1: the plan's start limit); "graense_entity": the number entity holding it; "dele": its matrix row."""
     names = e.level_names()
+    colours = e.level_colours()
     return [
-        {"id": lv, "nummer": i + 1, "navn": names[lv], "fra_kr": e.level_limit(lv),
+        {"id": lv, "nummer": i + 1, "nr": i + 1, "navn": names[lv], "farve": colours[lv], "fra_kr": e.level_limit(lv),
          "graense_entity": f"number.sparetilstand_{LEVEL_LIMIT_KEYS[lv]}", "dele": dict(e.data["matrix"][lv])}
         for i, lv in enumerate(e.levels())
     ]
