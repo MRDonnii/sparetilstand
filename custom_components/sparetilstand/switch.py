@@ -54,7 +54,7 @@ class SpareSwitch(SpareEntity, SwitchEntity):
             d = self.engine.data
             pv = self.engine.pause_view() or {}
             return {"kilde": d.get("source"), "aktivt_niveau": d.get("active_level"), "provekorsel": d.get("dry_run"),
-                    "pause_til": pv.get("til"), "pause_fra": pv.get("fra")}
+                    "pause_til": pv.get("til"), "pause_fra": pv.get("fra"), "til_billig": bool(d.get("until_cheap"))}
         if self._key == "provekorsel":
             return {"log": list(self.engine.dry_log)[:30]}
         return None

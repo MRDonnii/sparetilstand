@@ -1208,6 +1208,10 @@
           "description": "SLUKNU, UDSAET, LADKOER or FAERDIG."
         }
       }
+    },
+    "start_til_billig": {
+      "name": "Start until power is cheap",
+      "description": "Switches Sparetilstand on now; it switches itself off when the price is under the limit and no plan period runs. Switching off by hand ends it."
     }
   },
   "selector": {

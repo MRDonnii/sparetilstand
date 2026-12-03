@@ -113,6 +113,7 @@ from .const import (
     SOURCE_MANUAL_OFF,
     SOURCE_PLAN,
     SOURCE_DOWNTIME,
+    SOURCE_CHEAP,
     SOURCE_PLAN_END,
     STATE_DEBOUNCE_S,
     STORAGE_VERSION,
@@ -200,6 +201,8 @@ def default_data() -> dict[str, Any]:
         "lock_level": {},
         "start_msg": True,
         "start_msg_for": 0,
+        # 0.1.0b21: "Start nu – til strømmen er billig" (on by hand, off by itself when the price is under the limit)
+        "until_cheap": False,
     }
 
 
@@ -909,6 +912,8 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             d["pause"] = None  # 0.1.0b21: switched on by hand: the pause is over
             d["pause_until"] = 0.0
             self.log("Slået til i hånden – pausen er stoppet")
+        if source == SOURCE_MANUAL and not on:
+            d["until_cheap"] = False  # 0.1.0b21: switched off by hand – "til strømmen er billig" is over
         if source == SOURCE_MANUAL:
             if on and self.current_block() is not None:
                 # Switched on again inside a planned period (after pausing it): it follows the plan again, so it
@@ -1206,6 +1211,15 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             d["on"] = False
             d.pop("run_period", None)
             self.log("Planen slog sparetilstand fra")
+        if (d["on"] and d.get("until_cheap") and d["source"] == SOURCE_MANUAL and not active
+                and self._prices_live and self.real_price_now() and self.price_now() < self.number("pris_graense")):
+            # 0.1.0b21: "til strømmen er billig" – the price is under the limit and no plan period runs
+            d["on"] = False
+            d["until_cheap"] = False
+            d["source"] = SOURCE_CHEAP
+            self.log("Strømmen er billig nu – sparetilstand slået fra")
+        if d.get("until_cheap") and d["on"] and d["source"] == SOURCE_PLAN:
+            d["until_cheap"] = False  # the plan took over (it ends it at the end of the period)
         if was_on and not d["on"] and any(not v.get("_dry") for v in d["saved"].values()):
             self.verify.start_report()  # 0.1.0b20: what is put back from now on is checked when it is all back
         if d["on"] and d["source"] == SOURCE_PLAN and self._prices_live:
@@ -1904,7 +1918,8 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             return "i morgen " if datetime.fromisoformat(p["start"]).astimezone(tz).date() != today else ""
 
         if d["on"]:
-            what = f"sparer {P.time_span(cur['start'], cur['slut'])}" if cur else "slået til"
+            what = (f"sparer {P.time_span(cur['start'], cur['slut'])}" if cur
+                    else "kører til strømmen er billig" if d.get("until_cheap") else "slået til")
             text = f"{self.level_name(d.get('active_level') or d['level'], d['level'] == LEVEL_AUTO)} · {what}{sparet}"
         elif nxt:
             text = f"Næste sparing {_tomorrow(nxt)}{P.time_span(nxt['start'], nxt['slut'])}{sparet}"

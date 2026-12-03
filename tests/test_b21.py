@@ -314,3 +314,42 @@ async def test_old_buttons_still_work(hass, calls, monkeypatch):  # noqa: F811
     hass.bus.async_fire("mobile_app_notification_action", {"action": f"SPAREADV_IKKEIDAG:{CONSOLE}"})
     await hass.async_block_till_done()
     assert eng.data["adv_run"][CONSOLE].get("skip")
+
+
+# ---------------------------------------------------------------- "Start nu – til strømmen er billig"
+async def test_start_until_cheap(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass, price_fn=lambda s: 9.0)  # expensive all day, but no plan (auto off)
+    entry, eng = await setup(hass, monkeypatch, calls=calls)
+    await eng.set_option("level", "Let")
+    await hass.services.async_call(DOMAIN, "start_til_billig", {}, blocking=True)
+    await hass.async_block_till_done()
+    await eng.async_run()
+    assert eng.data["on"] is True and eng.data["until_cheap"] is True
+    assert "kører til strømmen er billig" in hass.states.get("sensor.sparetilstand_tekst").state
+    assert hass.states.get("switch.sparetilstand").attributes["til_billig"] is True
+    # survives a restart
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    eng = entry.runtime_data
+    eng._started = True  # noqa: SLF001
+    await eng.async_run()
+    assert eng.data["on"] is True and eng.data["until_cheap"] is True
+    # the price drops under the limit: off by itself, everything put back
+    set_world(hass, price_fn=lambda s: 2.0)
+    await eng.async_run()
+    assert eng.data["on"] is False and eng.data["until_cheap"] is False and eng.data["source"] == "billig"
+    assert "pynt" not in eng.data["saved"]
+
+
+async def test_until_cheap_ends_when_switched_off_by_hand(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass, price_fn=lambda s: 9.0)
+    _, eng = await setup(hass, monkeypatch, calls=calls)
+    await eng.start_until_cheap()
+    await eng.async_run()
+    await eng.set_on(False)
+    await eng.async_run()
+    assert eng.data["until_cheap"] is False
+    await eng.set_on(True)  # a plain start by hand: no "til billig"
+    set_world(hass, price_fn=lambda s: 2.0)
+    await eng.async_run()
+    assert eng.data["on"] is True
