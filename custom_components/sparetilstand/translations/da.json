@@ -828,6 +828,24 @@
           "description": "Pr. niveau-id de dele der skal ændres, fx l (Normalt, Svagt eller Slukket), p, s, k, u, v, e (1 eller 0)."
         }
       }
+    },
+    "set_del_niveau": {
+      "name": "Sæt én celle i niveautabellen",
+      "description": "Hvad én del gør på ét niveau.",
+      "fields": {
+        "del": {
+          "name": "Del",
+          "description": "Række-id fra attributten del_matrix, fx stik:switch.tv, varme:climate.stue, rum:kokken, custom_x."
+        },
+        "niveau": {
+          "name": "Niveau",
+          "description": "Niveau-id: Let, Mellem, Fuld, Niveau4 eller Niveau5."
+        },
+        "handling": {
+          "name": "Handling",
+          "description": "ror_ikke, sluk, taend, vaerdi, trin_ned, laveste, normalt, svagt, preset eller slukket; standard fjerner cellens eget valg."
+        }
+      }
     }
   },
   "selector": {
