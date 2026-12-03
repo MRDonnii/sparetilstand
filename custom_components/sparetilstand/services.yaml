@@ -390,3 +390,22 @@ svar_spoergsmaal:
         select:
           options: ["SLUKNU", "UDSAET", "LADKOER", "FAERDIG"]
 start_til_billig:
+analyser_forslag:
+tilfoej_forslag:
+  fields:
+    entity_id:
+      required: true
+      example: "switch.example_plug"
+      selector:
+        entity:
+afvis_forslag:
+  fields:
+    entity_id:
+      required: true
+      example: "switch.example_plug"
+      selector:
+        text:
+    fortryd:
+      selector:
+        boolean:
+brug_graenseforslag:
