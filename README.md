@@ -136,14 +136,16 @@ afhænger af antallet: 1 rød; 2 gul, rød; 3 grøn, gul, rød; 4 grøn, gul, or
 niveau (det valgte niveau, når det er valgt i hånden).
 
 ### Niveautabel pr. del (0.1.0b10)
-Ud over den samlede tabel (l/p/s/k/u/v/e) kan hver enkelt del have sit eget valg pr. niveau. **Rækker** (faste id'er):
+Tabellen er pr. **enhed** (ingen grupper): hver enkelt enhed har sit eget valg pr. niveau, og man kan selv tilføje
+og fjerne enheder. **Rækker** (faste id'er):
 
 | Række-id | Del | Handlinger |
 |---|---|---|
-| `lys` | lysvalget for niveauet (= nøglen `l`) | `normalt`, `svagt`, `slukket` |
+| `lys` | lysvalget for niveauet (= nøglen `l`); vises ikke i `del_matrix`, er standarden bag rum-rækkerne | `normalt`, `svagt`, `slukket` |
 | `rum:<område-id>` | lyset i ét rum (dæmpede rum + rum med lysprofil) | `normalt`, `svagt`, `preset` (kun med lysprofil), `slukket` |
 | `pynt:<entity_id>` | én pynt/udendørslampe (`pynt`, hvis der kun er hjælpere) | `ror_ikke`, `sluk` |
-| `skaerm`, `udsugning` | skærm, udsugning (= nøglerne `s`/`u`) | `ror_ikke`, `sluk` |
+| `skaerm`, `udsugning` | skærm (når der er én skærm-entitet), udsugning (= nøglerne `s`/`u`) | `ror_ikke`, `sluk` |
+| `skaerm:<entity_id>` | én skærm, når der er flere | `ror_ikke`, `sluk` |
 | `varme:<climate-id>` | én varmepumpe | `ror_ikke`, `sluk` |
 | `ventilation` | ventilation | `ror_ikke`, `trin_ned`, `laveste` |
 | `stik:<entity_id>` | ét standby-stik (listen, printeren og mærket) | `ror_ikke`, `sluk` |
@@ -175,10 +177,22 @@ Attribut `del_matrix` på `sensor.sparetilstand_dele`:
  "handling_navne": {"ror_ikke": "Rør ikke"}, "auto_lys_niveau": "Mellem"}
 ```
 
-`gruppe` er `lys`, `rum`, `pynt`, `skaerm`, `varme`, `ventilation`, `stik`, `udsugning` eller `egne`; `dele_id` er
-rækkens id i `dele`; `egne` er de niveauer, hvor cellen er sat i hånden; egne dele har også `vaerdi`. Tjenesten
+`gruppe` er `rum`, `pynt`, `skaerm`, `varme`, `ventilation`, `stik`, `udsugning` eller `egne`; `dele_id` er
+rækkens id i `dele`; `egne` er de niveauer, hvor cellen er sat i hånden; `kan_fjernes` siger, om enheden kan fjernes
+fra listen; egne dele har også `vaerdi` og `entity_id`. Øverst: `kan_tilfoejes` = `{"domains": [...], "forbudte":
+[...]}` til kortets enhedsvælger. Lys pr. lampe inde i et rum findes ikke (rummet er den mindste enhed). Tjenesten
 **`sparetilstand.set_del_niveau`** sætter én celle: `del` (række-id), `niveau` (niveau-id), `handling` (handlings-id,
 eller `standard` for at fjerne cellens eget valg). Ukendt del/niveau/handling afvises.
+
+**Tilføj/fjern enheder:** `sparetilstand.tilfoej_enhed` (`entity_id`, valgfrit `navn`, `vaerdi` og `handlinger`
+`{niveau-id: handling}`) tilføjer entiteten som egen del og svarer med `{"del": "custom_<id>"}`. Standarder efter
+typen: kontakt/lampe/blæser med en effektmåler venter, mens den er i brug (mindst *Stik slukkes under* watt);
+hjælpere, automationer og Adaptive Lighting-kontakter bruger ingen strøm selv; uden `vaerdi` slukkes den (valglister
+og talværdier skal have en værdi); den spares på alle niveauer, undtagen hvor `handlinger` siger andet. Låse, alarmer,
+kameraer, sirener, ventiler m.m. afvises, ligesom enheder der allerede er med. `sparetilstand.fjern_enhed` (`del`)
+fjerner en egen del, eller tager en pyntlampe/et stik/en skærm/en varmepumpe ud af sin liste – sparer den lige nu,
+sættes den tilbage først. Begge gemmer først og genindlæser så integrationen; det gemte (hvad der skal sættes
+tilbage) bevares over genindlæsningen.
 `sensor.sparetilstand_status` har også `niveau_antal` og `niveau_navn`; `sensor.sparetilstand_aktivt_niveau` har
 `visning` og `navn`.
 
@@ -479,7 +493,12 @@ screen, exhaust, ventilation step, and light per room) can have its own action p
 (off), `taend` (on), `vaerdi` (the own part's value), `trin_ned`/`laveste` (ventilation), `normalt`/`svagt`/`preset`/
 `slukket` (light). Only cells set by the user are stored (`cells`); a stored cell wins, every other cell is worked out
 from the settings of before, so an install without own cells behaves exactly as before. Set one cell with
-`sparetilstand.set_del_niveau` (`del`, `niveau`, `handling`; `standard` removes it). Safety rules (wait while in use,
+`sparetilstand.set_del_niveau` (`del`, `niveau`, `handling`; `standard` removes it). The table is per device (no
+group rows; the level's light choice is only the default behind the room rows). Add a device with
+`sparetilstand.tilfoej_enhed` (`entity_id`, `navn`, `vaerdi`, `handlinger`; power-metered switches wait while in use,
+helpers/automations/Adaptive Lighting use no power, forbidden domains are refused) and remove one with
+`sparetilstand.fjern_enhed` (`del`; put back first when saving). Both save, then reload the entry; the saved state is
+kept. Safety rules (wait while in use,
 exact restore, cheapest hour, only if unchanged, one light choice in Automatisk) still apply.
 
 ### Your own parts
