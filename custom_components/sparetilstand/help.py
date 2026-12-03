@@ -36,8 +36,9 @@ def _min(s: float) -> str:
     return "1 minut" if m == 1 else f"{m} minutter"
 
 
-CONFIRM = ("Er den i gang, spørger telefonen først: «Sluk nu», «Sluk når den er færdig» eller «Lad den køre i dag». "
-           "«Sluk nu» slukker med det samme, også selv om den er i gang. Står den bare tændt, slukkes den med det samme.")
+CONFIRM = ("Er den i gang, spørger telefonen (og kortet) først: «Sluk nu», «30 min mere» eller «Lad den køre». "
+           "«Sluk nu» slukker med det samme, også selv om den er i gang. «30 min mere» spørger igen om en halv time. "
+           "«Lad den køre» spørger ikke igen, før den har været slukket og tændt. Står den bare tændt, slukkes den med det samme.")
 LEAVE = "Sparetilstand gør ingenting ved den på dette niveau."
 BACK = "Den tændes igen, når perioden slutter."
 

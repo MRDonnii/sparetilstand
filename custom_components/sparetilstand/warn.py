@@ -57,7 +57,10 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 ADV_PREFIX = "SPAREADV_"
-ADV_VERBS = ("SLUKNU", "FAERDIG", "IKKEIDAG")
+# 0.1.0b21: the buttons are "Sluk nu" / "30 min mere" (UDSAET) / "Lad den køre" (LADKOER); FAERDIG and IKKEIDAG are
+# still taken from older messages (IKKEIDAG = LADKOER) and FAERDIG is the printer's button.
+ADV_VERBS = ("SLUKNU", "UDSAET", "LADKOER", "FAERDIG", "IKKEIDAG")
+SNOOZE_S = 1800
 ADV_KEYS = ("hoejttaler", "reserve", "tekst", "lydstyrke", "notify")
 QUIET_DEFAULT = {"fra": 21, "til": 7}
 MANUAL_IDLE_S = 900  # 0.1.0b18: switched on again + "Sluk når den er færdig" but never used: off after 15 min idle
@@ -65,6 +68,11 @@ GROUP_OF = {"stik": PART_PLUGS, "pynt": PART_DECOR, "skaerm": PART_SCREEN, "varm
 OFF_STATES = ("off", "unavailable", "unknown", "standby", None)
 TTS_DIR = ("www", "tale")
 CLOUD_TTS = "tts.home_assistant_cloud"
+
+
+def adv_tag(rid: str) -> str:
+    """One notification tag per row: a new question replaces the old one, and an answer can take it away."""
+    return "sparetilstand_adv_" + hashlib.sha1(rid.encode()).hexdigest()[:8]
 
 
 def _f(value: Any) -> float | None:
@@ -280,6 +288,23 @@ class WarnMixin:
                 st = {"cut": now}
             else:
                 st = {}
+        if st.get("snooze"):
+            # 0.1.0b21: "30 min mere" – left on for 30 minutes, then asked again (when still in use or switched on
+            # by hand; a device that is idle by then is switched off as usual).
+            if not on:
+                run[rid] = {"cut": now}
+                return "go"
+            if now < float(st["snooze"]):
+                run[rid] = st
+                return "hold"
+            st.pop("snooze", None)
+            st.pop("asked", None)
+            if use or st.get("manual"):
+                st["asked"] = now
+                run[rid] = st
+                self.log(f"30 min er gået: spørger igen om {t['navn']}")
+                await self._adv_ask(rid, t, watt)
+                return "hold"
         if st.get("now"):
             if t["printer"] and use:
                 out = "hold"  # a printer that prints is never switched off
@@ -342,13 +367,19 @@ class WarnMixin:
         run = self.data.setdefault("adv_run", {})
         st = dict(run.get(rid) or {})
         verb = verb.upper()
-        if verb in ("SLUKNU", "FAERDIG") and pid is not None and (not self.data.get("on") or pid != self.adv_period_id()):
+        if verb in ("SLUKNU", "FAERDIG", "UDSAET") and pid is not None and (not self.data.get("on") or pid != self.adv_period_id()):
             self.log(f"Svar {verb} for {rid} hørte til en tidligere periode – ignoreret")
             return
         if verb == "SLUKNU":
+            st.pop("snooze", None)
             st["now"] = time.time()
-        elif verb == "IKKEIDAG":
+        elif verb in ("IKKEIDAG", "LADKOER"):
             st = {"skip": dt_util.now().date().isoformat()}
+        elif verb == "UDSAET":
+            if not self.data.get("on"):
+                return
+            st.pop("now", None)
+            st["snooze"] = time.time() + SNOOZE_S
         elif verb == "FAERDIG":
             st["ok"] = True
             st["ok_t"] = time.time()
@@ -358,6 +389,8 @@ class WarnMixin:
         self.log(f"Svar på bekræft-besked: {verb} for {rid}")
         self.save()
         self.request_run("advarsel")
+        # 0.1.0b21: the question is answered – take it off every phone (an answer on the kiosk counts too).
+        self.task(self.clear_message(adv_tag(rid), self._adv_targets(self.adv_settings(rid))), "sparetilstand_adv_clear")
 
     # ------------------------------------------------------------------ the question
     def adv_message(self, rid: str, t: dict[str, Any] | None = None, watt: float | None = None,
@@ -372,18 +405,18 @@ class WarnMixin:
         w = f" og bruger {round(watt)} W" if watt is not None else ""
         if t["printer"]:
             msg = f"Strømmen er dyr lige nu, og {navn} er i gang{w}. Den slukkes først, når printet er færdigt."
-            buttons = [("FAERDIG", "Sluk når den er færdig"), ("IKKEIDAG", "Lad den køre i dag")]
+            buttons = [("FAERDIG", "Sluk når den er færdig"), ("LADKOER", "Lad den køre")]
         else:
             msg = (f"Strømmen er dyr lige nu, og {navn} er i gang{w}. Skal den slukkes? Den slukkes ikke, mens den "
                    "bruges – først når den er færdig.")
-            buttons = [("SLUKNU", "Sluk nu"), ("FAERDIG", "Sluk når den er færdig"), ("IKKEIDAG", "Lad den køre i dag")]
+            buttons = [("SLUKNU", "Sluk nu"), ("UDSAET", "30 min mere"), ("LADKOER", "Lad den køre")]
         if spoken:
             msg += " Der er sagt en venlig besked i højttaleren."
         return {
             "titel": f"{navn} er i gang",
             "besked": msg,
-            "knapper": [{"action": f"{ADV_PREFIX}{v}:{rid}" + ("" if v == "IKKEIDAG" else f"@{self.adv_period_id()}"),
-                         "title": title} for v, title in buttons],
+            "knapper": [{"action": f"{ADV_PREFIX}{v}:{rid}" + ("" if v in ("IKKEIDAG", "LADKOER") else f"@{self.adv_period_id()}"),
+                         "title": title, "svar": v} for v, title in buttons],
             "hoejttaler": speaker if spoken else None,
             "reserve": cfg.get("reserve") if spoken else None,
             "tale": speech,
@@ -397,9 +430,10 @@ class WarnMixin:
 
     async def _adv_ask(self, rid: str, t: dict[str, Any], watt: float | None) -> dict[str, Any]:
         m = self.adv_message(rid, t, watt)
-        tag = "sparetilstand_adv_" + hashlib.sha1(rid.encode()).hexdigest()[:8]
+        tag = adv_tag(rid)
         data = {"tag": tag, "group": "sparetilstand", "notification_icon": NOTIFY_ICON,
-                "notification_icon_color": "white", "actions": m["knapper"]}
+                "notification_icon_color": "white",
+                "actions": [{"action": k["action"], "title": k["title"]} for k in m["knapper"]]}
         title = m["titel"]
         for target in m["notify"]:
             svc = target.split(".", 1)[1] if target.startswith("notify.") else target
@@ -548,6 +582,8 @@ class WarnMixin:
         st = (self.data.get("adv_run") or {}).get(rid) or {}
         if st.get("skip"):
             status = "koerer_i_dag"
+        elif st.get("snooze"):
+            status = "udsat"
         elif st.get("now"):
             status = "slukkes_nu"
         elif st.get("manual"):
@@ -558,4 +594,29 @@ class WarnMixin:
             status = "slukket"
         else:
             status = None
-        return {**{k: cfg.get(k) for k in ADV_KEYS}, "status": status}
+        out = {**{k: cfg.get(k) for k in ADV_KEYS}, "status": status}
+        if st.get("snooze"):
+            out["udsat_til"] = dt_util.as_local(dt_util.utc_from_timestamp(float(st["snooze"]))).isoformat()
+        return out
+
+    def adv_questions(self) -> list[dict[str, Any]]:
+        """0.1.0b21: the open questions (asked, not answered yet) – the card shows them with the same buttons, so a
+        kiosk or wall tablet can answer too."""
+        if not self.data.get("on"):
+            return []
+        out = []
+        rows = self.adv_rows()
+        for rid, st in (self.data.get("adv_run") or {}).items():
+            if rid not in rows or not (st.get("asked") or st.get("snooze")):
+                continue
+            if st.get("now") or st.get("skip") or st.get("cut") or st.get("ok"):
+                continue
+            m = self.adv_message(rid, rows[rid], quiet=True)
+            sn = st.get("snooze")
+            out.append({
+                "del": rid, "navn": rows[rid]["navn"], "titel": m["titel"], "besked": m["besked"],
+                "spurgt": dt_util.as_local(dt_util.utc_from_timestamp(float(st.get("asked") or time.time()))).isoformat(),
+                "udsat_til": dt_util.as_local(dt_util.utc_from_timestamp(float(sn))).isoformat() if sn else None,
+                "knapper": [{"svar": k["svar"], "titel": k["title"]} for k in m["knapper"]],
+            })
+        return out

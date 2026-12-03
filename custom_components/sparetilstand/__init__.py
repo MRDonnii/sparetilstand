@@ -11,6 +11,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
 from .config_flow import ensure_plug_label
 from .const import (
@@ -25,6 +26,7 @@ from .const import (
     LEVELS,
 )
 from .engine import Engine
+from .warn import ADV_VERBS
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH, Platform.TEXT]
 
@@ -312,6 +314,70 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     hass.services.async_register(DOMAIN, "proev_igen", _retry_checks, schema=vol.Schema({}),
                                  supports_response=SupportsResponse.OPTIONAL)
+
+    # 0.1.0b21: pause, skip a period, lock the level for a day, answer a question from the card
+    async def _pause(call: ServiceCall) -> ServiceResponse:
+        rest = bool(call.data.get("resten_af_dagen"))
+        hours = call.data.get("timer")
+        if not rest and not hours:
+            for eng in _engines(hass):
+                await eng.resume("tjeneste")
+            return {"pause_til": None}
+        out = None
+        for eng in _engines(hass):
+            try:
+                out = await eng.pause(hours, rest, by="tjeneste")
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+        return {"pause_til": dt_util.as_local(dt_util.utc_from_timestamp(out)).isoformat() if out else None}
+
+    async def _resume(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            await eng.resume("tjeneste")
+
+    async def _skip(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            try:
+                await eng.skip_period(call.data["start"], call.data.get("spring", True))
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def _lock(call: ServiceCall) -> None:
+        day = call.data.get("dato")
+        for eng in _engines(hass):
+            try:
+                await eng.lock_level(str(day) if day else None, call.data.get("niveau") or None)
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def _reply(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            if call.data["del"] not in eng.adv_rows():
+                raise ServiceValidationError(f"{call.data['del']} kan ikke spørge først")
+            await eng.adv_answer(call.data["del"], call.data["svar"])
+
+    hass.services.async_register(
+        DOMAIN, "pause", _pause,
+        schema=vol.Schema({
+            vol.Optional("timer"): vol.All(vol.Coerce(float), vol.Range(min=0, max=24)),
+            vol.Optional("resten_af_dagen", default=False): cv.boolean,
+        }),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(DOMAIN, "genoptag", _resume, schema=vol.Schema({}))
+    hass.services.async_register(
+        DOMAIN, "spring_periode", _skip,
+        schema=vol.Schema({vol.Required("start"): cv.string, vol.Optional("spring", default=True): cv.boolean}),
+    )
+    hass.services.async_register(
+        DOMAIN, "laas_niveau", _lock,
+        schema=vol.Schema({vol.Optional("dato"): cv.date, vol.Optional("niveau"): vol.Any(None, "", vol.In(LEVELS))}),
+    )
+    hass.services.async_register(
+        DOMAIN, "svar_spoergsmaal", _reply,
+        schema=vol.Schema({vol.Required("del"): cv.string,
+                           vol.Required("svar"): vol.All(cv.string, vol.Upper, vol.In(ADV_VERBS))}),
+    )
     updown = vol.In(["op", "ned"])
     for name, schema in (
         ("opret_kategori", {vol.Required("navn"): cv.string}),

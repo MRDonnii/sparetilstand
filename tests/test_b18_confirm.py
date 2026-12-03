@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from homeassistant.core import Context
 
-from .test_b11_confirm import CONSOLE, offs, run, start
+from .test_b11_confirm import asks, CONSOLE, offs, run, start
 from .test_engine import calls  # noqa: F401
 
 
@@ -19,11 +19,11 @@ async def test_confirm_row_switched_on_asks_again_once(hass, calls, monkeypatch)
     _, eng = await start(hass, monkeypatch, calls, states={"switch.console": "off", "sensor.console_power": "0"})
     await run(hass, eng)
     assert eng.data["adv_run"][CONSOLE].get("cut")
-    assert not calls["notify.mobile_app_example"]
+    assert not asks(calls)
     await _switch_on_by_hand(hass)
     assert "switch.console" not in eng.overridden()  # no hand rule for "Sluk med bekræft"
     await run(hass, eng)
-    n = calls["notify.mobile_app_example"]
+    n = asks(calls)
     assert len(n) == 1 and "Sluk nu" in [a["title"] for a in n[0].data["data"]["actions"]]
     assert len(calls["media_player.play_media"]) == 1  # the speaker in the room, as at the start
     # Standby, many runs: never switched off without an answer, and not asked again.
@@ -31,7 +31,7 @@ async def test_confirm_row_switched_on_asks_again_once(hass, calls, monkeypatch)
         eng.data["saved"]["stik"]["wait_t"] = eng.data["saved"]["stik"].get("wait_t", 0) - 120
         await run(hass, eng)
     assert "switch.console" not in offs(calls)
-    assert len(calls["notify.mobile_app_example"]) == 1
+    assert len(asks(calls)) == 1
     # "Sluk nu" -> off; switched on again -> one new question.
     await eng.adv_answer(CONSOLE, "SLUKNU")
     await run(hass, eng)
@@ -40,7 +40,7 @@ async def test_confirm_row_switched_on_asks_again_once(hass, calls, monkeypatch)
     await run(hass, eng)
     await _switch_on_by_hand(hass)
     await run(hass, eng)
-    assert len(calls["notify.mobile_app_example"]) == 2
+    assert len(asks(calls)) == 2
 
 
 async def test_confirm_row_let_it_run_until_off_and_on_again(hass, calls, monkeypatch):  # noqa: F811
@@ -48,16 +48,16 @@ async def test_confirm_row_let_it_run_until_off_and_on_again(hass, calls, monkey
     await run(hass, eng)
     await _switch_on_by_hand(hass, "120")
     await run(hass, eng)
-    assert len(calls["notify.mobile_app_example"]) == 1
+    assert len(asks(calls)) == 1
     await eng.adv_answer(CONSOLE, "IKKEIDAG")
     for _ in range(3):
         await run(hass, eng)
-    assert len(calls["notify.mobile_app_example"]) == 1 and "switch.console" not in offs(calls)
+    assert len(asks(calls)) == 1 and "switch.console" not in offs(calls)
     hass.states.async_set("switch.console", "off")
     await run(hass, eng)
     await _switch_on_by_hand(hass, "120")
     await run(hass, eng)
-    assert len(calls["notify.mobile_app_example"]) == 2  # off and on again: asked again
+    assert len(asks(calls)) == 2  # off and on again: asked again
 
 
 async def test_confirm_row_finish_then_off_after_use(hass, calls, monkeypatch):  # noqa: F811
@@ -87,4 +87,4 @@ async def test_plain_off_row_keeps_the_hand_rule(hass, calls, monkeypatch):  # n
     for _ in range(3):
         eng.data["saved"]["stik"]["wait_t"] = eng.data["saved"]["stik"].get("wait_t", 0) - 120
         await run(hass, eng)
-    assert "switch.console" not in offs(calls) and not calls["notify.mobile_app_example"]
+    assert "switch.console" not in offs(calls) and not asks(calls)

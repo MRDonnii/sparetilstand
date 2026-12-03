@@ -639,16 +639,14 @@ class ExtrasMixin:
     def planned_periods(self) -> list[dict[str, Any]]:
         """The next day with a planned period (running now or later): all its periods."""
         now = time.time()
-        pp = [p for p in self.plan["perioder"] if (p.get("kor") or self.runs(p)) and P.ts(p["slut"]) > now]
+        pp = [p for p in self.plan["perioder"] if (p.get("kor") or self.runs(p)) and P.ts(p["slut"]) > now
+              and not self.period_skipped(p)]
         if not pp:
             return []
         return [p for p in pp if p["dag"] == pp[0]["dag"]]
 
-    def compute_forecast(self) -> None:
-        pp = self.planned_periods()
-        if not pp:
-            self.forecast = {}
-            return
+    def expect_periods(self, pp: list[dict[str, Any]]) -> tuple[float, float, dict[str, tuple[float, float] | None]]:
+        """Expected (kWh, kr, per row) for the given periods (b18 rules; 0.1.0b21: also used per period for tomorrow)."""
         tz = dt_util.get_default_time_zone()
         cop, dh = self.heat_costs()
         rows: dict[str, tuple[float, float] | None] = {}
@@ -671,6 +669,14 @@ class ExtrasMixin:
             if got:
                 tk += got[0]
                 tkr += got[1]
+        return tk, tkr, rows
+
+    def compute_forecast(self) -> None:
+        pp = self.planned_periods()
+        if not pp:
+            self.forecast = {}
+            return
+        tk, tkr, rows = self.expect_periods(pp)
         self.forecast = {
             "dag": pp[0]["dag"],
             "periode": " og ".join(f"{P.hhmm(p['start'])}–{P.hhmm(p['slut'])}" for p in pp),

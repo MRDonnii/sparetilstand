@@ -431,7 +431,7 @@ class HeatPart(Part):
             mode = st.state if st else None
             if mode in RUNNING_HVAC:
                 wd += power or 0.0
-            else:
+            elif sup:  # 0.1.0b21: a stopped unit only saves its standby when its supply gets cut
                 w += power or 0.0
             units.append(
                 {

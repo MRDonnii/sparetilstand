@@ -572,6 +572,9 @@
       },
       "slutrapport": {
         "name": "Besked hvis noget ikke kom tilbage"
+      },
+      "startbesked": {
+        "name": "Besked når planen starter (med pause)"
       }
     },
     "select": {
@@ -1140,6 +1143,66 @@
     "proev_igen": {
       "name": "Prøv igen",
       "description": "Sender det, der ikke fulgte med (efter tjekket eller ved periodens slut), igen og tjekker det igen."
+    },
+    "pause": {
+      "name": "Pause",
+      "description": "Sætter alt tilbage nu og holder pause i 1-4 timer eller resten af dagen. Planen fortsætter selv bagefter, også efter en genstart. Uden timer og resten af dagen: pausen stoppes.",
+      "fields": {
+        "timer": {
+          "name": "Timer",
+          "description": "1-4 timer (0 = stop pausen)."
+        },
+        "resten_af_dagen": {
+          "name": "Resten af dagen",
+          "description": "Pause til midnat."
+        }
+      }
+    },
+    "genoptag": {
+      "name": "Stop pausen",
+      "description": "Planen fortsætter med det samme."
+    },
+    "spring_periode": {
+      "name": "Spring en periode over",
+      "description": "Planen springer én periode over (eller kører den alligevel).",
+      "fields": {
+        "start": {
+          "name": "Periode",
+          "description": "Periodens start (id i planen)."
+        },
+        "spring": {
+          "name": "Spring over",
+          "description": "Fra = kør perioden alligevel."
+        }
+      }
+    },
+    "laas_niveau": {
+      "name": "Lås niveau for en dag",
+      "description": "Dagens perioder bruger dette niveau. Tomt niveau = fjern låsen.",
+      "fields": {
+        "dato": {
+          "name": "Dato",
+          "description": "Standard i morgen."
+        },
+        "niveau": {
+          "name": "Niveau",
+          "description": "Niveauets id, eller tomt for at fjerne låsen."
+        }
+      }
+    },
+    "svar_spoergsmaal": {
+      "name": "Svar på spørgsmål",
+      "description": "Det samme som knapperne i 'Sluk med bekræft'-beskeden: SLUKNU, UDSAET (30 min mere), LADKOER (lad den køre).",
+      "fields": {
+        "del": {
+          "name": "Række",
+          "description": "Rækkens id, fx stik:switch.eksempel."
+        },
+        "svar": {
+          "name": "Svar",
+          "description": "SLUKNU, UDSAET, LADKOER eller FAERDIG."
+        }
+      }
     }
   },
   "selector": {

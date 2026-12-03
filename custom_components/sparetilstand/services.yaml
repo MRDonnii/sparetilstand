@@ -345,3 +345,46 @@ ret_enhed:
           step: 0.5
           unit_of_measurement: "°C"
 proev_igen:
+pause:
+  fields:
+    timer:
+      selector:
+        number:
+          min: 0
+          max: 4
+          step: 1
+    resten_af_dagen:
+      selector:
+        boolean:
+genoptag:
+spring_periode:
+  fields:
+    start:
+      required: true
+      example: "2026-12-04T07:00:00+01:00"
+      selector:
+        text:
+    spring:
+      selector:
+        boolean:
+laas_niveau:
+  fields:
+    dato:
+      selector:
+        date:
+    niveau:
+      selector:
+        select:
+          options: ["Let", "Mellem", "Fuld", "Niveau4", "Niveau5"]
+svar_spoergsmaal:
+  fields:
+    del:
+      required: true
+      example: "stik:switch.example"
+      selector:
+        text:
+    svar:
+      required: true
+      selector:
+        select:
+          options: ["SLUKNU", "UDSAET", "LADKOER", "FAERDIG"]
