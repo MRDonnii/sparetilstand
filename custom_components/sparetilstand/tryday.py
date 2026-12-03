@@ -194,7 +194,7 @@ class TryDay:
         now = time.time()
         out: dict[str, Any] = {
             "dag": day_s, "dato_tekst": date_text(day), "beregnet": dt_util.now().isoformat(timespec="seconds"),
-            "priser": False, "koerer": False, "perioder": [], "tidslinje": [], "dele": [], "noter": [],
+            "priser": False, "koerer": False, "perioder": [], "tidslinje": [], "dele": [], "noter": [], "forbered": [],
             "provekorsel": eng.dry_run, "niveau_valg": eng.data.get("level"),
         }
         slots = list(eng.slots)
@@ -231,6 +231,8 @@ class TryDay:
                                             "til": P.hhmm(p["slut"]), "koerer": runs, "grund": why, "niveauer": []})
                 if not runs:
                     continue
+                if ours:
+                    self._prepare(p, ps, now, slots, out)  # 0.1.0b27: Forbered før perioden
                 # Step through the period like the one-minute run: at every price change, every start/end of an
                 # expensive stretch and when a held level may step down.
                 marks = {ps, pe}
@@ -315,7 +317,7 @@ class TryDay:
             eng._assume_home = False
         out["koerer"] = any(x["koerer"] for x in out["perioder"])
         out["dele"] = list(parts_seen.values())
-        out["tidslinje"].sort(key=lambda x: (x["ts"], {"slut": 3, "tilbage": 0, "start": 1, "niveau": 1,
+        out["tidslinje"].sort(key=lambda x: (x["ts"], {"slut": 3, "tilbage": 0, "forbered": 0, "start": 1, "niveau": 1,
                                                        "til": 2}.get(x["slags"], 2)))
         if not out["perioder"]:
             out["noter"].append("Strømmen bliver ikke dyr nok til, at Sparetilstand skal spare.")
@@ -328,6 +330,29 @@ class TryDay:
         if eng.dry_run:
             out["noter"].append("Prøvekørsel er slået til – i virkeligheden bliver intet slukket.")
         return out
+
+    def _prepare(self, p: dict[str, Any], ps: float, now: float, slots: list[Any], out: dict[str, Any]) -> None:
+        """0.1.0b27: the rows with "Forbered før perioden" – the same rule as the run (prepare.py): the first cheap
+        minute in the window before the start, and only rows the level table really switches in the period."""
+        from .prepare import first_cheap  # noqa: PLC0415
+
+        eng = self.eng
+        if float(eng.data.get("pause_until") or 0) > ps:
+            return
+        limit = eng.prep_limit()
+        dyre = eng.plan.get("dyre") or []
+        for row, c in sorted(eng.prep_cfg().items()):
+            if not isinstance(c, dict) or eng.prep_choices(row) is None or not eng.prep_switched(row, p):
+                continue
+            t0 = max(ps - float(c.get("min") or 0) * 60, now)
+            tp = first_cheap(slots, dyre, limit, t0, ps) if t0 < ps else None
+            if tp is None:
+                continue
+            name = eng.prep_row_name(row)
+            what = eng.prep_text(row, c)
+            out["forbered"].append({"del": row, "navn": name, "fra": _hhmm(tp), "til": _hhmm(ps), "tekst": what})
+            out["tidslinje"].append({"tid": _hhmm(tp), "ts": tp, "slags": "forbered", "del": row, "navn": name,
+                                     "tekst": f"Forbereder: {what} – bagefter sættes den tilbage, som den var før"})
 
     def _before(self, ps: float, cur: str | None, since: float, slots: list[Any]) -> tuple[str | None, float]:
         """The level just before a period starts. While Sparetilstand is off, the run follows the price at once

@@ -570,3 +570,31 @@ importer_opsaetning:
     med_telefoner:
       selector:
         boolean: null
+set_forbered:
+  fields:
+    del:
+      required: true
+      selector:
+        text: null
+    minutter:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 240
+          step: 5
+    maal:
+      selector:
+        select:
+          translation_key: maal
+          options:
+            - koldere
+            - varmere
+            - taendt
+            - trin
+    vaerdi:
+      selector:
+        number:
+          min: 0.5
+          max: 10
+          step: 0.5
