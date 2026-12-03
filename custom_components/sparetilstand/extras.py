@@ -60,6 +60,7 @@ from .const import (
     PART_SCREEN,
     PART_TO_KEY,
     PART_VENT,
+    PROFILE_KELVIN,
     REPORT_ICON,
     VENT_LOWEST,
 )
@@ -859,12 +860,24 @@ class ExtrasMixin:
             if st is None or st.state != STATE_ON or not isinstance(b, (int, float)) or abs(b - pct * 2.55) > 8:
                 todo.append(e)
         if todo:
-            new_manual = [e for e in todo if e not in set(self.data.get("al_manual") or [])]
-            if new_manual:
-                await self._al_manual(new_manual, True)
-            await self.call("light", "turn_on", {"entity_id": todo, "brightness_pct": pct, "transition": 1})
+            # Adaptive Lighting forgets "manual control" when a lamp turns off, so it is set again every time;
+            # otherwise its turn_on intercept rewrites the call to its own (full) brightness.
+            await self._al_manual(todo, True)
+            # One call per kind, straight to the preset: warm white where the lamp can, no fade.
+            warm = [e for e in todo if "color_temp" in (self._modes(e))]
+            plain = [e for e in todo if e not in warm]
+            if warm:
+                await self.call("light", "turn_on", {"entity_id": warm, "brightness_pct": pct,
+                                                      "color_temp_kelvin": PROFILE_KELVIN, "transition": 0})
+            if plain:
+                await self.call("light", "turn_on", {"entity_id": plain, "brightness_pct": pct, "transition": 0})
         res["sendt"] = todo
         return res
+
+    def _modes(self, entity_id: str) -> list[str]:
+        st = self.hass.states.get(entity_id)
+        modes = st.attributes.get("supported_color_modes") if st is not None else None
+        return [str(m) for m in modes] if isinstance(modes, (list, tuple, set)) else []
 
     async def release_profiles(self) -> None:
         """Profiles no longer in use: hand the lamps back to Adaptive Lighting."""

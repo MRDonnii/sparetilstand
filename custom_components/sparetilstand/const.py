@@ -193,3 +193,6 @@ PLUG_LABEL_DESCRIPTION = "Stik med dette mærke slukkes af Sparetilstand i dyre 
 PRICE_MISSING_ISSUE_S = 30 * 60  # a repair issue when no prices have been seen this long
 MISSING_GRACE_S = 10 * 60  # entities may load late after a restart: only report them as missing after this
 STATE_DEBOUNCE_S = 10.0  # watched sensors (CO2, humidity, printer ...) trigger at most one run per this many seconds
+
+# Light profiles turn lamps on warm white (Kelvin) where the lamp supports colour temperature.
+PROFILE_KELVIN = 2400
