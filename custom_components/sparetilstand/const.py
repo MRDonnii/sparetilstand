@@ -146,9 +146,10 @@ DEFAULT_MATRIX: dict[str, dict[str, object]] = {
     LEVEL_LET: {"l": LIGHT_NORMAL, "p": 1, "s": 1, "k": 1, "u": 1, "v": 0, "e": 0},
     LEVEL_MELLEM: {"l": LIGHT_DIM, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
     LEVEL_FULD: {"l": LIGHT_OFF, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
-    # 0.1.0b10: levels 4/5 start like Høj (everything off, light does not turn on by itself).
-    LEVEL_4: {"l": LIGHT_OFF, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
-    LEVEL_5: {"l": LIGHT_OFF, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
+    # 0.1.0b10: levels 4/5 start like Høj (everything off). 0.1.0b13: their light is Svagt (the room presets), not
+    # Slukket, on new installs; adding a level copies the level below it (Engine._copy_level).
+    LEVEL_4: {"l": LIGHT_DIM, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
+    LEVEL_5: {"l": LIGHT_DIM, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
 }
 # The text entity (state max 255 characters) shows and takes the rows of levels 1-3 only, as before; rows 4/5 are
 # set with the service sparetilstand.set_niveauer (or a text value that only names them).
@@ -190,6 +191,9 @@ RES_HOUR = "hour"
 RES_ENTITY = "entity"
 
 CONF_LIGHT_AMBIENT = "light_ambient"
+# 0.1.0b13: rooms whose ambient helpers may be switched off (missing: the dim rooms + light profile rooms, i.e. the
+# common rooms; ambient helpers in bedrooms/children's rooms are left on). Helpers without a room are global.
+CONF_LIGHT_AMBIENT_ROOMS = "light_ambient_rooms"
 CONF_DIM_AREAS = "dim_areas"
 CONF_DIM_EXCLUDE = "dim_exclude"
 # 0.1.0b9: automations that are a person's switch (e.g. a wall switch handled in HA): what they turn on counts as

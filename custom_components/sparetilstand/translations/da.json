@@ -134,6 +134,7 @@
         "description": "På 'Svagt' bliver lys, som en automation tænder, holdt nede på svag-procenten. Kontakter og appen virker som altid. Til 'Slukket' lægger du denne betingelse i dine egne lys-automationer (på de triggere, der tænder lys): binary_sensor.sparetilstand_lys_blokeret er slukket. Eksempler står i README.",
         "data": {
           "light_ambient": "Hjælpere der slukkes, mens lyset er svagt eller slukket",
+          "light_ambient_rooms": "Rum hvor stemningslys-hjælpere må slukkes",
           "dim_areas": "Rum hvor automatisk lys dæmpes",
           "dim_exclude": "Lys der aldrig dæmpes",
           "dim_exclude_pattern": "Dæmp aldrig lys, hvis id passer med",
@@ -143,6 +144,7 @@
         },
         "data_description": {
           "light_ambient": "Fx en kontakt til stemningslys. Tændes igen bagefter, hvis den var tændt.",
+          "light_ambient_rooms": "Tom = rummene der dæmpes og rum med lysprofil (fællesrummene). Hjælpere i andre rum, fx soveværelse og børneværelser, bliver tændt. Hjælpere uden rum gælder hele huset.",
           "dim_areas": "Kun lys, som en automation tænder, dæmpes – aldrig lys, en person tænder.",
           "dim_exclude": "Fx udendørslys eller natlys.",
           "dim_exclude_pattern": "Valgfri. Et tekstmønster (regulært udtryk), fx 'udendors|nat'.",
@@ -497,6 +499,7 @@
       "custom_domain": "Den slags enhed kan ikke bruges her.",
       "custom_duplicate": "Den enhed er allerede en del.",
       "levels_missing": "Vælg mindst ét niveau.",
+      "levels_hidden": "Delen bruges kun på niveauer, der ikke længere er i brug. Vælg de niveauer, den skal spare på.",
       "value_missing": "Vælg en værdi.",
       "value_on_off": "Vælg tændt eller slukket.",
       "value_light": "Vælg slukket, tændt eller en procent fra 1 til 100.",

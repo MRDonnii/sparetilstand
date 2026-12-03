@@ -55,6 +55,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 ADV_PREFIX = "SPAREADV_"
+ADV_VERBS = ("SLUKNU", "FAERDIG", "IKKEIDAG")
 ADV_KEYS = ("hoejttaler", "reserve", "tekst", "lydstyrke", "notify")
 QUIET_DEFAULT = {"fra": 21, "til": 7}
 GROUP_OF = {"stik": PART_PLUGS, "pynt": PART_DECOR, "skaerm": PART_SCREEN, "varme": PART_HEAT}
@@ -123,7 +124,7 @@ class WarnMixin:
             self.log(f"Bekræft-indstillinger for {row}: {cfg}")
         self.save()
         self.notify_entities()
-        self.hass.async_create_background_task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
+        self.task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
 
     # ------------------------------------------------------------------ which rows, and their device
     def adv_rows(self) -> dict[str, dict[str, Any]]:
@@ -297,12 +298,26 @@ class WarnMixin:
         if not a.startswith(ADV_PREFIX):
             return
         verb, _, rid = a[len(ADV_PREFIX):].partition(":")
-        self.hass.async_create_task(self.adv_answer(rid, verb))
+        pid = None
+        if "@" in rid:
+            rid, _, pid = rid.rpartition("@")
+        # 0.1.0b13: only our own buttons for a row that can ask (another app's action is ignored).
+        if verb.upper() not in ADV_VERBS or rid not in self.adv_rows():
+            _LOGGER.debug("Sparetilstand: ignored notification action %s", a)
+            return
+        self.task(self.adv_answer(rid, verb, pid), "sparetilstand_adv_answer")
 
-    async def adv_answer(self, rid: str, verb: str) -> None:
+    def adv_period_id(self) -> str:
+        """0.1.0b13: id of the running period (session), so "Sluk nu" from an old message does not hit a new one."""
+        return str(int(float(self.data.get("session") or 0)))
+
+    async def adv_answer(self, rid: str, verb: str, pid: str | None = None) -> None:
         run = self.data.setdefault("adv_run", {})
         st = dict(run.get(rid) or {})
         verb = verb.upper()
+        if verb in ("SLUKNU", "FAERDIG") and pid is not None and (not self.data.get("on") or pid != self.adv_period_id()):
+            self.log(f"Svar {verb} for {rid} hørte til en tidligere periode – ignoreret")
+            return
         if verb == "SLUKNU":
             st["now"] = time.time()
         elif verb == "IKKEIDAG":
@@ -339,7 +354,8 @@ class WarnMixin:
         return {
             "titel": f"{navn} er i gang",
             "besked": msg,
-            "knapper": [{"action": f"{ADV_PREFIX}{v}:{rid}", "title": title} for v, title in buttons],
+            "knapper": [{"action": f"{ADV_PREFIX}{v}:{rid}" + ("" if v == "IKKEIDAG" else f"@{self.adv_period_id()}"),
+                         "title": title} for v, title in buttons],
             "hoejttaler": speaker if spoken else None,
             "reserve": cfg.get("reserve") if spoken else None,
             "tale": speech,
@@ -365,7 +381,7 @@ class WarnMixin:
             if self.simulating:
                 self.log(f"(prøvekørsel) ville sige i {m['hoejttaler']}: {m['tale']}")
             else:
-                self.hass.async_create_background_task(
+                self.task(
                     self.adv_speak(m["hoejttaler"], m["reserve"], m["tale"], m["lydstyrke"]), "sparetilstand_adv_speak")
         self.log(f"Spurgt om {t['navn']} må slukkes (i brug)")
         return m

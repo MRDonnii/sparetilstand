@@ -10,6 +10,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers import selector as sel
 
@@ -37,6 +38,7 @@ from .const import (
     CONF_HEAT_EXTRA_OFF,
     CONF_HEAT_PUMPS,
     CONF_LIGHT_AMBIENT,
+    CONF_LIGHT_AMBIENT_ROOMS,
     CONF_LIGHT_AUTOMATIONS,
     CONF_LIGHT_ENERGY,
     CONF_LUX_MAX_DEFAULT,
@@ -361,6 +363,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
         schema = vol.Schema(
             {
                 _opt(CONF_LIGHT_AMBIENT, o): _ent(HELPERS, True),
+                _opt(CONF_LIGHT_AMBIENT_ROOMS, o): sel.AreaSelector(sel.AreaSelectorConfig(multiple=True)),
                 _opt(CONF_DIM_AREAS, o): sel.AreaSelector(sel.AreaSelectorConfig(multiple=True)),
                 _opt(CONF_DIM_EXCLUDE, o): _ent(["light"], True),
                 _opt(CONF_DIM_EXCLUDE_PATTERN, o): sel.TextSelector(),
@@ -702,11 +705,15 @@ class SparetilstandOptionsFlow(OptionsFlow):
         active = _eng_levels(eng)
         # 0.1.0b10: the levels it is used on now (levels added later follow its highest one, see inherit_levels).
         now = [x for x in inherit_levels(cur.get("levels"), cur.get("levels_n")) if x in active] if cur.get("levels") else list(active)
+        # 0.1.0b13: a part that is only on levels no longer in use is NOT preselected on every level (that would make
+        # it save on all of them by accident): the list starts empty and a warning is shown.
+        hidden = bool(cur.get("levels")) and not now
         schema = vol.Schema(
             {
                 vol.Required("entity", description={"suggested_value": cur.get("entity")}): _ent(CUSTOM_DOMAINS),
                 vol.Optional("name", description={"suggested_value": cur.get("name")}): sel.TextSelector(),
-                vol.Required("levels", default=now or list(active)): sel.SelectSelector(
+                (vol.Required("levels", description={"suggested_value": []}) if hidden
+                 else vol.Required("levels", default=now)): sel.SelectSelector(
                     sel.SelectSelectorConfig(options=_level_opts(eng), multiple=True)
                 ),
             }
@@ -734,7 +741,8 @@ class SparetilstandOptionsFlow(OptionsFlow):
             if len(active) != LEVEL_COUNT_DEFAULT:
                 self._edit["levels_n"] = len(active)
             return await self.async_step_custom_value()
-        return self.async_show_form(step_id="custom_entity", data_schema=schema)
+        return self.async_show_form(step_id="custom_entity", data_schema=schema,
+                                    errors={"levels": "levels_hidden"} if hidden else None)
 
     def _value_schema(self, cfg: dict[str, Any]) -> vol.Schema:
         ent = cfg["entity"]
@@ -784,7 +792,9 @@ class SparetilstandOptionsFlow(OptionsFlow):
         fields[vol.Optional("restore_max_h", default=float(cfg.get("restore_max_h") or 6))] = _num(0.5, 24, 0.5, "h")
         fields[_opt("restore_by", cfg)] = sel.TimeSelector()
         fields[vol.Optional("restore_tol", default=float(cfg.get("restore_tol") or 0))] = _num(0, 100, 0.01)
-        fields[vol.Optional("only_if_unchanged", default=bool(cfg.get("only_if_unchanged")))] = sel.BooleanSelector()
+        reg_ent = er.async_get(self.hass).async_get(ent)
+        al = reg_ent is not None and reg_ent.platform == "adaptive_lighting"  # 0.1.0b13: default on for AL switches
+        fields[vol.Optional("only_if_unchanged", default=bool(cfg.get("only_if_unchanged", al)))] = sel.BooleanSelector()
         # 0.1.0b9: on every auto level in "Automatisk efter pris"; uses no power itself (needs no meter).
         fields[vol.Optional("auto_all", default=bool(cfg.get("auto_all")))] = sel.BooleanSelector()
         fields[vol.Optional("no_power", default=bool(cfg.get("no_power")))] = sel.BooleanSelector()
