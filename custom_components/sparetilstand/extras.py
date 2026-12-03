@@ -9,6 +9,7 @@ import math
 import re
 import time
 from datetime import datetime, timedelta
+from itertools import pairwise
 from statistics import median
 from typing import TYPE_CHECKING, Any
 
@@ -51,6 +52,7 @@ from .const import (
     HP_POWER,
     HP_SUPPLY,
     LEVEL_AUTO,
+    LEVEL_COUNT_DEFAULT,
     LIGHT_DIM,
     LIGHT_NORMAL,
     NOTIFY_COLOR,
@@ -690,10 +692,17 @@ class ExtrasMixin:
         no_meter = [r for r, v in self.row_sources().items() if not v["ids"] and r != "lys" and not self.no_power(r)]
         if no_meter:
             out.append(f"{len(no_meter)} del(e) uden måler – ingen besparelse vises for dem")
-        mellem, fuld = self.number("auto_mellem"), self.number("auto_fuld")
-        if self.data.get("level") == LEVEL_AUTO and mellem > fuld:
-            out.append(f"Grænserne for automatisk skal stige: Mellem fra {P.kr(mellem)} kr er over Høj fra "
-                       f"{P.kr(fuld)} kr – Høj bruges så allerede fra {P.kr(fuld)} kr")
+        if self.data.get("level") == LEVEL_AUTO:
+            # 0.1.0b10: every pair of levels in use (level 1's limit is the plan's start limit).
+            names = self.level_names()
+            lv = self.levels()
+            for a, b in pairwise(lv):
+                x, y = self.level_limit(a), self.level_limit(b)
+                if x > y:
+                    tail = (f"{names[b]} bruges så fra starten af perioden" if a == lv[0]
+                            else f"{names[b]} bruges så allerede fra {P.kr(y)} kr")
+                    out.append(f"Grænserne for automatisk skal stige: {names[a]} fra {P.kr(x)} kr er over "
+                               f"{names[b]} fra {P.kr(y)} kr – {tail}")
         if self.dry_run:
             out.append("Prøvekørsel er slået til – intet bliver slukket")
         return out
@@ -1027,6 +1036,12 @@ class ExtrasMixin:
         if ("pct" in values or "lys" in values) and "lamper" not in values:
             cur.pop("lamper", None)  # edited by hand: one level for the room again
         prof[area] = {**cur, **{k: v for k, v in values.items() if v is not None}}
+        if values.get("niveauer") is not None:
+            # 0.1.0b10: how many levels there were to choose from (missing = 3: stored as before with 3 levels).
+            seen = values.get("niveau_n") or self.level_count()
+            prof[area].pop("niveau_n", None)
+            if seen != LEVEL_COUNT_DEFAULT:
+                prof[area]["niveau_n"] = seen
         self.data["profiles"] = LP.normalise(prof)
         self.save()
         self.notify_entities()

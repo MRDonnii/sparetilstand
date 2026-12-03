@@ -3,7 +3,7 @@ start:
     level:
       selector:
         select:
-          options: ["Let", "Mellem", "Fuld", "Automatisk efter pris"]
+          options: ["Let", "Mellem", "Fuld", "Niveau4", "Niveau5", "Automatisk efter pris"]
 stop:
 recompute_plan:
 send_notification:
@@ -54,7 +54,7 @@ set_lysprofil:
       selector:
         select:
           multiple: true
-          options: ["Let", "Mellem", "Fuld"]
+          options: ["Let", "Mellem", "Fuld", "Niveau4", "Niveau5"]
     lux:
       selector:
         entity:
@@ -91,3 +91,23 @@ dagsrapport:
     send:
       selector:
         boolean:
+set_niveauer:
+  fields:
+    antal:
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box
+    navne:
+      example: '{"Niveau4": "Meget høj"}'
+      selector:
+        object:
+    fra_kr:
+      example: '[5, 6.5, 8, 10, 12]'
+      selector:
+        object:
+    dele:
+      example: '{"Niveau4": {"l": "Slukket", "v": 1}}'
+      selector:
+        object:

@@ -78,6 +78,61 @@ andre dele følger niveauet. Egne dele kan sættes til "på alle niveauer i Auto
 Niveauerne vises som **Let / Mellem / Høj** (og "Automatisk let/mellem/høj"). Internt og i entiteternes tilstande
 hedder Høj stadig `Fuld`, så automationer og kort virker uændret.
 
+### 1 til 5 niveauer (0.1.0b10)
+Under **Konfigurer → Niveauer** vælges **antal niveauer** (1–5, standard 3 = Let/Mellem/Høj som før), hvert niveaus
+**navn** og den pris, det bruges **fra**. Det gælder med det samme (som lysprofilerne – ikke først ved "Gem").
+
+- Et niveau bruges, når prisen er mindst dets grænse. Grænserne skal stige (ens grænser: det højeste niveau vinder).
+  Siden giver en fejl, hvis de falder; sættes de skævt på talværdierne, står der en advarsel på kortet.
+- Niveau 1's grænse er planens prisgrænse (`number.sparetilstand_pris_graense`): her starter en spareperiode, og
+  inde i en periode er niveau 1 bunden. Niveau 2–5: `number.sparetilstand_auto_mellem`, `_auto_fuld`,
+  `_auto_niveau4` (standard 10 kr), `_auto_niveau5` (standard 12 kr). Talværdierne for niveau 4/5 findes altid,
+  men bruges kun, når der er så mange niveauer.
+- Standardnavne: Let, Mellem, Høj, Meget høj, Maks. De interne id'er ændrer sig aldrig: **`Let`, `Mellem`, `Fuld`,
+  `Niveau4`, `Niveau5`** – det er dem, der står i tilstande, gemte data, egne dele og lysprofiler. Navnene vises kun.
+- Hvert niveau har sin egen række i niveautabellen (hvad der slukkes, og lysvalget). Niveau 4/5 starter som Høj.
+- **Lys i Automatisk:** lysvalget og lysprofilernes rum er de samme på alle automatiske niveauer. Valget tages fra
+  niveau 2's række (som før: Mellem), eller fra niveau 1's, hvis der kun er ét niveau.
+- **Hold-tiden** forsinker kun et skift ned; et skift op (også flere trin), nye grænser og valget af Automatisk
+  virker med det samme.
+- Færre niveauer sletter intet. Er der valgt et niveau i hånden, som ikke længere findes, bruges det højeste
+  niveau (med dets lysvalg). "Tomt hus = fuld sparing" bruger det højeste niveau.
+- **Egne dele og lysprofiler** vælger mellem de niveauer, der er i brug. Dele/profiler gemt før 0.1.0b10 (med 3
+  niveauer), som sparer på Høj, sparer også på niveau 4 og 5, indtil man vælger andet (generelt: niveauer over
+  dem, der kunne vælges, følger det højeste, der kunne vælges).
+- `text.sparetilstand_niveau_dele` viser og tager som før kun rækkerne `Let`/`Mellem`/`Fuld` (en tilstand må højst
+  være 255 tegn); rækker der mangler for niveau 4/5 bevares. Niveau 4/5 sættes med tjenesten nedenfor.
+
+Tjenesten **`sparetilstand.set_niveauer`** (alle felter valgfrie; afvises, hvis grænserne falder):
+
+```yaml
+service: sparetilstand.set_niveauer
+data:
+  antal: 5
+  navne: ["Let", "Mellem", "Høj", "Spids", "Maks"]   # eller {"Niveau4": "Spids"}
+  fra_kr: [5, 6.5, 8, 10, 12]                         # niveau 1 = planens prisgrænse; eller {"Niveau5": 12}
+  dele: {"Niveau5": {"l": "Slukket", "k": 0}}          # flettes ind i rækken
+```
+
+#### Attributter til kortet
+`sensor.sparetilstand_dele`:
+
+| Attribut | Indhold |
+|---|---|
+| `niveau_antal` | N (1–5) |
+| `niveauer` | id'er for de N niveauer i brug, laveste først, fx `["Let","Mellem","Fuld"]` |
+| `niveau_liste` | én pr. niveau i brug: `{"id": "Let", "nummer": 1, "navn": "Let", "fra_kr": 5.0, "graense_entity": "number.sparetilstand_pris_graense", "dele": {"l": "Normalt", "p": 1, "s": 1, "k": 1, "u": 1, "v": 0, "e": 0}}` |
+| `niveau_navne` | `{id: navn}` for niveauerne i brug + `"Automatisk efter pris": "Automatisk"` |
+| `niveau_dele` | `{id: række}` for niveauerne i brug |
+| `niveau_indhold` | `{id: [linjer]}` hvad hvert niveau gør |
+| `niveau_valg` | valgene i `select.sparetilstand_niveau` (niveauerne i brug + "Automatisk efter pris") |
+| `auto_lys_niveau` | id for den række, Automatisk tager lysvalget fra |
+| `aktivt_niveau` / `valgt_niveau` / `niveau_visning` | som før (visning bruger navnene, fx "Automatisk maks") |
+
+Egne dele i `dele` (`"del": "c"`) har `"med": {id: true/false}` for niveauerne i brug.
+`sensor.sparetilstand_status` har også `niveau_antal` og `niveau_navn`; `sensor.sparetilstand_aktivt_niveau` har
+`visning` og `navn`.
+
 ### Spare-presets som scener (0.1.0b9)
 En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
 scene-editor. `sparetilstand.taend_rum` tænder scenen i ét kald uden overgang (kun hvis en af dens lamper er slukket),
@@ -244,7 +299,7 @@ af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvo
 | `switch.sparetilstand_varsel` | Besked dagen før |
 | `switch.sparetilstand_provekorsel` | Prøvekørsel (rører intet, skriver kun i loggen – attribut `log`) |
 | `select.sparetilstand_niveau` / `_lys_valg` / `_hvornaar` | Niveau, Lys, Hvornår |
-| `number.sparetilstand_*` | prisgrænse, mindste tid, kør altid ved, Mellem/Fuld fra, hold, huller, standby-watt, pynt-watt, svagt % |
+| `number.sparetilstand_*` | prisgrænse, mindste tid, kør altid ved, Mellem/Fuld/niveau 4/niveau 5 fra, hold, huller, standby-watt, pynt-watt, svagt % |
 | `text.sparetilstand_niveau_dele` | Dele pr. niveau (JSON) |
 | `sensor.sparetilstand_plan` | Antal kørende perioder; attributter `perioder`, `dyre`, `blocks` (til elpriskort) |
 | `sensor.sparetilstand_dele` | Dele og deres status (attributter `dele`, `niveau_dele`, `aktivt_niveau`, `pris_nu`) – læses af ha-power-save-card |
@@ -260,7 +315,8 @@ Tjenester: `sparetilstand.start` (valgfrit niveau), `sparetilstand.stop`, `spare
 
 Tjenester: `sparetilstand.start` (valgfrit niveau), `sparetilstand.stop`, `sparetilstand.recompute_plan`,
 `sparetilstand.answer`, `sparetilstand.send_notification`, `sparetilstand.taend_rum`, `sparetilstand.set_lysprofil`,
-`sparetilstand.slet_lysprofil`, `sparetilstand.foreslaa_lysprofiler`, `sparetilstand.dagsrapport`.
+`sparetilstand.slet_lysprofil`, `sparetilstand.foreslaa_lysprofiler`, `sparetilstand.dagsrapport`,
+`sparetilstand.set_niveauer`.
 
 ## Eksempel 1: Strømligning
 1. Installer via HACS (brugerdefineret repo `MRDonnii/sparetilstand`, type Integration) og genstart.
@@ -351,6 +407,22 @@ the most expensive hours, lights dim. *Fuld* (full): as Mellem, and lights do no
 *Automatisk efter pris* picks the level from the price (Let from the price limit 5.00, Mellem from 6.50, Høj from 8.00 kr/kWh by default for new installs), holds a
 level at least 30 minutes, but jumps up to Fuld at once. Which part runs on which level can be changed in
 `text.sparetilstand_niveau_dele`; your own parts have their levels in their own settings.
+
+**1 to 5 levels (0.1.0b10).** Configure → **Levels** sets the number of levels (1–5, default 3), their names and the
+price each level starts at (applies at once). A level is used when the price is at least its limit; limits must rise
+(equal: the higher level wins; falling limits give a form error, or a warning when set on the number entities).
+Level 1's limit is the plan's price limit (`number.sparetilstand_pris_graense`); levels 2–5 use
+`number.sparetilstand_auto_mellem`, `_auto_fuld`, `_auto_niveau4` (default 10), `_auto_niveau5` (default 12).
+Internal ids never change: `Let`, `Mellem`, `Fuld`, `Niveau4`, `Niveau5` (states, stored data, parts, profiles);
+default names Let, Mellem, Høj, Meget høj, Maks are display only. Each level has its own row in the level table
+(levels 4/5 start like Høj). In *Automatisk* the light choice and light-profile rooms are the same on every level,
+taken from level 2's row (level 1's with one level). The hold time only delays a step down. With fewer levels, a
+manually chosen level that no longer exists becomes the highest level. Own parts/profiles saved with 3 levels that
+save on Høj also save on levels 4/5 until changed. The text entity still holds only the rows of levels 1–3 (255
+character limit); use the service `sparetilstand.set_niveauer` (`antal`, `navne`, `fra_kr`, `dele`; list in level
+order or mapping by id) for the rest. For the card, `sensor.sparetilstand_dele` has `niveau_antal`, `niveauer`,
+`niveau_liste` (`[{"id", "nummer", "navn", "fra_kr", "graense_entity", "dele"}]` for the levels in use),
+`niveau_navne`, `niveau_dele`, `niveau_indhold`, `niveau_valg` and `auto_lys_niveau` (see the Danish table above).
 
 ### Your own parts
 Configure → **Your own parts** turns any switch, helper, automation, light, fan, select, number or thermostat into a

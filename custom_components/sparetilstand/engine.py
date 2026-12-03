@@ -11,6 +11,7 @@ import re
 import time
 from collections import deque
 from datetime import datetime, timedelta
+from itertools import pairwise
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -29,7 +30,6 @@ from homeassistant.util import dt as dt_util
 from . import plan as P
 from .const import (
     ACTION_PREFIX,
-    AUTO_LIGHT_ROW,
     CONF_COP,
     CONF_COP_VALUE,
     CONF_CUSTOM_PARTS,
@@ -69,15 +69,18 @@ from .const import (
     HP_CLIMATE,
     HP_NAME,
     LEVEL_AUTO,
-    LEVEL_FULD,
+    LEVEL_COUNT_DEFAULT,
+    LEVEL_LET,
+    LEVEL_LIMIT_KEYS,
     LEVEL_MELLEM,
-    LEVEL_OPTIONS,
+    LEVEL_NAMES,
     LEVELS,
     LIGHT_DIM,
     LIGHT_NORMAL,
     LIGHT_OFF,
     LIGHT_OPTIONS,
     MATRIX_KEYS,
+    MATRIX_TEXT_ROWS,
     MISSING_GRACE_S,
     NOTIFY_COLOR,
     NOTIFY_ICON,
@@ -102,6 +105,8 @@ from .const import (
     WHEN_OPTIONS,
     WHEN_OVER,
     WHEN_TOP,
+    active_levels,
+    auto_light_level,
     level_name,
 )
 from .extras import ExtrasMixin, default_est, is_self_use
@@ -130,6 +135,9 @@ def default_data() -> dict[str, Any]:
         "notified_for": NO_DAY,
         "active_level": None,
         "active_since": 0.0,
+        # 0.1.0b10: number of levels (1-5) and the user's own level names {id: name} (missing = default name)
+        "level_count": LEVEL_COUNT_DEFAULT,
+        "level_names": {},
         "light_since": 0.0,
         "saved": {},
         "saved_today": 0.0,
@@ -152,12 +160,15 @@ def default_data() -> dict[str, Any]:
     }
 
 
-def normalise_matrix(raw: Any) -> dict[str, dict[str, Any]]:
-    """Same rule as st_niveau_dele: unknown keys/values fall back to the default."""
+def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
+    """Same rule as st_niveau_dele: unknown keys/values fall back to the default. 0.1.0b10: a row missing from raw is
+    taken from `keep` when given (used for the rows of levels 4/5, which the text entity does not show)."""
     g = raw if isinstance(raw, dict) else {}
     out: dict[str, dict[str, Any]] = {}
     for lvl, std in DEFAULT_MATRIX.items():
-        x = g.get(lvl) if isinstance(g.get(lvl), dict) else {}
+        x = g.get(lvl) if isinstance(g.get(lvl), dict) else None
+        if x is None:
+            x = (keep or {}).get(lvl) if isinstance((keep or {}).get(lvl), dict) else {}
         row: dict[str, Any] = {}
         for k, v in std.items():
             val = x.get(k, v)
@@ -214,6 +225,7 @@ class Engine(ExtrasMixin):
             base["matrix"] = normalise_matrix(stored.get("matrix"))
             base["est"] = {**default_est(), **(stored.get("est") or {})}
             self.data = base
+        self._fix_levels()
         self.compute_plan()
 
     def save(self) -> None:
@@ -520,8 +532,8 @@ class Engine(ExtrasMixin):
         n = self.number
         return P.PlanSettings(
             limit=n("pris_graense"), min_hours=n("mindste_timer"), always=n("altid_over"), gap_min=n("hul_minutter"),
-            when=self.data["when"], level=self.data["level"], auto_mellem=n("auto_mellem"), auto_fuld=n("auto_fuld"),
-            hold_min=n("auto_hold_min"),
+            when=self.data["when"], level=self.selected_level(), auto_mellem=n("auto_mellem"), auto_fuld=n("auto_fuld"),
+            hold_min=n("auto_hold_min"), limits=tuple(self.auto_limits()),
         )
 
     def compute_plan(self) -> None:
@@ -577,13 +589,63 @@ class Engine(ExtrasMixin):
         m = self.data["matrix"]
         return m.get(level or "", m.get("Let", DEFAULT_MATRIX["Let"]))
 
+    # ------------------------------------------------------------------ 0.1.0b10: 1-5 levels
+    def level_count(self) -> int:
+        return len(active_levels(self.data.get("level_count", LEVEL_COUNT_DEFAULT)))
+
+    def levels(self) -> list[str]:
+        """The ids of the levels in use, lowest first ("Let", "Mellem", "Fuld", "Niveau4", "Niveau5")."""
+        return active_levels(self.data.get("level_count", LEVEL_COUNT_DEFAULT))
+
+    def top_level(self) -> str:
+        return self.levels()[-1]
+
+    def level_options(self) -> list[str]:
+        """The states of select.sparetilstand_niveau: the levels in use + "Automatisk efter pris"."""
+        return [*self.levels(), LEVEL_AUTO]
+
+    def level_names(self) -> dict[str, str]:
+        """{id: name} for every level (the user's own name, else the default) and "Automatisk efter pris"."""
+        own = self.data.get("level_names") or {}
+        return {lv: (str(own.get(lv)).strip() if own.get(lv) and str(own.get(lv)).strip() else LEVEL_NAMES[lv])
+                for lv in [*LEVELS, LEVEL_AUTO]}
+
+    def level_name(self, level: str | None, auto: bool = False) -> str:
+        return level_name(level, auto, self.level_names())
+
+    def level_limit(self, level: str) -> float:
+        """"fra X kr" of a level (level 1: the plan's start limit pris_graense)."""
+        return self.number(LEVEL_LIMIT_KEYS[level])
+
+    def auto_limits(self) -> list[float]:
+        """The limits of level 2..N for "Automatisk efter pris"."""
+        return [self.level_limit(lv) for lv in self.levels()[1:]]
+
+    def auto_light_level(self) -> str:
+        return auto_light_level(self.level_count())
+
+    def selected_level(self) -> str:
+        """The chosen level; a manual level above the number of levels counts as the highest level in use."""
+        lvl = self.data.get("level")
+        if lvl in LEVELS and lvl not in self.levels():
+            return self.top_level()
+        return lvl if lvl in self.level_options() else LEVEL_MELLEM if LEVEL_MELLEM in self.levels() else LEVEL_LET
+
+    def _fix_levels(self) -> None:
+        d = self.data
+        d["level_count"] = self.level_count()
+        if not isinstance(d.get("level_names"), dict):
+            d["level_names"] = {}
+        if d.get("level") not in self.level_options():
+            d["level"] = self.selected_level()
+
     def target_level(self) -> str:
         if self.away_full():
-            return LEVEL_FULD
-        lvl = self.data["level"]
+            return self.top_level()
+        lvl = self.selected_level()
         if lvl in LEVELS:
             return lvl
-        return P.level_for_price(self.price_now(), self.number("auto_mellem"), self.number("auto_fuld"))
+        return P.level_for_price(self.price_now(), *self.auto_limits())
 
     # ------------------------------------------------------------------ user actions (entities/services)
     async def set_on(self, on: bool, source: str = SOURCE_MANUAL) -> None:
@@ -614,12 +676,14 @@ class Engine(ExtrasMixin):
 
     async def set_option(self, key: str, value: Any) -> None:
         d = self.data
-        if key == "level" and value in LEVEL_OPTIONS:
+        if key == "level" and (value in LEVELS or value == LEVEL_AUTO):
+            if value in LEVELS and value not in self.levels():
+                value = self.top_level()  # 0.1.0b10: a level above the number of levels: the highest one
             d["level"] = value
             # The level sets the default light choice (it can be changed afterwards).
-            # 0.1.0b9: "Automatisk efter pris" has one light choice on all its levels (the AUTO_LIGHT_ROW row), so
-            # the light never jumps between normal lighting and the presets when the price moves the level.
-            lvl = value if value in LEVELS else AUTO_LIGHT_ROW
+            # 0.1.0b9: "Automatisk efter pris" has one light choice on all its levels (level 2's row, or level 1's
+            # with one level), so the light never jumps between normal lighting and the presets when the price moves.
+            lvl = value if value in LEVELS else self.auto_light_level()
             d["light"] = self.matrix_row(lvl).get("l", LIGHT_NORMAL)
             d["light_since"] = time.time()
             self._level_now = True  # a new choice is applied at once, never held back by the hold time
@@ -646,14 +710,82 @@ class Engine(ExtrasMixin):
         self.request_run(key)
 
     async def set_matrix(self, raw: Any) -> None:
+        """From the text entity: rows of levels 1-3 missing in raw get the default (as before); rows of levels 4/5
+        missing in raw are kept (the text entity does not show them)."""
         if isinstance(raw, str):
             try:
                 raw = json.loads(raw) if raw.strip() else {}
             except ValueError:
                 raw = {}
-        self.data["matrix"] = normalise_matrix(raw)
+        keep = {lv: r for lv, r in self.data["matrix"].items() if lv not in MATRIX_TEXT_ROWS}
+        self.data["matrix"] = normalise_matrix(raw, keep=keep)
         self.save()
         self.request_run("matrix")
+
+    @staticmethod
+    def _by_level(value: Any, cast: Any) -> dict[str, Any]:
+        """{id: value} from a dict by id (or by default name) or a list in level order (index 0 = level 1)."""
+        out: dict[str, Any] = {}
+        if isinstance(value, (list, tuple)):
+            for lv, v in zip(LEVELS, value, strict=False):
+                if v is not None and v != "":
+                    out[lv] = cast(v)
+        elif isinstance(value, dict):
+            names = {n.lower(): lv for lv, n in LEVEL_NAMES.items() if lv in LEVELS}
+            for k, v in value.items():
+                lv = k if k in LEVELS else names.get(str(k).lower())
+                if lv is not None and v is not None:
+                    out[lv] = cast(v)
+        return out
+
+    def check_levels(self, count: int, limits: dict[str, float]) -> str | None:
+        """None when the limits of the levels in use rise (equal is allowed: the higher level wins), else a text."""
+        lv = active_levels(count)
+        vals = [(x, float(limits.get(x, self.level_limit(x)))) for x in lv]
+        for (a, x), (b, y) in pairwise(vals):
+            if x > y:
+                names = self.level_names()
+                return (f"Grænserne skal stige: {names[a]} fra {P.kr(x)} kr er over {names[b]} fra {P.kr(y)} kr")
+        return None
+
+    async def set_levels(self, count: Any = None, names: Any = None, limits: Any = None, parts: Any = None,
+                         check: bool = True) -> None:
+        """0.1.0b10: number of levels, names, price limits ("fra X kr") and parts per level (merged per row).
+        names/limits/parts: {id: value} or a list in level order. Raises ValueError (nothing changed) when the limits
+        of the levels in use do not rise."""
+        d = self.data
+        n = len(active_levels(count)) if count is not None else self.level_count()
+        lim = self._by_level(limits, float) if limits is not None else {}
+        if check:
+            err = self.check_levels(n, lim)
+            if err:
+                raise ValueError(err)
+        if names is not None:
+            own = dict(d.get("level_names") or {})
+            for lv, nm in self._by_level(names, lambda v: str(v).strip()[:40]).items():
+                if nm and nm != LEVEL_NAMES[lv]:
+                    own[lv] = nm
+                else:
+                    own.pop(lv, None)
+            d["level_names"] = own
+        for lv, v in lim.items():
+            d["numbers"][LEVEL_LIMIT_KEYS[lv]] = v
+        if parts is not None:
+            rows = self._by_level(parts, lambda v: v if isinstance(v, dict) else {})
+            d["matrix"] = normalise_matrix({**d["matrix"], **{lv: {**d["matrix"].get(lv, {}), **r}
+                                                               for lv, r in rows.items()}})
+        if n != self.level_count():
+            d["level_count"] = n
+            self.log(f"Antal niveauer: {n}")
+            if d.get("level") in LEVELS and d["level"] not in self.levels():
+                # A manual level that no longer exists: the highest level in use, with its light choice.
+                d["level"] = self.top_level()
+                d["light"] = self.matrix_row(d["level"]).get("l", LIGHT_NORMAL)
+                d["light_since"] = time.time()
+        self._fix_levels()
+        self._level_now = True  # new levels/limits: work the level out again at once
+        self.save()
+        self.request_run("levels")
 
     async def set_dry_run(self, dry: bool) -> None:
         async with self._lock:
@@ -766,13 +898,13 @@ class Engine(ExtrasMixin):
         held = (time.time() - float(d.get("active_since") or 0)) / 60
         now_flag, self._level_now = self._level_now, False
         if target != cur and (
-            d["level"] != LEVEL_AUTO or not d["on"] or cur not in LEVELS or now_flag
+            d["level"] != LEVEL_AUTO or not d["on"] or cur not in self.levels() or now_flag
             or P.level_up(cur, target) or held >= self.number("auto_hold_min")
         ):
             d["active_level"] = target
             d["active_since"] = time.time()
             if d["level"] == LEVEL_AUTO and cur in LEVELS:
-                self.log(f"Niveau skiftet automatisk til {level_name(target)}")
+                self.log(f"Niveau skiftet automatisk til {self.level_name(target)}")
         level = d["active_level"]
         row = self.matrix_row(level)
 
@@ -1008,17 +1140,18 @@ class Engine(ExtrasMixin):
             times.append("hele dagen" if span == "hele dagen" else f"fra kl. {P.hhmm(p['start'])} til {P.hhmm(p['slut'])}")
         tider = " og ".join(times)
         dyr_tid = " og ".join(f"kl. {P.hhmm(p['start'])}–{P.hhmm(p['slut'])}" for p in dyre)
-        lvl = self.data["level"]
+        lvl = self.selected_level()
+        names = self.level_names()
         texts = {
-            "Let": "Let (pynt, skærm og standby-stik slukkes)",
-            "Mellem": "Mellem (også varmepumper og ventilation ned; lyset tænder svagt)",
-            "Fuld": "Høj (også varmepumper og ventilation ned; lyset tænder ikke selv)",
+            "Let": f"{names['Let']} (pynt, skærm og standby-stik slukkes)",
+            "Mellem": f"{names['Mellem']} (også varmepumper og ventilation ned; lyset tænder svagt)",
+            "Fuld": f"{names['Fuld']} (også varmepumper og ventilation ned; lyset tænder ikke selv)",
         }
         if lvl == LEVEL_AUTO:
-            parts = " · ".join(P.level_text(p["niveauer"]) for p in kor or pp)
+            parts = " · ".join(P.level_text(p["niveauer"], names) for p in kor or pp)
             niveau = f"automatisk efter prisen ({parts}; lyset bruger spare-presets hele vejen)"
         else:
-            niveau = texts.get(lvl, lvl)
+            niveau = texts.get(lvl, names.get(lvl, lvl))
         m = pp[0]["dag_min"]
         timer = (f"{m // 60} timer" + (f" og {m % 60} min" if m % 60 else "")) if m >= 60 else f"{m} min"
         head = f"I morgen bliver strømmen dyr: over {limit} kr {dyr_tid} (op til {maks} kr)."
@@ -1179,7 +1312,7 @@ class Engine(ExtrasMixin):
 
         if d["on"]:
             what = f"sparer {P.time_span(cur['start'], cur['slut'])}" if cur else "slået til"
-            text = f"{level_name(d.get('active_level') or d['level'], d['level'] == LEVEL_AUTO)} · {what}{sparet}"
+            text = f"{self.level_name(d.get('active_level') or d['level'], d['level'] == LEVEL_AUTO)} · {what}{sparet}"
         elif nxt:
             text = f"Næste sparing {_tomorrow(nxt)}{P.time_span(nxt['start'], nxt['slut'])}{sparet}"
         else:
@@ -1336,7 +1469,8 @@ class Engine(ExtrasMixin):
                 "ingen_maaler_noedvendig": bool(cp.cfg.get("no_power")),
                 "id": cp.key, "navn": cp.cfg.get("name") or (st_obj.name if st_obj else cp.entity),
                 "ikon": cp.cfg.get("icon") or (st_obj.attributes.get("icon") if st_obj else None) or "mdi:tune-variant",
-                "del": "c", "med": {lv: lv in cp.levels() for lv in LEVELS}, "auto_alle": bool(cp.cfg.get("auto_all")),
+                "del": "c", "med": {lv: lv in cp.levels() for lv in self.levels()},
+                "auto_alle": bool(cp.cfg.get("auto_all")),
                 "entity_id": cp.entity, "vaerdi": cp.cfg.get("value"),
                 "gor": custom_value_text(cp.domain, cp.cfg.get("value"), unit), "info": info,
                 "status": status, "tone": tone,
@@ -1348,7 +1482,8 @@ class Engine(ExtrasMixin):
         rows = self.parts_list(estimates=False)
         pct = int(self.number("svagt_procent"))
         out: dict[str, list[str]] = {}
-        for lvl in LEVELS:
+        auto_row = self.auto_light_level()
+        for lvl in self.levels():
             m = self.matrix_row(lvl)
             lines = []
             light = m.get("l", LIGHT_NORMAL)
@@ -1363,10 +1498,10 @@ class Engine(ExtrasMixin):
                 if inc:
                     extra = " (kun i de dyreste timer)" if r["del"] == "e" else ""
                     lines.append(f"{r['navn']}: {str(r.get('gor') or 'Slukkes').lower()}{extra}")
-            if self.data.get("level") == LEVEL_AUTO and lvl != AUTO_LIGHT_ROW:
+            if self.data.get("level") == LEVEL_AUTO and lvl != auto_row:
                 # 0.1.0b9: in Automatisk the light is the same on every level.
                 lines = [x for x in lines if not x.startswith("Lys:")]
-                auto_light = self.matrix_row(AUTO_LIGHT_ROW).get("l", LIGHT_NORMAL)
+                auto_light = self.matrix_row(auto_row).get("l", LIGHT_NORMAL)
                 if auto_light == LIGHT_DIM:
                     lines.insert(0, f"Lys: tænder højst {pct} % (samme i hele Automatisk)")
             out[lvl] = lines
