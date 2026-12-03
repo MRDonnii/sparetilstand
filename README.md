@@ -278,12 +278,46 @@ I `del_matrix` har rækker med Sluk med bekræft `advarsel` = `{hoejttaler, rese
 (status: `spurgt`, `slukket`, `slukkes_nu`, `koerer_i_dag`, `taendt_i_haanden` eller `null`), og øverst
 `advarsel_stille` = `{fra, til}`. Svarknapperne sender `SPAREADV_<SLUKNU|FAERDIG|IKKEIDAG>:<række-id>`.
 
-### Egen side (0.1.0b11)
-En ny installation opretter dashboardet **Sparetilstand** (`/sparetilstand`, i sidepanelet) med sparekortet sat op til
-integrationens egne entiteter (fundet i entity registry). Kortet kræver **Smart Home Cards** (MRDonnii/ha-smart-home-cards)
-fra HACS – mangler det, oprettes siden alligevel, og en besked siger, at kortene skal installeres. Siden kan oprettes
-eller laves forfra under *Konfigurer → Opret/genskab Sparetilstand-side* eller med `sparetilstand.opret_side`
-(`genskab: true` erstatter en eksisterende side; den gamle config gemmes). En opgradering opretter ingen side.
+### Siden og kortene følger med (0.1.0b15)
+Kortene følger med integrationen (`custom:sparetilstand-card` og prisgrafen `custom:sparetilstand-price-card`) og
+indlæses af sig selv – der skal ikke installeres en kortpakke. De har deres egne navne, så de aldrig støder sammen med
+de samme kort fra Smart Home Cards.
+
+Integrationen laver selv sin side og holder den opdateret ved hver start. Under *Konfigurer → Side (placering)* (og når
+integrationen sættes op) vælges, hvor den skal ligge:
+- **Egen side i sidemenuen** (standard): dashboardet `/sparetilstand`.
+- **Som fane på en eksisterende side**: en fane med stien `sparetilstand` på det dashboard, du vælger.
+- **Opret ikke side**.
+
+Integrationen ændrer kun sit eget kort i sin egen fane; dine andre faner og andre kort i fanen røres aldrig, og nøgler
+du selv har sat på kortet (fx `view_layout`) bliver. Ligger der allerede en fane eller et dashboard, som integrationen
+ikke har lavet, laves intet – sæt flueben ved **Overtag**, så skiftes kun sparekortet i den ud (navigation og andre kort
+bliver), og den gamle opsætning gemmes. Flyttes siden, fjernes det, integrationen selv har lavet det gamle sted (aldrig
+en overtaget fane). Tjenesten `sparetilstand.opret_side` (`genskab: true` = overtag) gør det samme med det samme.
+En opgradering, hvor kortet allerede står på en side, laver ingen ny side.
+
+### Kategorier i enhedstabellen (0.1.0b15)
+Enhedstabellen vises under kategorier (Lys, Udelys og pynt, Varme og klima, Ventilation, Hvidevarer, Underholdning,
+PC og IT, Garage og værksted, Andet). Hver enhed får et forslag ud fra sin slags, navn, id og område (en opvaskemaskine
+under Hvidevarer, en PlayStation under Underholdning …). Under **Ordne og kategorier** på kortet kan enheder flyttes op
+og ned og lægges i en anden kategori, og kategorier kan oprettes, omdøbes, flyttes og slettes. En kategori kan foldes
+sammen. Det er kun visning – valgene på niveauerne står stadig på hver enhed. Tjenester: `opret_kategori`,
+`omdoeb_kategori`, `slet_kategori`, `flyt_kategori`, `set_kategori`, `flyt_enhed`; det hele står i
+`sensor.sparetilstand_dele` (attribut `del_matrix`: `kategorier` og `kategori` pr. række).
+
+### Tænder du selv, får den lov at køre (0.1.0b15)
+- Tænder en person (eller noget andet end Sparetilstand) et stik eller en egen enhed i en periode, slukkes den ikke
+  igen, før perioden er slut – heller ikke når niveauet skifter, og der spørges ikke. Sparetilstands egne kald har
+  deres egen context, så de tæller aldrig som "i hånden". Listen står i Store (`overstyret`) og tømmes ved periodens
+  slut. "Sluk nu" på et spørgsmål slukker stadig.
+- Egne enheder med måler skal være stille (under grænsen) i 1 minut, før de regnes som færdige – vaskemaskiner,
+  opvaskemaskiner og tørretumblere i 15 minutter (pauser i programmet). Efter en genstart regnes tiden fra starten.
+- **Højst slukket** (`max_off_min`, `on_min`): fx køleskab/fryser – tændes igen efter så mange minutter, kører
+  `on_min` (standard 30) og slukkes igen, når den ikke bruges.
+- Måler, grænse, stille-tid og højst slukket kan sættes på kortet (ⓘ ved rækken) og når en enhed tilføjes
+  (tjenesterne `ret_enhed` og `tilfoej_enhed`: `maaler`, `under_watt`, `hvile_min`, `max_slukket_min`, `taendt_min`).
+- ⓘ ved hver række forklarer, hvad hvert valg gør for netop den enhed (attributten `forklaring`/`info` i
+  `del_matrix`), og "Sådan virker det" (`hjaelp`) samler de fælles regler.
 
 ### Spare-presets som scener (0.1.0b9)
 En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
@@ -598,8 +632,16 @@ exact restore, cheapest hour, only if unchanged, one light choice in Automatisk)
 Rows with one device also offer `sluk_bekraeft`: a device in use is never switched off by itself. The phone asks
 (Switch off now / when it is done / let it run today) and a speaker can say a friendly message (not in the quiet
 hours, default 21–7); it is switched off when it goes to standby. A printing 3D printer is never switched off.
-Services `sparetilstand.set_advarsel` and `sparetilstand.proev_advarsel`; see the Danish section. A new install also
-creates its own dashboard `/sparetilstand` (service `sparetilstand.opret_side`, `genskab: true` to make it again).
+Services `sparetilstand.set_advarsel` and `sparetilstand.proev_advarsel`; see the Danish section.
+
+### Page and cards (0.1.0b15)
+The cards come with the integration (`custom:sparetilstand-card`, `custom:sparetilstand-price-card`); no card pack is
+needed. The integration makes its page and keeps it up to date at every start: its own dashboard `/sparetilstand`
+(default), a tab `sparetilstand` on a dashboard you choose, or no page (*Configure → Page*). Only its own card in its own
+tab is ever changed; a page it did not make is only used when you tick *take over* (only the power save card in it is
+swapped, the old config is kept). Devices in the table are shown under categories (suggested from kind, name and area;
+move, rename, add and delete them under *Ordne og kategorier*, services `opret_kategori`, `omdoeb_kategori`,
+`slet_kategori`, `flyt_kategori`, `set_kategori`, `flyt_enhed`) – only how the table is shown, never control.
 
 ### Your own parts
 Configure → **Your own parts** turns any switch, helper, automation, light, fan, select, number or thermostat into a

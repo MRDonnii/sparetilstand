@@ -16,12 +16,25 @@
           "resolution": "Kvarter følger prisen præcist; time er roligere.",
           "resolution_entity": "Kun til 'Følg en entitet': tilstanden 'hour' betyder time, alt andet kvarter."
         }
+      },
+      "place": {
+        "title": "Hvor skal siden ligge?",
+        "description": "Sparetilstand laver sin egen side med sine kort (de følger med integrationen, der skal ikke installeres andet). Den holdes opdateret af sig selv. Det kan ændres senere under Konfigurer → Side.",
+        "data": {
+          "page_mode": "Side",
+          "page_dashboard": "Dashboard (til en fane)"
+        },
+        "data_description": {
+          "page_mode": "Egen side i sidemenuen, som fane på et dashboard du vælger, eller ingen side.",
+          "page_dashboard": "Bruges kun ved \"fane på en eksisterende side\". Fanen får stien sparetilstand; dine andre faner røres ikke."
+        }
       }
     },
     "error": {
       "entity_not_found": "Den entitet findes ikke (endnu).",
       "no_price_list": "Der er ingen prisliste på den sensor. Vælg sensoren fra Strømligning, Energi Data Service, Nord Pool eller en anden, der har dagens priser som en liste.",
-      "resolution_entity_missing": "Vælg den entitet, der skal følges, eller en anden trinstørrelse."
+      "resolution_entity_missing": "Vælg den entitet, der skal følges, eller en anden trinstørrelse.",
+      "page_no_dashboard": "Vælg dashboardet til fanen."
     },
     "abort": {
       "single_instance_allowed": "Er allerede sat op"
@@ -44,7 +57,7 @@
           "extras": "Ekstra",
           "preview": "Se hvad hvert niveau gør",
           "save": "Gem og luk",
-          "page": "Opret/genskab Sparetilstand-side",
+          "page": "Side (placering)",
           "never": "Rør aldrig disse"
         }
       },
@@ -474,9 +487,15 @@
       },
       "page": {
         "title": "Sparetilstand-side",
-        "description": "Opretter dashboardet Sparetilstand (i sidepanelet) med sparekortet sat op til denne integration. Kortet kræver Smart Home Cards fra HACS. En side, der findes, laves kun forfra, når du sætter flueben (den gamle gemmes).",
+        "description": "Hvor siden med Sparetilstands kort skal ligge. Kortene følger med integrationen. Siden laves nu og holdes opdateret ved hver start; kun integrationens eget kort i dens egen fane ændres. Findes der allerede en fane sparetilstand (eller et dashboard /sparetilstand), som integrationen ikke har lavet, så sæt flueben ved \"overtag\": så skiftes kun sparekortet i den ud (navigation og andre kort bliver), og den gamle opsætning gemmes.",
         "data": {
-          "genskab": "Lav en eksisterende side forfra"
+          "page_mode": "Side",
+          "page_dashboard": "Dashboard (til en fane)",
+          "genskab": "Overtag en side, der findes i forvejen"
+        },
+        "data_description": {
+          "page_mode": "Egen side i sidemenuen, som fane på et dashboard du vælger, eller ingen side.",
+          "page_dashboard": "Bruges kun ved \"fane på en eksisterende side\". Fanen får stien sparetilstand; dine andre faner røres ikke."
         }
       },
       "never": {
@@ -511,8 +530,9 @@
       "value_domain": "Den slags enhed kan ikke bruges her.",
       "busy_needs_rule": "Skriv også de tilstande, der betyder 'i brug', eller en grænse.",
       "limits_not_rising": "Prisgrænserne skal stige: et niveau kan ikke starte ved en lavere pris end niveauet under det.",
-      "page_exists": "Siden findes allerede. Sæt flueben for at lave den forfra.",
-      "page_failed": "Siden kunne ikke oprettes (se loggen)."
+      "page_exists": "Der ligger allerede en side, som Sparetilstand ikke har lavet. Sæt flueben ved \"overtag\" for at bruge den.",
+      "page_failed": "Siden kunne ikke oprettes (se loggen).",
+      "page_no_dashboard": "Vælg dashboardet til fanen."
     }
   },
   "entity": {
@@ -889,6 +909,26 @@
         "handlinger": {
           "name": "Handlinger",
           "description": "Pr. niveau-id en handling, fx Fuld: sluk. Andre niveauer: enhedens egen værdi."
+        },
+        "maaler": {
+          "name": "Måler",
+          "description": "En effektmåler (eller tænd/sluk-føler), der viser, at enheden er i gang. Tom: ingen måler."
+        },
+        "under_watt": {
+          "name": "Under (W)",
+          "description": "Ikke i gang, når måleren viser under dette."
+        },
+        "hvile_min": {
+          "name": "Stille i (min)",
+          "description": "Så længe skal den være under grænsen, før den regnes som færdig (vaskemaskiner holder pauser i et program)."
+        },
+        "max_slukket_min": {
+          "name": "Højst slukket (min)",
+          "description": "Tændes igen efter så lang tid og slukkes så igen (køleskab, fryser). 0 = ingen grænse."
+        },
+        "taendt_min": {
+          "name": "Tændt i (min)",
+          "description": "Så længe er den tændt mellem to slukninger (med Højst slukket)."
         }
       }
     },
@@ -955,12 +995,122 @@
       }
     },
     "opret_side": {
-      "name": "Opret side",
-      "description": "Opretter dashboardet Sparetilstand med sparekortet til integrationens entiteter.",
+      "name": "Opret eller opdater siden",
+      "description": "Opretter eller opdaterer Sparetilstand-siden dér, hvor indstillingerne siger (egen side i sidemenuen eller en fane på et dashboard), med kortene der følger med integrationen.",
       "fields": {
         "genskab": {
-          "name": "Genskab",
-          "description": "Erstat en side, der findes (den gamle config gemmes)."
+          "name": "Overtag",
+          "description": "Overtag en side, der findes, men som Sparetilstand ikke har lavet (kun sparekortet skiftes ud; den gamle opsætning gemmes)."
+        }
+      }
+    },
+    "opret_kategori": {
+      "name": "Opret kategori",
+      "description": "En ny kategori i enhedstabellen (kun hvordan tabellen vises).",
+      "fields": {
+        "navn": {
+          "name": "Navn",
+          "description": "Fx Hvidevarer."
+        }
+      }
+    },
+    "omdoeb_kategori": {
+      "name": "Omdøb kategori",
+      "description": "Giver en kategori et nyt navn.",
+      "fields": {
+        "kategori": {
+          "name": "Kategori",
+          "description": "Kategoriens id."
+        },
+        "navn": {
+          "name": "Navn",
+          "description": "Det nye navn."
+        }
+      }
+    },
+    "slet_kategori": {
+      "name": "Slet kategori",
+      "description": "Dens enheder kommer tilbage i den foreslåede kategori (eller Andet).",
+      "fields": {
+        "kategori": {
+          "name": "Kategori",
+          "description": "Kategoriens id."
+        }
+      }
+    },
+    "flyt_kategori": {
+      "name": "Flyt kategori",
+      "description": "Flytter en kategori én plads op eller ned.",
+      "fields": {
+        "kategori": {
+          "name": "Kategori",
+          "description": "Kategoriens id."
+        },
+        "retning": {
+          "name": "Retning",
+          "description": "op eller ned."
+        }
+      }
+    },
+    "set_kategori": {
+      "name": "Læg enhed i kategori",
+      "description": "Lægger en række i enhedstabellen i en kategori (tom: forslaget igen). Kun visning; valgene står stadig pr. enhed.",
+      "fields": {
+        "del": {
+          "name": "Enhed",
+          "description": "Rækkens id."
+        },
+        "kategori": {
+          "name": "Kategori",
+          "description": "Kategoriens id (tom = forslag)."
+        }
+      }
+    },
+    "flyt_enhed": {
+      "name": "Flyt enhed",
+      "description": "Flytter en række én plads op eller ned i sin kategori, eller til en anden kategori.",
+      "fields": {
+        "del": {
+          "name": "Enhed",
+          "description": "Rækkens id."
+        },
+        "retning": {
+          "name": "Retning",
+          "description": "op eller ned."
+        },
+        "kategori": {
+          "name": "Kategori",
+          "description": "Flyt den til denne kategori først."
+        }
+      }
+    },
+    "ret_enhed": {
+      "name": "Ret enhed",
+      "description": "Måler, grænse og stille-tid for 'i gang', og 'højst slukket' for en egen enhed.",
+      "fields": {
+        "del": {
+          "name": "Enhed",
+          "description": "Rækkens id (custom_…)."
+        },
+        "maaler": {
+          "name": "Måler",
+          "description": "En effektmåler (eller tænd/sluk-føler), der viser, at enheden er i gang. Tom: ingen måler."
+        },
+        "under_watt": {
+          "name": "Under (W)",
+          "description": "Ikke i gang, når måleren viser under dette."
+        },
+        "hvile_min": {
+          "name": "Stille i (min)",
+          "description": "Så længe skal den være under grænsen, før den regnes som færdig (vaskemaskiner holder pauser i et program)."
+        },
+        "max_slukket_min": {
+          "name": "Højst slukket (min)",
+          "description": "Tændes igen efter så lang tid og slukkes så igen (køleskab, fryser). 0 = ingen grænse."
+        },
+        "taendt_min": {
+          "name": "Tændt i (min)",
+          "description": "Så længe er den tændt mellem to slukninger (med Højst slukket)."
         }
       }
     }
@@ -1008,6 +1158,13 @@
       "options": {
         "absent": "Kun når ingen er der",
         "always": "Slukket hele perioden"
+      }
+    },
+    "page_mode": {
+      "options": {
+        "own": "Egen side i sidemenuen",
+        "tab": "Som fane på en eksisterende side",
+        "none": "Opret ikke side"
       }
     }
   },
