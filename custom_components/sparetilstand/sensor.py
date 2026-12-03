@@ -48,7 +48,7 @@ class SpareSensor(SpareEntity, SensorEntity):
     _unrecorded_attributes = frozenset({
         "dele", "niveau_dele", "lysprofiler", "lysprofil_rum", "forslag", "fejl", "besparelse", "funktioner",
         "perioder", "dyre", "blocks", "log", "niveau_indhold", "aktive_dele", "saetter_tilbage",
-        "niveau_liste", "del_matrix", "tjek",
+        "niveau_liste", "del_matrix", "tjek", "forslag_nye",
         "poster", "enheder", "slags", "denne_maaned", "tidligere", "forklaring",  # 0.1.0b23
     })
 
@@ -176,6 +176,8 @@ class SpareSensor(SpareEntity, SensorEntity):
                 # 0.1.0b22: "Start når det er billigst" and "Når ingen er hjemme"
                 "hvidevare_start": e.machine_jobs_view(),
                 "vaek": e.away_view(),
+                # 0.1.0b24: suggested new devices (own section for high standby) and level limits
+                "forslag_nye": e.suggestions_view(),
             }
         if k == "status":
             return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),

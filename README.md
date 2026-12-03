@@ -573,6 +573,15 @@ af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvo
   starttid – kun et forslag i kortet og beskeden, ingen styring.
 - **Forvarmning:** de valgte termostater hæves 0,5–2 °C i timerne før en spare-periode (aldrig over komfortgrænsen) og
   sættes tilbage, når perioden starter.
+- **Forslag (0.1.0b24):** én gang om ugen ser integrationen på alle strøm- og energimålere (rigtige og Powercalc) de
+  sidste 3 uger og holder dem op mod prisen time for time. Den foreslår kun enheder, der kan tændes og slukkes, som ikke
+  allerede er med, og som ikke står under "Rør aldrig disse". Hvert forslag viser, hvad I cirka sparer om året, den
+  anbefalede handling og en kategori, med knapperne **Tilføj** og **Afvis**. Køleskab/fryser, netværk, alarm og PC/konsol
+  får aldrig bare "Sluk", kun "Sluk med bekræft" (et køleskab højst 1 time ad gangen); vaskemaskine, opvasker og
+  tørretumbler kommer under starttids-forslag. Billadere, varme, ventilation, pumper og lamper i rummene foreslås ikke.
+  Det der bruger strøm hele tiden (10 W eller mere), står i sit eget afsnit. Samme sted foreslås prisgrænser til
+  niveauerne ud fra de sidste 90 dages priser (fx de 10/5/2 % dyreste timer), med knappen **Brug forslaget**.
+  Tjenester: `sparetilstand.analyser_forslag`, `tilfoej_forslag`, `afvis_forslag`, `brug_graenseforslag`.
 
 ## Entiteter
 | Entitet | Hvad |
@@ -786,6 +795,17 @@ worked out backwards from the source entity's recorder history (on/off and brigh
 own; members with their own statistics keep them. Other modes (library/LUT, templates, playbooks) are left alone. The
 row shows "beregnet ud fra lampernes historik" (`beregnet`, `beregnet_ud_fra`). It runs at start and every hour;
 `sparetilstand.genberegn_besparelse` works it out again without counting anything twice.
+
+### Suggestions (0.1.0b24)
+Once a week (and with `sparetilstand.analyser_forslag`) every energy/power meter is read from the hourly statistics of
+the last 21 days and held against the price of each hour. Only switchable entities (switch/light/fan on the meter's
+device, the Powercalc source entity or the same name) that are not on the list and not under "never touch" are
+suggested; car chargers, heating, ventilation, pumps, room lamps and meters for returned energy are never suggested.
+Each suggestion (`sensor.sparetilstand_dele` attribute `forslag_nye`) has the saving per year, the action and a
+category; fridges/freezers, network, alarm and PCs only ever get "Sluk med bekræft" (a fridge at most one hour off),
+washing machines/dishwashers/dryers go to the start-time tips. Constant use of 10 W or more is listed apart. The level
+limits are suggested from the last 90 days of prices (top 10/5/2 % with three levels) and set with
+`sparetilstand.brug_graenseforslag`. Nothing is switched or changed until "Tilføj" or "Brug forslaget" is pressed.
 
 ### FAQ
 - **HA restarts during a period?** Nothing is lost; the period continues and everything is restored on time.
