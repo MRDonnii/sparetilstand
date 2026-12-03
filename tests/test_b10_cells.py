@@ -52,11 +52,11 @@ async def test_without_own_cells_everything_as_before(hass, calls, monkeypatch):
                 for cp in eng.custom_parts():
                     legacy = lv in cp.levels() or (mode == AUTO and bool(cp.cfg.get("auto_all")))
                     assert (eng.cell(cp.key, lv) == "vaerdi") is legacy
-                assert eng.selection(lv) == {"pynt": None, "varme": None, "stik": None}
+                assert eng.selection(lv) == {"pynt": None, "varme": None, "stik": None, "skaerm": None}
     m = hass.states.get("sensor.sparetilstand_dele").attributes["del_matrix"]
     assert [x["id"] for x in m["niveauer"]] == ["Let", "Mellem", "Fuld", "Niveau4", "Niveau5"]
     ids = [r["id"] for r in m["raekker"]]
-    assert ids[0] == "lys" and "custom_pc" in ids and "stik:switch.printer" in ids and "ventilation" in ids
+    assert "lys" not in ids and "custom_pc" in ids and "stik:switch.printer" in ids and "ventilation" in ids
     pc = next(r for r in m["raekker"] if r["id"] == "custom_pc")
     assert [a["id"] for a in pc["handlinger"]] == ["ror_ikke", "sluk", "taend", "vaerdi"] and pc["egne"] == []
     gulv = next(r for r in m["raekker"] if r["id"] == "custom_temp")
