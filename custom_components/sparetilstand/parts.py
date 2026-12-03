@@ -56,6 +56,7 @@ from .const import (
     HP_FLAGS,
     HP_POWER,
     HP_SUPPLY,
+    LEVELS,
     PART_DECOR,
     PART_EXHAUST,
     PART_HEAT,
@@ -69,6 +70,7 @@ from .const import (
     VENT_HOLD_S,
     VENT_HUM_HYST,
     VENT_LOWEST,
+    inherit_levels,
 )
 
 if TYPE_CHECKING:
@@ -837,8 +839,11 @@ class CustomPart(Part):
         return bool(self.entity) and self.domain in CUSTOM_DOMAINS
 
     def levels(self) -> list[str]:
+        """0.1.0b10: none chosen = every level; levels added after it was saved follow its highest choosable level."""
         lv = self.cfg.get("levels")
-        return list(lv) if isinstance(lv, list) and lv else ["Let", "Mellem", "Fuld"]
+        if not isinstance(lv, list) or not lv:
+            return list(LEVELS)
+        return inherit_levels(lv, self.cfg.get("levels_n"))
 
     def entities(self) -> list[str]:
         return [e for e in (self.entity, self.cfg.get("busy_entity")) if e]

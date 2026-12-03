@@ -27,6 +27,13 @@ class SpareSelect(SpareEntity, SelectEntity):
         self._data_key, self._attr_options, self._attr_icon = SELECTS[key]
 
     @property
+    def options(self) -> list[str]:
+        # 0.1.0b10: the level select offers the levels in use (1-5) + "Automatisk efter pris".
+        if self._data_key == "level":
+            return self.engine.level_options()
+        return self._attr_options
+
+    @property
     def current_option(self) -> str | None:
         return self.engine.data.get(self._data_key)
 

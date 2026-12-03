@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from itertools import pairwise
 from typing import Any
 
 import voluptuous as vol
@@ -94,11 +95,12 @@ from .const import (
     HP_NAME,
     HP_POWER,
     HP_SUPPLY,
-    LEVEL_FULD,
-    LEVEL_LET,
-    LEVEL_MELLEM,
+    LEVEL_COUNT_DEFAULT,
+    LEVEL_COUNT_MAX,
+    LEVEL_LIMIT_KEYS,
     LEVEL_NAMES,
     LEVELS,
+    NUMBERS,
     PLUG_LABEL_COLOR,
     PLUG_LABEL_DESCRIPTION,
     PLUG_LABEL_ICON,
@@ -111,6 +113,8 @@ from .const import (
     SCREEN_ALWAYS,
     VENT_LOWEST,
     VENT_STEP,
+    active_levels,
+    inherit_levels,
 )
 from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, custom_value_error
 
@@ -118,9 +122,23 @@ SWITCHABLE = ["switch", "light", "input_boolean", "automation", "fan", "media_pl
 HELPERS = ["input_boolean", "automation", "switch"]
 
 
-def _level_opts() -> list[sel.SelectOptionDict]:
-    """Levels with the names people see ("Høj" for Fuld); the stored values stay Let/Mellem/Fuld."""
-    return [sel.SelectOptionDict(value=lv, label=LEVEL_NAMES[lv]) for lv in LEVELS]
+def _level_opts(eng: Any = None) -> list[sel.SelectOptionDict]:
+    """The levels in use with the names people see ("Høj" for Fuld, or the user's own names); the stored values stay
+    the internal ids (Let/Mellem/Fuld/Niveau4/Niveau5)."""
+    if eng is None:
+        return [sel.SelectOptionDict(value=lv, label=LEVEL_NAMES[lv]) for lv in active_levels(LEVEL_COUNT_DEFAULT)]
+    names = eng.level_names()
+    return [sel.SelectOptionDict(value=lv, label=names[lv]) for lv in eng.levels()]
+
+
+def _eng_levels(eng: Any) -> list[str]:
+    return eng.levels() if eng is not None else active_levels(LEVEL_COUNT_DEFAULT)
+
+
+def limits_rise(count: int, limits: dict[str, float]) -> bool:
+    """The limits of the levels in use must rise (equal is allowed: the higher level wins)."""
+    vals = [float(limits[lv]) for lv in active_levels(count) if lv in limits]
+    return all(a <= b for a, b in pairwise(vals))
 
 
 def _ent(domain: list[str] | str | None = None, multiple: bool = False, device_class: str | None = None):
@@ -258,8 +276,8 @@ class SparetilstandOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["price", "lights_menu", "devices", "climate_menu", "custom", "notify", "savings_menu",
-                          "extras", "preview", "save"],
+            menu_options=["price", "levels", "lights_menu", "devices", "climate_menu", "custom", "notify",
+                          "savings_menu", "extras", "preview", "save"],
         )
 
     # Groups (each ends with "back")
@@ -301,6 +319,39 @@ class SparetilstandOptionsFlow(OptionsFlow):
 
     async def async_step_price(self, user_input=None) -> ConfigFlowResult:
         return await self._page("price", _price_schema(self.o), user_input, check=lambda ui: _price_errors(self.hass, ui))
+
+    # ------------------------------------------------------------------ 0.1.0b10: number of levels, names, limits
+    async def async_step_levels(self, user_input=None) -> ConfigFlowResult:
+        """Kept in the integration (like the light profiles), so it applies at once, also without "Gem"."""
+        eng = self._engine()
+        names = eng.level_names() if eng is not None else LEVEL_NAMES
+        count = eng.level_count() if eng is not None else LEVEL_COUNT_DEFAULT
+
+        def limit(lv: str) -> float:
+            key = LEVEL_LIMIT_KEYS[lv]
+            return eng.number(key) if eng is not None else NUMBERS[key][0]
+
+        fields: dict[Any, Any] = {
+            vol.Required("count", default=count): sel.NumberSelector(sel.NumberSelectorConfig(
+                min=1, max=LEVEL_COUNT_MAX, step=1, mode=sel.NumberSelectorMode.SLIDER)),
+        }
+        for i, lv in enumerate(LEVELS, start=1):
+            _d, lo, hi, step, _unit, _icon = NUMBERS[LEVEL_LIMIT_KEYS[lv]]
+            fields[vol.Optional(f"name_{i}", default=names[lv])] = sel.TextSelector()
+            fields[vol.Required(f"limit_{i}", default=limit(lv))] = _num(lo, hi, step, "kr")
+        schema = vol.Schema(fields)
+        if user_input is not None:
+            n = int(user_input.get("count") or count)
+            lims = {lv: float(user_input.get(f"limit_{i}", limit(lv))) for i, lv in enumerate(LEVELS, start=1)}
+            if not limits_rise(n, lims):
+                return self.async_show_form(step_id="levels", data_schema=self.add_suggested_values_to_schema(
+                    schema, user_input), errors={"base": "limits_not_rising"})
+            if eng is not None:
+                new_names = {lv: (user_input.get(f"name_{i}") or "").strip() or LEVEL_NAMES[lv]
+                             for i, lv in enumerate(LEVELS, start=1)}
+                await eng.set_levels(count=n, names=new_names, limits=lims, check=False)
+            return await self.async_step_init()
+        return self.async_show_form(step_id="levels", data_schema=schema)
 
     async def async_step_lights(self, user_input=None) -> ConfigFlowResult:
         o = self.o
@@ -540,7 +591,8 @@ class SparetilstandOptionsFlow(OptionsFlow):
                     await eng.set_profile(area, {
                         "lys": user_input.get("lys") or [], "pct": user_input.get("pct", 25),
                         "mork": user_input.get("mork", True), "altid": user_input.get("altid", False),
-                        "niveauer": user_input.get("niveauer") or list(PROFILE_LEVELS_DEFAULT),
+                        "niveauer": user_input.get("niveauer") or [x for x in PROFILE_LEVELS_DEFAULT
+                                                                   if x in _eng_levels(eng)] or _eng_levels(eng)[-1:],
                         "lux": user_input.get("lux"), "lux_max": user_input.get("lux_max", CONF_LUX_MAX_DEFAULT),
                         "scene": user_input.get("scene") or "",
                     })
@@ -554,9 +606,8 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 vol.Optional("pct", default=cur.get("pct", 25)): _num(1, 100, 1, "%"),
                 vol.Optional("mork", default=cur.get("mork", True)): sel.BooleanSelector(),
                 vol.Optional("altid", default=cur.get("altid", False)): sel.BooleanSelector(),
-                vol.Optional("niveauer", default=cur.get("niveauer", list(PROFILE_LEVELS_DEFAULT))): sel.SelectSelector(
-                    sel.SelectSelectorConfig(options=_level_opts(), multiple=True)
-                ),
+                vol.Optional("niveauer", default=[x for x in LP.profile_levels(cur) if x in _eng_levels(eng)]):
+                    sel.SelectSelector(sel.SelectSelectorConfig(options=_level_opts(eng), multiple=True)),
                 vol.Optional("scene", description={"suggested_value": cur.get("scene")}): _ent(["scene"]),
                 vol.Optional("lux", description={"suggested_value": cur.get("lux")}): _ent(["sensor"]),
                 vol.Optional("lux_max", default=cur.get("lux_max", CONF_LUX_MAX_DEFAULT)): _num(0, 1000, 1, "lx"),
@@ -636,12 +687,16 @@ class SparetilstandOptionsFlow(OptionsFlow):
     async def async_step_custom_entity(self, user_input=None) -> ConfigFlowResult:
         """Step 1: what (entity, name) and on which levels."""
         cur = getattr(self, "_edit", None) or {}
+        eng = self._engine()
+        active = _eng_levels(eng)
+        # 0.1.0b10: the levels it is used on now (levels added later follow its highest one, see inherit_levels).
+        now = [x for x in inherit_levels(cur.get("levels"), cur.get("levels_n")) if x in active] if cur.get("levels") else list(active)
         schema = vol.Schema(
             {
                 vol.Required("entity", description={"suggested_value": cur.get("entity")}): _ent(CUSTOM_DOMAINS),
                 vol.Optional("name", description={"suggested_value": cur.get("name")}): sel.TextSelector(),
-                vol.Required("levels", default=cur.get("levels") or list(LEVELS)): sel.SelectSelector(
-                    sel.SelectSelectorConfig(options=_level_opts(), multiple=True)
+                vol.Required("levels", default=now or list(active)): sel.SelectSelector(
+                    sel.SelectSelectorConfig(options=_level_opts(eng), multiple=True)
                 ),
             }
         )
@@ -663,6 +718,10 @@ class SparetilstandOptionsFlow(OptionsFlow):
             keep = cur if cur.get("entity") == ent else {k: v for k, v in cur.items() if k == "id"}
             self._edit = {**keep, "entity": ent, "name": user_input.get("name") or "",
                           "levels": [lv for lv in LEVELS if lv in user_input["levels"]]}
+            # How many levels there were to choose from (missing = 3, so parts saved with 3 levels look as before).
+            self._edit.pop("levels_n", None)
+            if len(active) != LEVEL_COUNT_DEFAULT:
+                self._edit["levels_n"] = len(active)
             return await self.async_step_custom_value()
         return self.async_show_form(step_id="custom_entity", data_schema=schema)
 
@@ -788,10 +847,11 @@ class SparetilstandOptionsFlow(OptionsFlow):
         if eng is not None:
             prev = eng.level_preview()
             blocks = []
-            for lvl in (LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD):
+            names = eng.level_names()
+            for lvl in eng.levels():
                 lines = prev.get(lvl) or []
                 body = "\n".join(f"- {x}" for x in lines) if lines else "- (intet)"
-                blocks.append(f"**{LEVEL_NAMES[lvl]}**\n{body}")
+                blocks.append(f"**{names[lvl]}**\n{body}")
             text = "\n\n".join(blocks)
         return self.async_show_form(step_id="preview", data_schema=vol.Schema({}), description_placeholders={"preview": text})
 

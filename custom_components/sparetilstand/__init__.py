@@ -8,10 +8,11 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .config_flow import ensure_plug_label
-from .const import CONF_PLUG_LABEL, DEFAULT_PLUG_LABEL, DOMAIN, LEVEL_OPTIONS, LEVELS
+from .const import CONF_PLUG_LABEL, DEFAULT_PLUG_LABEL, DOMAIN, LEVEL_COUNT_DEFAULT, LEVEL_COUNT_MAX, LEVEL_OPTIONS, LEVELS
 from .engine import Engine
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH, Platform.TEXT]
@@ -101,9 +102,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             if call.data.get("save"):
                 for area, p in sug.items():
                     if area not in eng.profiles():
-                        await eng.set_profile(area, p)
+                        # A suggestion is "Mellem and up": levels above Høj follow Høj (const.inherit_levels).
+                        await eng.set_profile(area, {**p, "niveau_n": LEVEL_COUNT_DEFAULT})
             out.update(sug)
         return {"forslag": out}
+
+    async def _set_levels(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            try:
+                await eng.set_levels(count=call.data.get("antal"), names=call.data.get("navne"),
+                                     limits=call.data.get("fra_kr"), parts=call.data.get("dele"))
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
 
     async def _report(call: ServiceCall) -> ServiceResponse:
         out = ""
@@ -143,6 +153,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(
         DOMAIN, "foreslaa_lysprofiler", _suggest, schema=vol.Schema({vol.Optional("save", default=False): cv.boolean}),
         supports_response=SupportsResponse.ONLY,
+    )
+    by_level = vol.Any(dict, list)
+    hass.services.async_register(
+        DOMAIN, "set_niveauer", _set_levels,
+        schema=vol.Schema(
+            {
+                vol.Optional("antal"): vol.All(vol.Coerce(int), vol.Range(min=1, max=LEVEL_COUNT_MAX)),
+                vol.Optional("navne"): by_level,
+                vol.Optional("fra_kr"): by_level,
+                vol.Optional("dele"): by_level,
+            }
+        ),
     )
     hass.services.async_register(
         DOMAIN, "dagsrapport", _report, schema=vol.Schema({vol.Optional("send", default=False): cv.boolean}),

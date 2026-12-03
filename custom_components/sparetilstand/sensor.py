@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import estimate as E
-from .const import LEVEL_AUTO, LEVEL_NAMES, LEVELS, PART_CUSTOM, PART_LIGHT, PART_ORDER, level_name
+from .const import LEVEL_AUTO, LEVEL_LIMIT_KEYS, LEVELS, PART_CUSTOM, PART_LIGHT, PART_ORDER
 from .entity import SpareEntity
 from .extras import GROUP_NAMES
 
@@ -47,6 +47,7 @@ class SpareSensor(SpareEntity, SensorEntity):
     _unrecorded_attributes = frozenset({
         "dele", "niveau_dele", "lysprofiler", "lysprofil_rum", "forslag", "fejl", "besparelse", "funktioner",
         "perioder", "dyre", "blocks", "log", "niveau_indhold", "aktive_dele", "saetter_tilbage",
+        "niveau_liste",
     })
 
     def __init__(self, engine, key: str) -> None:
@@ -111,13 +112,20 @@ class SpareSensor(SpareEntity, SensorEntity):
                     "forventet_kr": f.get("kr"), "forventet_kwh": f.get("kwh"), "forventet_dag": f.get("dag"),
                     "forventet_periode": f.get("periode")}
         if k == "dele":
+            lv = e.levels()
+            names = e.level_names()
             return {
-                "niveauer": LEVELS,
-                "niveau_dele": d["matrix"],
+                "niveauer": lv,
+                "niveau_dele": {x: d["matrix"][x] for x in lv},
                 "aktivt_niveau": d.get("active_level"),
                 "valgt_niveau": d.get("level"),
-                "niveau_navne": LEVEL_NAMES,
-                "niveau_visning": level_name(d.get("active_level") or d.get("level"), d.get("level") == LEVEL_AUTO),
+                "niveau_navne": {x: names[x] for x in [*lv, LEVEL_AUTO]},
+                "niveau_visning": e.level_name(d.get("active_level") or d.get("level"), d.get("level") == LEVEL_AUTO),
+                # 0.1.0b10: the levels in use, lowest first, with name, price limit and parts (for the card)
+                "niveau_antal": len(lv),
+                "niveau_liste": level_list(e),
+                "niveau_valg": e.level_options(),
+                "auto_lys_niveau": e.auto_light_level(),
                 "lys_valg": d.get("light"),
                 "pris_nu": e.price_now(),
                 "dele": e.parts_list(),
@@ -141,9 +149,12 @@ class SpareSensor(SpareEntity, SensorEntity):
             }
         if k == "status":
             return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),
-                    "niveau_visning": level_name(d.get("active_level") or d.get("level"), d.get("level") == LEVEL_AUTO)}
+                    "niveau_visning": e.level_name(d.get("active_level") or d.get("level"), d.get("level") == LEVEL_AUTO),
+                    "niveau_antal": e.level_count(),
+                    "niveau_navn": e.level_names().get(d.get("active_level") or "", "")}
         if k == "aktivt_niveau":
-            return {"visning": level_name(d.get("active_level"), d.get("level") == LEVEL_AUTO)}
+            return {"visning": e.level_name(d.get("active_level"), d.get("level") == LEVEL_AUTO),
+                    "navn": e.level_names().get(d.get("active_level") or "", "")}
         if k == "sparet_effekt":
             return {"kr_pr_time": e.kr_per_hour()}
         if k == "sparet_i_dag":
@@ -156,6 +167,17 @@ class SpareSensor(SpareEntity, SensorEntity):
             return {"kwh": f.get("kwh"), "dag": f.get("dag"), "periode": f.get("periode"),
                     "dele": {r: {"kr": v[1], "kwh": v[0]} for r, v in (f.get("rows") or {}).items() if v}}
         return None
+
+
+def level_list(e) -> list[dict[str, Any]]:
+    """0.1.0b10: one entry per level in use, lowest first. "fra_kr": the level is used when the price is at least this
+    (level 1: the plan's start limit); "graense_entity": the number entity holding it; "dele": its matrix row."""
+    names = e.level_names()
+    return [
+        {"id": lv, "nummer": i + 1, "navn": names[lv], "fra_kr": e.level_limit(lv),
+         "graense_entity": f"number.sparetilstand_{LEVEL_LIMIT_KEYS[lv]}", "dele": dict(e.data["matrix"][lv])}
+        for i, lv in enumerate(e.levels())
+    ]
 
 
 class PartTotal(SpareEntity, SensorEntity):
