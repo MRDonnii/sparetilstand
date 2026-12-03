@@ -15,6 +15,10 @@ Rapport ved periodens slut
   When a period ends, every device that was put back is checked against what it should be, once everything is back
   (or after 30 minutes at the latest). All OK: only the log and the card. Something wrong: one phone message with the
   list and a "Prøv igen" button (and the card shows it with the same button).
+  0.1.0b21: every device Sparetilstand touched is compared field by field with the state from before the period
+  (parts.orig_take: mode, set points, fan, swing, preset, supply, options, values, brightness, colour ...), and what does
+  not match is listed in plain Danish; "Prøv igen" sends every field from before again. A period switched off by hand
+  gets the report too.
 """
 from __future__ import annotations
 
@@ -56,6 +60,156 @@ def _f(v: Any) -> float | None:
         return None
 
 
+# ------------------------------------------------------------------ 0.1.0b21: the state from before, field by field
+CLIMATE_FIELDS = ("temperature", "target_temp_low", "target_temp_high", "fan_mode", "swing_mode",
+                  "swing_horizontal_mode", "preset_mode")
+CLIMATE_LISTS = {"fan_mode": "fan_modes", "swing_mode": "swing_modes",
+                 "swing_horizontal_mode": "swing_horizontal_modes", "preset_mode": "preset_modes"}
+LIGHT_COLOUR = {"color_temp": "color_temp_kelvin", "hs": "hs_color", "rgb": "rgb_color", "rgbw": "rgbw_color",
+                "rgbww": "rgbww_color", "xy": "xy_color"}
+TOLERANCE = {"temperature": 0.25, "target_temp_low": 0.25, "target_temp_high": 0.25, "brightness": 3.0,
+             "percentage": 1.0, "color_temp_kelvin": 60.0, "hs_color": 2.0, "rgb_color": 4.0, "rgbw_color": 4.0,
+             "rgbww_color": 4.0, "xy_color": 0.01}
+FIELD_NAMES = {"s": "tilstand", "temperature": "temperatur", "target_temp_low": "laveste temperatur",
+               "target_temp_high": "højeste temperatur", "fan_mode": "blæser", "swing_mode": "lameller op/ned",
+               "swing_horizontal_mode": "lameller til siden", "preset_mode": "forvalg", "percentage": "hastighed",
+               "oscillating": "svingning", "direction": "retning", "brightness": "lysstyrke",
+               "color_temp_kelvin": "farvetemperatur", "hs_color": "farve", "rgb_color": "farve",
+               "rgbw_color": "farve", "rgbww_color": "farve", "xy_color": "farve"}
+HVAC_NAMES = {"heat": "varme", "cool": "køl", "heat_cool": "varme/køl", "auto": "auto", "dry": "affugt",
+              "fan_only": "kun blæser", "off": "slukket"}
+
+
+def _plain(v: Any) -> Any:
+    """Tuples as lists (what the Store gives back after a restart), so a value compares the same before and after."""
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    return v
+
+
+def capture(st: Any) -> dict[str, Any]:
+    """Every field Sparetilstand may have to put back for one entity, read from its state: "s" (the state) and, for a
+    thermostat, set points, fan, swing and preset; for a fan, speed (or preset), swing and direction; for a light that
+    is on, brightness and colour."""
+    if st is None:
+        return {"s": None}
+    out: dict[str, Any] = {"s": st.state}
+    if st.state in BAD_STATES:
+        return out
+    dom = st.entity_id.split(".", 1)[0]
+    a = st.attributes
+    if dom == "climate":
+        for k in CLIMATE_FIELDS:
+            if a.get(k) is not None:
+                out[k] = _plain(a[k])
+    elif dom == "fan" and st.state == "on":
+        if a.get("preset_mode") is not None:
+            out["preset_mode"] = a["preset_mode"]  # a preset sets the speed itself
+        elif a.get("percentage") is not None:
+            out["percentage"] = a["percentage"]
+        for k in ("oscillating", "direction"):
+            if a.get(k) is not None:
+                out[k] = a[k]
+    elif dom == "light" and st.state == "on":
+        if a.get("brightness") is not None:
+            out["brightness"] = a["brightness"]
+        attr = LIGHT_COLOUR.get(str(a.get("color_mode")))
+        if attr and a.get(attr) is not None:
+            out["color_mode"] = a["color_mode"]
+            out[attr] = _plain(a[attr])
+    return out
+
+
+def legacy(f: dict[str, Any]) -> dict[str, Any]:
+    """Snapshots saved before 0.1.0b21 used short keys (b, pct, t)."""
+    out = {k: v for k, v in f.items() if k not in ("b", "pct", "t")}
+    for old, new in (("b", "brightness"), ("pct", "percentage"), ("t", "temperature")):
+        if f.get(old) is not None and new not in out:
+            out[new] = f[old]
+    return out
+
+
+def field_ok(key: str, want: Any, got: Any) -> bool:
+    if want is None:
+        return True
+    if isinstance(want, (list, tuple)):
+        if not isinstance(got, (list, tuple)) or len(got) != len(want):
+            return False
+        return all(field_ok(key, w, g) for w, g in zip(want, got, strict=True))
+    if isinstance(want, bool) or isinstance(got, bool):
+        return str(want) == str(got)
+    w, g = _f(want), _f(got)
+    if w is not None and g is not None:
+        return abs(w - g) <= TOLERANCE.get(key, 0.01)
+    return str(want) == str(got)
+
+
+def diff(f: dict[str, Any], st: Any) -> list[tuple[str, Any, Any]]:
+    """The fields of the saved state `f` that the entity does not show now: [(field, wanted, now)]. A different
+    state ("s") is the only thing listed then (a light that is off has no brightness to compare)."""
+    f = legacy(f)
+    live = capture(st)
+    if f.get("s") in (*BAD_STATES, None):
+        return []  # nothing was known about it before
+    if not field_ok("s", f.get("s"), live.get("s")):
+        return [("s", f.get("s"), live.get("s"))]
+    out = []
+    for k, w in f.items():
+        if k in ("s", "color_mode") or w is None:
+            continue
+        g = live.get(k)
+        if g is None and k not in ("preset_mode", *LIGHT_COLOUR.values()):
+            continue  # not shown in this state (e.g. a set point while the unit is off)
+        if not field_ok(k, w, g):
+            out.append((k, w, g))
+    return out
+
+
+def same(f: dict[str, Any], st: Any) -> bool:
+    return not diff(f, st)
+
+
+def fmt(key: str, v: Any, domain: str = "") -> str:
+    """A value in plain Danish."""
+    if v is None or v in BAD_STATES:
+        return "svarer ikke" if key == "s" else "ingen"
+    if key == "s":
+        if v == "on":
+            return "tændt"
+        if v == "off":
+            return "slukket"
+        if domain == "climate":
+            return f"«{HVAC_NAMES.get(str(v), v)}»"
+        n = _f(v)
+        return f"{n:g}".replace(".", ",") if n is not None else f"«{v}»"
+    if isinstance(v, bool):
+        return "til" if v else "fra"
+    if key in ("temperature", "target_temp_low", "target_temp_high") and _f(v) is not None:
+        return f"{_f(v):g} °C".replace(".", ",")
+    if key == "brightness" and _f(v) is not None:
+        return f"{round(_f(v) / 2.55)} %"
+    if key == "percentage" and _f(v) is not None:
+        return f"{_f(v):g} %"
+    if key == "color_temp_kelvin" and _f(v) is not None:
+        return f"{round(_f(v))} K"
+    if isinstance(v, (list, tuple)):
+        return "(" + ", ".join(f"{x:g}" if isinstance(x, (int, float)) else str(x) for x in v) + ")"
+    return f"«{v}»"
+
+
+def diff_text(entity: str, diffs: list[tuple[str, Any, Any]]) -> str:
+    """E.g. "skulle være tændt, men er slukket" or "blæser skulle være «auto», men er «low»; temperatur ..."."""
+    dom = entity.split(".", 1)[0]
+    parts = []
+    for k, w, g in diffs:
+        if k == "s":
+            parts.append(f"skulle være {fmt(k, w, dom)}, men " + ("svarer ikke" if g in (*BAD_STATES, None)
+                                                                    else f"er {fmt(k, g, dom)}"))
+        else:
+            parts.append(f"{FIELD_NAMES.get(k, k)} skulle være {fmt(k, w, dom)}, men er {fmt(k, g, dom)}")
+    return "; ".join(parts)
+
+
 def _ids(data: dict[str, Any]) -> list[str]:
     ids = data.get("entity_id")
     if isinstance(ids, str):
@@ -87,11 +241,27 @@ def expectation(domain: str, service: str, data: dict[str, Any]) -> dict[str, di
             want = {"s": str(data["hvac_mode"]), "off": data["hvac_mode"] == "off"}
         elif domain == "climate" and ed == "climate" and service == "set_temperature" and _f(data.get("temperature")) is not None:
             want = {"a": "temperature", "v": _f(data.get("temperature")), "tol": 0.5}
+        elif domain == "climate" and ed == "climate" and service == "set_temperature" and (
+                _f(data.get("target_temp_low")) is not None or _f(data.get("target_temp_high")) is not None):
+            want = {"x": {k: _f(data[k]) for k in ("target_temp_low", "target_temp_high") if _f(data.get(k)) is not None}}
+        elif domain == "climate" and ed == "climate" and service in CLIMATE_SERVICES and data.get(CLIMATE_SERVICES[service]):
+            want = {"x": {CLIMATE_SERVICES[service]: data[CLIMATE_SERVICES[service]]}}
         elif domain == "fan" and ed == "fan" and service == "set_percentage" and _f(data.get("percentage")) is not None:
             want = {"a": "percentage", "v": _f(data.get("percentage")), "tol": 5.0}
+        elif domain == "fan" and ed == "fan" and service in FAN_SERVICES and data.get(FAN_SERVICES[service]) is not None:
+            want = {"s": "on", "x": {FAN_SERVICES[service]: data[FAN_SERVICES[service]]}}
+        if want is not None and ed == "light" and want.get("s") == "on":
+            col = {k: _plain(data[k]) for k in LIGHT_COLOUR.values() if data.get(k) is not None}
+            if col:
+                want["x"] = col
         if want is not None:
             out[e] = want
     return out
+
+
+CLIMATE_SERVICES = {"set_fan_mode": "fan_mode", "set_swing_mode": "swing_mode",
+                    "set_swing_horizontal_mode": "swing_horizontal_mode", "set_preset_mode": "preset_mode"}
+FAN_SERVICES = {"set_preset_mode": "preset_mode", "oscillate": "oscillating", "set_direction": "direction"}
 
 
 def matches(state: Any, want: dict[str, Any]) -> bool:
@@ -108,6 +278,9 @@ def matches(state: Any, want: dict[str, Any]) -> bool:
         got = _f(state.attributes.get(want["a"]))
         if got is None or abs(got - float(want["v"])) > float(want.get("tol", 0.01)):
             return False
+    for k, v in (want.get("x") or {}).items():
+        if not field_ok(k, v, state.attributes.get(k)):
+            return False
     return True
 
 
@@ -115,6 +288,8 @@ def want_text(want: dict[str, Any]) -> str:
     """The wanted state in plain Danish."""
     if want.get("s") == "off":
         return "slukket"
+    if "x" in want:
+        return "sat til " + ", ".join(f"{FIELD_NAMES.get(k, k)} {fmt(k, v)}" for k, v in want["x"].items())
     if want.get("s") == "on" and "a" not in want:
         return "tændt"
     if "n" in want:
@@ -259,6 +434,8 @@ class Verifier:
 
     @staticmethod
     def _now_text(st: Any, want: dict[str, Any]) -> str:
+        if "x" in want and st.state not in BAD_STATES and not (want.get("s") == "on" and st.state == "off"):
+            return ", ".join(f"{FIELD_NAMES.get(k, k)} {fmt(k, st.attributes.get(k))}" for k in want["x"])
         if st.state == "on" and want.get("s") in ("on", "off") and "a" not in want:
             return "tændt"
         if st.state == "off":
@@ -355,7 +532,8 @@ class Verifier:
     # ------------------------------------------------------------------ the end report (forslag 2)
     def start_report(self) -> None:
         """A period ended: collect what is put back from now on."""
-        self.engine.data["slut"] = {"status": "venter", "t0": time.time(), "want": {}}
+        d = self.engine.data
+        d["slut"] = {"status": "venter", "t0": time.time(), "want": {}, "sid": d.get("session")}
 
     def report_waiting(self) -> list[str]:
         """Parts still being put back (not counting a deliberate wait for the cheapest hour)."""
@@ -399,7 +577,30 @@ class Verifier:
         d = eng.data
         t0 = float(rep.get("t0") or time.time())
         fejl, ok = [], 0
+        # 0.1.0b21: what Sparetilstand changed is compared field by field with the state from before the period
+        # (mode, set point, fan, swing, preset, supply, options, values, brightness ...), not only with the calls made.
+        from .parts import orig_entries, orig_held  # noqa: PLC0415
+
+        orig = orig_entries(eng)
+        held = orig_held(eng)[0] if orig else set()
+        for e, ent in orig.items():
+            if e in held or ent.get("p") or ent.get("skip"):
+                continue  # still being put back (listed below), taken over by a person, or left as it is on purpose
+            st = self.hass.states.get(e)
+            miss = diff(ent.get("f") or {}, st)
+            if not miss:
+                ok += 1
+                continue
+            if ent.get("ok") or self.left.get(e, 0) >= t0:
+                ok += 1  # it was back, and a person changed it afterwards
+                continue
+            if (ent.get("f") or {}).get("s") == "off" and (st is None or st.state in BAD_STATES):
+                ok += 1  # off before, unavailable now: not running either
+                continue
+            fejl.append({"entity": e, "navn": self.name(e), "tekst": diff_text(e, miss), "orig": ent.get("f")})
         for e, info in (rep.get("want") or {}).items():
+            if e in orig:
+                continue  # compared with the state from before (above)
             st = self.hass.states.get(e)
             if matches(st, info["w"]):
                 ok += 1
@@ -416,8 +617,10 @@ class Verifier:
         for key in waiting:
             fejl.append({"entity": "", "navn": eng.row_name(key), "tekst": "er ikke sat tilbage endnu (svarer ikke)"})
         res = {"status": "fejl" if fejl else "ok", "t": time.time(), "t0": t0, "ok": ok, "fejl": fejl,
-               "venter": self.cheap_waits()}
+               "venter": self.cheap_waits(), "sid": rep.get("sid")}
         d["slut"] = res
+        if orig and not d.get("on") and not held:
+            d.pop("orig", None)  # 0.1.0b21: everything is back and compared: the state from before is not needed now
         eng.save()
         if not fejl:
             eng.log(f"Slut-tjek: alt er sat tilbage ({ok} enheder i orden)")
@@ -438,7 +641,7 @@ class Verifier:
         rep = d.get("slut")
         if isinstance(rep, dict):
             for x in rep.get("fejl") or []:
-                if x.get("entity") and x.get("d"):
+                if x.get("entity") and (x.get("d") or isinstance(x.get("orig"), dict)):
                     items[x["entity"]] = x
         for e, x in self.failed.items():
             items.setdefault(e, x)
@@ -450,8 +653,13 @@ class Verifier:
         if not d.get("on"):
             self.start_report()
         eng.log(f"Prøver igen: {', '.join(x.get('navn') or e for e, x in items.items())}")
+        from .parts import put_back_fields  # noqa: PLC0415
+
         for e, x in items.items():
-            await eng.call(x["d"], x["s"], {**x["data"], "entity_id": e}, back=not d.get("on"))
+            if isinstance(x.get("orig"), dict):
+                await put_back_fields(eng, e, x["orig"], back=not d.get("on"))  # 0.1.0b21: every field from before
+            else:
+                await eng.call(x["d"], x["s"], {**x["data"], "entity_id": e}, back=not d.get("on"))
         eng.notify_entities()
         return len(items)
 

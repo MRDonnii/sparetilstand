@@ -13,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
+from .verify import BAD_STATES, CLIMATE_LISTS, LIGHT_COLOUR, capture, field_ok, legacy, same
 
 from .const import (
     CONF_DECOR_CONTROLLERS,
@@ -98,6 +99,221 @@ def _f(value: Any, default: float | None = 0.0) -> float | None:
         return default
 
 
+# ---------------------------------------------------------------------------------------------- 0.1.0b21: "orig"
+# The state from before the period, per entity: written the first time Sparetilstand is about to touch an entity in a
+# period and never overwritten while the period lasts – not by a level change, a restart, a part (or one device) that
+# is put back and taken again, a plug list that changes, or a device held by "Sluk med bekræft". Every part builds what
+# it saves from it, so the end of the period always puts back the state from before the period. It lives in
+# engine.data (on disk with the rest) as {"sid": session, "e": {entity: {"f": fields, "t": taken, flags}}}.
+# Flags: "b" = put back at (no part holds it now), "ok" = seen back after that, "p" = a person took it over (left as the
+# person set it), "skip" = deliberately not put back (e.g. decoration lights in daylight).
+ORIG_KEY = "orig"
+
+
+def _orig_store(engine: Engine) -> dict[str, Any] | None:
+    d = getattr(engine, "data", None)
+    if not isinstance(d, dict) or getattr(engine, "dry_run", False):
+        return None  # a dry run touches nothing, so there is no "before" to keep
+    st = d.get(ORIG_KEY)
+    sid = d.get("session")
+    if not isinstance(st, dict) or not isinstance(st.get("e"), dict):
+        st = {"sid": sid, "e": {}}
+        d[ORIG_KEY] = st
+    elif st.get("sid") != sid:
+        # A new period: only what an earlier period still holds (not put back yet) is kept.
+        st = {"sid": sid, "e": {e: v for e, v in st["e"].items() if isinstance(v, dict) and "b" not in v}}
+        d[ORIG_KEY] = st
+    return st["e"]
+
+
+def orig_entries(engine: Engine) -> dict[str, dict[str, Any]]:
+    st = (getattr(engine, "data", None) or {}).get(ORIG_KEY)
+    return st["e"] if isinstance(st, dict) and isinstance(st.get("e"), dict) else {}
+
+
+def orig_take(engine: Engine, entity: str, live: dict[str, Any]) -> dict[str, Any]:
+    """The fields of `entity` from before the period. The first call in a period stores `live` (the state now, which
+    is still the state from before: Sparetilstand has not touched it). Later calls return the stored fields, unless a
+    person took the device over or changed it after it was back."""
+    store = _orig_store(engine)
+    if store is None:
+        return dict(live)
+    ent = store.get(entity)
+    fresh = ent is None or not isinstance(ent.get("f"), dict) or ent.get("p")
+    if not fresh and "b" in ent and live.get("s") not in (*BAD_STATES, None) and not same(ent["f"], _State(entity, live)):
+        # Taken again after it was put back, and it differs from the state from before now: either our put-back has
+        # not landed yet (keep the stored state) or someone changed it after it was back (their state counts).
+        left = float((getattr(getattr(engine, "verify", None), "left", None) or {}).get(entity, 0.0))
+        fresh = bool(ent.get("ok")) or left >= float(ent["b"])
+    if fresh:
+        ent = {"f": dict(live), "t": time.time()}
+        store[entity] = ent
+    for k in ("b", "ok", "skip"):
+        ent.pop(k, None)
+    return dict(ent["f"])
+
+
+def orig_skip(engine: Engine, ids: Any, person: bool = False) -> None:
+    """Deliberately not put back now (daylight, nobody there, safety): not counted as an error in the end report.
+    `person`: a person changed it during the period – their state counts from now on (also if it is taken again)."""
+    for e in ids:
+        ent = orig_entries(engine).get(e)
+        if ent is not None:
+            ent["p" if person else "skip"] = True
+
+
+def orig_set(engine: Engine, entity: str, field: str, value: Any) -> None:
+    """Correct one field of the state from before (e.g. a set point raised by the pre-heating before the period)."""
+    ent = orig_entries(engine).get(entity)
+    if ent is not None and isinstance(ent.get("f"), dict):
+        ent["f"][field] = value
+
+
+def orig_held(engine: Engine) -> tuple[set[str], set[str]]:
+    """(entities a saved part still holds, entities a person took over)."""
+    d = engine.data
+    held: set[str] = set()
+    person: set[str] = set(engine.overridden())
+    for key, sv in (d.get("saved") or {}).items():
+        part = engine.part(key)
+        if part is None or not isinstance(sv, dict):
+            continue
+        held |= part.held(sv)
+        person |= part.person(sv)
+    return held, person
+
+
+def orig_sweep(engine: Engine) -> None:
+    """After each part's step: mark what is put back ("b"), what is seen back ("ok") and what a person took over; the
+    store is dropped once the period is over, nothing is held and the end report is done."""
+    d = engine.data
+    st = d.get(ORIG_KEY)
+    if not isinstance(st, dict) or not isinstance(st.get("e"), dict):
+        return
+    held, person = orig_held(engine)
+    now = time.time()
+    for e, ent in st["e"].items():
+        if not isinstance(ent, dict):
+            continue
+        if e in held:
+            ent.pop("b", None)
+            ent.pop("ok", None)
+            continue
+        if e in person:
+            ent["p"] = True
+        ent.setdefault("b", now)
+        if not ent.get("ok") and same(ent.get("f") or {}, engine.hass.states.get(e)):
+            ent["ok"] = True
+    rep = d.get("slut")
+    if not d.get("on") and not held and not (isinstance(rep, dict) and rep.get("status") == "venter"):
+        d.pop(ORIG_KEY, None)
+
+
+class _State:
+    """A captured state that looks like a State (for same())."""
+
+    def __init__(self, entity: str, f: dict[str, Any]) -> None:
+        self.entity_id = entity
+        self.state = f.get("s")
+        self.attributes = {k: v for k, v in f.items() if k != "s"}
+
+
+async def put_back_fields(engine: Engine, entity: str, f: dict[str, Any], back: bool | None = None) -> bool:
+    """0.1.0b21: put `entity` back to the saved fields, one call per field that differs (a thermostat: mode first,
+    then preset, fan, swing and the set point last; back to "off" at the very end). True when every call went through
+    or nothing had to be done; False when a call failed or the device does not answer (try again later)."""
+    f = legacy(f)
+    s = f.get("s")
+    if s in (*BAD_STATES, None):
+        return True  # nothing known from before: nothing to put back
+    hass = engine.hass
+    st = hass.states.get(entity)
+    if st is None or st.state in BAD_STATES:
+        return False
+    dom = entity.split(".", 1)[0]
+    a = st.attributes
+    results: list[bool] = []
+
+    async def call(domain: str, service: str, data: dict[str, Any]) -> None:
+        kw = {} if back is None else {"back": back}
+        results.append(await engine.call(domain, service, {"entity_id": entity, **data}, **kw))
+
+    def differs(k: str) -> bool:
+        return f.get(k) is not None and not field_ok(k, f[k], a.get(k))
+
+    if dom in SWITCH_LIKE:
+        if s in ("on", "off") and st.state != s:
+            await call("homeassistant", f"turn_{s}", {})
+    elif dom == "light":
+        if s == "off":
+            if st.state != "off":
+                await call("light", "turn_off", {})
+        elif s == STATE_ON:
+            data: dict[str, Any] = {}
+            if isinstance(f.get("brightness"), (int, float)) and (st.state != STATE_ON or differs("brightness")):
+                data["brightness"] = f["brightness"]
+            attr = LIGHT_COLOUR.get(str(f.get("color_mode")))
+            if attr and f.get(attr) is not None and (st.state != STATE_ON or differs(attr)):
+                data[attr] = f[attr]
+            if data or st.state != STATE_ON:
+                await call("light", "turn_on", data)
+    elif dom == "fan":
+        if s == "off":
+            if st.state != "off":
+                await call("fan", "turn_off", {})
+        elif s == STATE_ON:
+            pct = f.get("percentage")
+            if f.get("preset_mode") is not None:
+                if st.state != STATE_ON:
+                    await call("fan", "turn_on", {})
+                if st.state != STATE_ON or differs("preset_mode"):
+                    await call("fan", "set_preset_mode", {"preset_mode": f["preset_mode"]})
+            elif isinstance(pct, (int, float)) and pct > 0 and (st.state != STATE_ON or differs("percentage")):
+                await call("fan", "set_percentage", {"percentage": pct})
+            elif st.state != STATE_ON:
+                await call("fan", "turn_on", {})
+            if isinstance(f.get("oscillating"), bool) and differs("oscillating"):
+                await call("fan", "oscillate", {"oscillating": f["oscillating"]})
+            if f.get("direction") is not None and differs("direction"):
+                await call("fan", "set_direction", {"direction": f["direction"]})
+    elif dom in ("select", "input_select"):
+        if st.state != str(s):
+            await call(dom, "select_option", {"option": str(s)})
+    elif dom in ("number", "input_number"):
+        num = _f(s, None)
+        if num is not None and not field_ok("s", num, st.state):
+            await call(dom, "set_value", {"value": num})
+    elif dom == "climate":
+        moved = False
+        if s in RESTORABLE_HVAC and s != "off" and st.state != s:
+            await call("climate", "set_hvac_mode", {"hvac_mode": s})
+            moved = True  # a unit may reset its fan/preset when the mode changes: every field is sent again
+
+        def needed(k: str) -> bool:
+            if f.get(k) is None:
+                return False
+            options = a.get(CLIMATE_LISTS.get(k, ""))
+            if isinstance(options, (list, tuple)) and f[k] not in options:
+                return False  # the unit does not offer that value (any more): asking for it would only fail
+            return moved or differs(k)
+
+        for k in ("preset_mode", "fan_mode", "swing_mode", "swing_horizontal_mode"):
+            if needed(k):
+                await call("climate", f"set_{k}", {k: f[k]})
+        temp: dict[str, Any] = {}
+        if isinstance(f.get("temperature"), (int, float)):
+            temp = {"temperature": f["temperature"]}
+        elif isinstance(f.get("target_temp_low"), (int, float)) and isinstance(f.get("target_temp_high"), (int, float)):
+            temp = {"target_temp_low": f["target_temp_low"], "target_temp_high": f["target_temp_high"]}
+        if temp and (moved or any(differs(k) for k in temp)):
+            await call("climate", "set_temperature", temp)
+        if s == "off" and st.state != "off":
+            await call("climate", "set_hvac_mode", {"hvac_mode": "off"})
+    elif st.state != str(s):
+        _LOGGER.debug("Sparetilstand: cannot put %s back (domain %s)", entity, dom)
+    return all(results)
+
+
 class Part:
     key = ""
 
@@ -138,6 +354,24 @@ class Part:
 
     def entities(self) -> list[str]:
         return []
+
+    def held(self, saved: dict[str, Any]) -> set[str]:
+        """0.1.0b21: the entities this saved state still holds (has to put back)."""
+        return set()
+
+    def person(self, saved: dict[str, Any]) -> set[str]:
+        """0.1.0b21: entities a person took over during the period (left as the person set them)."""
+        return set()
+
+    def take(self, entity: str | None) -> dict[str, Any]:
+        """0.1.0b21: the fields of `entity` from before the period (see orig_take)."""
+        if not entity:
+            return {"s": None}
+        return orig_take(self.engine, entity, capture(self.hass.states.get(entity)))
+
+    def was(self, entity: str) -> str | None:
+        """The state `entity` had before the period."""
+        return self.take(entity).get("s")
 
     async def release(self, ctx: dict[str, Any], saved: dict[str, Any], entity: str) -> dict[str, Any]:
         """0.1.0b10: put one entity of this group back now (it is removed from the list); the rest stays saving."""
@@ -193,11 +427,14 @@ class LightPart(Part):
     def entities(self) -> list[str]:
         return list(self.opts.get(CONF_LIGHT_AMBIENT, [])) + list(self.opts.get(CONF_LIGHT_AUTOMATIONS, []))
 
+    def held(self, saved):
+        return set(saved.get("amb") or {}) | set(saved.get("aut") or {})
+
     async def apply(self, ctx):
-        amb = {e: self.state(e) for e in self.opts.get(CONF_LIGHT_AMBIENT, []) if self.engine.ambient_may_off(e)}
+        amb = {e: self.was(e) for e in self.opts.get(CONF_LIGHT_AMBIENT, []) if self.engine.ambient_may_off(e)}
         aut = {}
         if ctx["light"] == "Slukket":
-            aut = {e: self.state(e) for e in self.opts.get(CONF_LIGHT_AUTOMATIONS, [])}
+            aut = {e: self.was(e) for e in self.opts.get(CONF_LIGHT_AUTOMATIONS, [])}
         out = {"amb": amb, "aut": aut}
         await self.engine.pre_save(self.key, out)  # 0.1.0b20: on disk before anything is switched
         await self._off([e for e, s in {**amb, **aut}.items() if s == STATE_ON])
@@ -207,7 +444,7 @@ class LightPart(Part):
         # Lights may go from Slukket to Svagt (or back) while the part is on.
         aut = saved.get("aut", {})
         if ctx["light"] == "Slukket" and not aut and self.opts.get(CONF_LIGHT_AUTOMATIONS):
-            aut = {e: self.state(e) for e in self.opts.get(CONF_LIGHT_AUTOMATIONS, [])}
+            aut = {e: self.was(e) for e in self.opts.get(CONF_LIGHT_AUTOMATIONS, [])}
             await self.engine.pre_save(self.key, dict(saved, aut=aut))
             await self._off([e for e, s in aut.items() if s == STATE_ON])
             return dict(saved, aut=aut)
@@ -254,10 +491,13 @@ class ScreenPart(Part):
     def _busy(self) -> bool:
         return any(self.state(e) == STATE_ON for e in self.opts.get(CONF_SCREEN_BUSY, []))
 
+    def held(self, saved):
+        return set(saved.get("s") or {}) | set(saved.get("aut") or {})
+
     async def apply(self, ctx):
         sel = self.sel(ctx)
-        scr = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, []) if sel is None or e in sel}
-        aut = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_AUTOMATIONS, [])}
+        scr = {e: self.was(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, []) if sel is None or e in sel}
+        aut = {e: self.was(e) for e in self.opts.get(CONF_SCREEN_AUTOMATIONS, [])}
         out = {"s": scr, "aut": aut}
         await self.engine.pre_save(self.key, out)  # 0.1.0b20: on disk before anything is switched
         await self._off([e for e, s in aut.items() if s == STATE_ON])
@@ -273,7 +513,7 @@ class ScreenPart(Part):
             for e in [x for x in scr if x not in sel]:
                 saved = await self.release(ctx, saved, e)
             scr = dict(saved.get("s", {}))
-            new = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, []) if e in sel and e not in scr}
+            new = {e: self.was(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, []) if e in sel and e not in scr}
             if new:
                 saved = dict(saved, s={**scr, **new})
                 await self.engine.pre_save(self.key, saved)
@@ -304,6 +544,8 @@ class ScreenPart(Part):
         if entity in scr:
             if scr.pop(entity) == STATE_ON and self._present() is not False and self.state(entity) != STATE_ON:
                 await self._on([entity])
+            elif self._present() is False:
+                orig_skip(self.engine, [entity])  # nobody there: its own automation switches it on
             saved = dict(saved, s=scr)
         return saved
 
@@ -313,6 +555,8 @@ class ScreenPart(Part):
         if present is not False:
             ok = await self._on([e for e, s in saved.get("s", {}).items()
                                  if s == STATE_ON and self.state(e) != STATE_ON]) and ok
+        else:
+            orig_skip(self.engine, saved.get("s", {}))  # nobody there: its own automation switches it on
         return None if ok else self._retry(saved)
 
 
@@ -328,10 +572,13 @@ class DecorPart(Part):
     def entities(self) -> list[str]:
         return [*self.opts.get(CONF_DECOR_CONTROLLERS, []), *self.opts.get(CONF_DECOR_ENTITIES, [])]
 
+    def held(self, saved):
+        return set(saved.get("ctl") or {}) | set(saved.get("ent") or {})
+
     async def apply(self, ctx):
         sel = self.sel(ctx)
-        ctl = {e: self.state(e) for e in self.opts.get(CONF_DECOR_CONTROLLERS, [])}
-        ent = {e: self.state(e) for e in self.opts.get(CONF_DECOR_ENTITIES, []) if sel is None or e in sel}
+        ctl = {e: self.was(e) for e in self.opts.get(CONF_DECOR_CONTROLLERS, [])}
+        ent = {e: self.was(e) for e in self.opts.get(CONF_DECOR_ENTITIES, []) if sel is None or e in sel}
         w = sum(self.engine.power_of(e) for e, s in ent.items() if s == STATE_ON)
         out = {"ctl": ctl, "ent": ent, "w": round(w, 1)}
         await self.engine.pre_save(self.key, out)  # 0.1.0b20: on disk before anything is switched
@@ -366,7 +613,7 @@ class DecorPart(Part):
         await self._on([e for e in gone if ent[e] == STATE_ON])
         for e in gone:
             ent.pop(e)
-        add = {e: self.state(e) for e in new}
+        add = {e: self.was(e) for e in new}
         ent.update(add)
         await self.engine.pre_save(self.key, dict(saved, ent=ent))
         await self._off([e for e, s in add.items() if s == STATE_ON])
@@ -379,6 +626,8 @@ class DecorPart(Part):
         ok = True
         if not day:
             ok = await self._on([e for e, s in saved.get("ent", {}).items() if s == STATE_ON])
+        else:
+            orig_skip(self.engine, saved.get("ent", {}))
         ok = await self._on([e for e, s in saved.get("ctl", {}).items() if s == STATE_ON]) and ok
         return None if ok else self._retry(saved)
 
@@ -409,8 +658,22 @@ class HeatPart(Part):
             out += list(u.get(HP_FLAGS, []))
         return out
 
+    def held(self, saved):
+        out = set(saved.get("extra") or {})
+        for r in [*self._rows(saved), *((saved.get("ud") or {}).get("u") or [])]:
+            out |= {x for x in (r.get("id"), r.get("sup")) if x} | set(r.get("fl") or {})
+        return out
+
+    def person(self, saved):
+        man = set(saved.get("man") or [])
+        out = set(man)
+        for u in self.units():
+            if u.get(HP_CLIMATE) in man:
+                out |= {x for x in (u.get(HP_SUPPLY),) if x} | set(u.get(HP_FLAGS, []))
+        return out
+
     async def apply(self, ctx):
-        extra = {e: self.state(e) for e in self.opts.get(CONF_HEAT_EXTRA_OFF, [])}
+        extra = {e: self.was(e) for e in self.opts.get(CONF_HEAT_EXTRA_OFF, [])}
         sel = self.sel(ctx)
         units, w, wd = self._snap([u for u in self.units() if sel is None or u[HP_CLIMATE] in sel])
         saved = {"extra": extra, "u": units, "w": round(w, 1), "wd": round(wd, 1)}
@@ -424,11 +687,17 @@ class HeatPart(Part):
         w = wd = 0.0
         for u in chosen:
             c = u[HP_CLIMATE]
-            st = self.hass.states.get(c)
+            # 0.1.0b21: everything from the state before the period (taken once per period, see orig_take): mode,
+            # set point(s), fan, swing, preset, the supply and the flags.
+            fc = self.take(c)
             sup = u.get(HP_SUPPLY)
-            q = self.state(sup) if sup else None
-            power = self.num(u.get(HP_POWER), 0.0) if u.get(HP_POWER) and (not sup or q == STATE_ON) else 0.0
-            mode = st.state if st else None
+            q = self.was(sup) if sup else None
+            live_q = self.state(sup) if sup else None
+            power = self.num(u.get(HP_POWER), 0.0) if u.get(HP_POWER) and (not sup or live_q == STATE_ON) else 0.0
+            mode = fc.get("s")
+            t = self.engine.preheat_original(c, fc.get("temperature")) if mode not in BAD else None
+            if isinstance(t, (int, float)) and fc.get("temperature") != t:
+                orig_set(self.engine, c, "temperature", t)  # pre-heated before the period: back to the set point before
             if mode in RUNNING_HVAC:
                 wd += power or 0.0
             elif sup:  # 0.1.0b21: a stopped unit only saves its standby when its supply gets cut
@@ -440,9 +709,10 @@ class HeatPart(Part):
                     "id": c, "sup": sup, "av": u.get(HP_AVAILABLE),
                     "c": mode,
                     # When the house was pre-heated, the set point to go back to is the one from before that.
-                    "t": self.engine.preheat_original(c, st.attributes.get("temperature")) if st else None,
+                    "t": t,
+                    "a": {k: v for k, v in fc.items() if k not in ("s", "temperature")},
                     "q": q,
-                    "fl": {f: self.state(f) for f in u.get(HP_FLAGS, [])},
+                    "fl": {f: self.was(f) for f in u.get(HP_FLAGS, [])},
                 }
             )
         return units, w, wd
@@ -469,7 +739,8 @@ class HeatPart(Part):
         if self.engine.simulating or saved.get("rs"):
             return saved
         self._mark_off([r for r in rows if not r.get("so")])
-        man = [r for r in rows if r.get("so") and self.state(r["id"]) not in ("off", *BAD)]
+        # 0.1.0b21: a late put-back of our own that lands after the unit was taken again is not a person
+        man = [r for r in rows if r.get("so") and self.state(r["id"]) not in ("off", *BAD) and not self._ours(r["id"])]
         if not man:
             return saved
         ids = {r["id"] for r in man}
@@ -477,6 +748,12 @@ class HeatPart(Part):
             self.engine.log(f"Varmepumpe tændt i hånden: {c} får lov at køre resten af perioden")
         return {**saved, "u": [r for r in rows if r["id"] not in ids],
                 "man": sorted(set(saved.get("man") or []) | ids)}
+
+    def _ours(self, entity: str) -> bool:
+        """The entity's last change came from a call of Sparetilstand itself."""
+        st = self.hass.states.get(entity)
+        own = getattr(self.engine, "_own_ctx", None) or {}
+        return st is not None and (st.context.id in own or bool(st.context.parent_id and st.context.parent_id in own))
 
     def _settled(self, r: dict[str, Any]) -> bool:
         """0.1.0b12: the unit has stopped (mode off and drawing little), so its power may be cut without harm.
@@ -534,6 +811,9 @@ class HeatPart(Part):
             # saved again – the saved state is still the one from before the mode).
             await self._switch_off(rows)
             return {k: v for k, v in saved.items() if k != "rs"}
+        late = [r for r in rows if r.get("so") and self.state(r["id"]) not in ("off", *BAD) and self._ours(r["id"])]
+        if late:
+            await self._switch_off(late)  # 0.1.0b21: our own late put-back landed while saving: off again
         sel = self.sel(ctx)
         if sel is None and saved.get("ud"):
             sel = {r["id"] for r in rows}  # a unit removed from the list is still being put back: go on with it
@@ -589,9 +869,10 @@ class HeatPart(Part):
         return self.state(r["id"]) not in BAD
 
     async def restore(self, ctx, saved):
-        """Step by step, never waiting inside the run: 1) the supply switches on, 2) each unit gets its mode,
-        set point and flags back once it is reachable again (and has had 20 s to start up), or after 10 minutes
-        at the latest, 3) the extra helpers. Returns the remaining work (the engine calls again) or None."""
+        """Step by step, never waiting inside the run: 1) the supply switches on (only where it was on before),
+        2) each unit gets its mode, preset, fan, swing, set point and flags back once it is reachable again (and has
+        had 20 s to start up) – after 10 minutes it is tried even if it does not look reachable, 3) the extra helpers.
+        Returns the remaining work (the engine calls again) or None."""
         if saved.get("ud"):
             # Units being put back already (0.1.0b10 own cells): put back together with the others now.
             saved = {**saved, "u": [*self._rows(saved), *saved["ud"].get("u", [])]}
@@ -615,6 +896,13 @@ class HeatPart(Part):
             c = r["id"]
             if c not in rs["todo"]:
                 continue
+            if r.get("c") not in RESTORABLE_HVAC:
+                # 0.1.0b21: nothing known about the unit from before (no power then, e.g. its supply was off): nothing
+                # to wait for – only its flags. Its supply stays as it was (off).
+                ok = await self._flags_back(r)
+                if ok or give_up:
+                    rs["todo"].remove(c)
+                continue
             if not dry and not late:
                 if not self._reachable(r):
                     rs["seen"].pop(c, None)
@@ -622,17 +910,9 @@ class HeatPart(Part):
                 first = rs["seen"].setdefault(c, now)
                 if c in rs.get("sup", []) and now - first < HEAT_START_S:
                     continue
-            st = self.hass.states.get(c)
-            t = r.get("t")
-            ok = True
-            if isinstance(t, (int, float)) and st is not None and st.attributes.get("temperature") != t:
-                ok &= await self.engine.call("climate", "set_temperature", {"entity_id": c, "temperature": t})
-            mode = r.get("c")
-            if mode in RESTORABLE_HVAC and self.state(c) != mode:
-                ok &= await self.engine.call("climate", "set_hvac_mode", {"entity_id": c, "hvac_mode": mode})
-            for flag, val in r.get("fl", {}).items():
-                if val in ("on", "off") and self.state(flag) != val:
-                    ok &= await self.engine.call("homeassistant", f"turn_{val}", {"entity_id": flag})
+            # 0.1.0b21: field by field – mode first, then preset, fan, swing and the set point (put_back_fields).
+            ok = await (self._dry_fields(r) if dry else put_back_fields(self.engine, c, self.unit_fields(r)))
+            ok = await self._flags_back(r) and ok
             if ok or give_up:
                 if not ok:
                     _LOGGER.warning("Sparetilstand: could not put %s back after %s h; giving up", c, HEAT_WAIT_MAX_S // 3600)
@@ -644,6 +924,34 @@ class HeatPart(Part):
         extra = saved.get("extra", {})
         await self._on([e for e, s in extra.items() if s == STATE_ON and self.state(e) != STATE_ON])
         return None
+
+    @staticmethod
+    def unit_fields(r: dict[str, Any]) -> dict[str, Any]:
+        """The thermostat fields to put back for a saved row (rows from before 0.1.0b21 only had mode + set point)."""
+        out = {"s": r.get("c"), **(r.get("a") or {})}
+        if isinstance(r.get("t"), (int, float)):
+            out["temperature"] = r["t"]
+        return out
+
+    async def _dry_fields(self, r: dict[str, Any]) -> bool:
+        """Dry run (only written down): the mode and the set point as before 0.1.0b21, also when the unit does not
+        answer."""
+        c = r["id"]
+        st = self.hass.states.get(c)
+        ok = True
+        t = r.get("t")
+        if isinstance(t, (int, float)) and (st is None or st.attributes.get("temperature") != t):
+            ok &= await self.engine.call("climate", "set_temperature", {"entity_id": c, "temperature": t})
+        if r.get("c") in RESTORABLE_HVAC and self.state(c) != r["c"]:
+            ok &= await self.engine.call("climate", "set_hvac_mode", {"entity_id": c, "hvac_mode": r["c"]})
+        return ok
+
+    async def _flags_back(self, r: dict[str, Any]) -> bool:
+        ok = True
+        for flag, val in r.get("fl", {}).items():
+            if val in ("on", "off") and self.state(flag) != val:
+                ok &= await self.engine.call("homeassistant", f"turn_{val}", {"entity_id": flag})
+        return ok
 
     def watts(self, saved):
         if saved.get("rs"):
@@ -725,6 +1033,9 @@ class VentPart(Part):
         if self.mode_override is not None:
             return self.mode_override
         return self.opts.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST
+
+    def held(self, saved):
+        return {e for k, e in (self._ids(saved) or {}).items() if k != "mode" and e}
 
     def _ids(self, saved: dict[str, Any] | None = None) -> dict[str, str | None]:
         """The unit's entities: from the saved state when there is one (so it is put back right even if the
@@ -824,6 +1135,19 @@ class VentPart(Part):
             return None
         if not is_auto and not (is_manual and trin > 0):
             return None
+        # 0.1.0b21: the values from before the period (the ventilation goes down and up again many times a period
+        # with the price; a put-back that has not landed yet must never become "the state from before").
+        ids = self._ids()
+
+        def before(k: str, now: int) -> int:
+            v = _f(self.was(ids[k]), None) if ids.get(k) else None
+            return int(v) if v is not None and v > 0 else now
+        if is_auto:
+            norm, maks = before("n", norm), before("x", maks)
+            if ids.get("mi"):
+                r["mi"] = before("mi", r["mi"])
+        else:
+            trin = before("l", trin)
         saved = {
             "ids": self._ids(),
             "m": mode, "n": norm, "x": maks, "l": trin, "mi": r["mi"], "mini": r["mini"],
@@ -931,6 +1255,9 @@ class PlugsPart(Part):
     def entities(self) -> list[str]:
         return list(self.opts.get("plugs", [])) + list(self.opts.get(CONF_PRINTER_PLUGS, []))
 
+    def held(self, saved):
+        return set(saved.get("off") or [])
+
     def _assess(self, only: list[str] | None, prev_waiting: list[str], force: Any = ()) -> dict[str, Any]:
         standby = self.engine.number("standby_watt")
         printer_free = self.engine.printer_free()
@@ -953,6 +1280,7 @@ class PlugsPart(Part):
                 pst = self.hass.states.get(p_ent) if p_ent else None
                 stable = rest and pst is not None and (time.time() - pst.last_changed.timestamp()) >= 180
             if rest and (stable or f"{e}*" in prev_waiting):
+                self.take(e)  # 0.1.0b21: on before the period (only plugs that are on are switched off)
                 off.append(e)
                 w += self.num(p_ent, 0.0) or 0.0 if p_ent else 0.0
             else:
@@ -1046,6 +1374,9 @@ class ExhaustPart(Part):
         keys = (CONF_EXHAUST_AUTO, CONF_EXHAUST_SWITCH, CONF_EXHAUST_CO2, CONF_EXHAUST_CO2_LIMIT)
         return [o[k] for k in keys if o.get(k)] + list(o.get(CONF_EXHAUST_KEEP, []))
 
+    def held(self, saved):
+        return {e for e in (saved.get("auto_id"), saved.get("sw_id")) if e}
+
     def needed(self) -> bool:
         o = self.opts
         if o.get(CONF_EXHAUST_CO2):
@@ -1075,9 +1406,9 @@ class ExhaustPart(Part):
 
     async def apply(self, ctx):
         o = self.opts
-        ga = self._auto_state()
+        ga = self.was(o[CONF_EXHAUST_AUTO]) if o.get(CONF_EXHAUST_AUTO) else STATE_ON
         saved = {"ga": ga, "auto_id": o.get(CONF_EXHAUST_AUTO), "sw_id": o.get(CONF_EXHAUST_SWITCH),
-                 "gs": self.state(o.get(CONF_EXHAUST_SWITCH)) if o.get(CONF_EXHAUST_SWITCH) else None}
+                 "gs": self.was(o.get(CONF_EXHAUST_SWITCH)) if o.get(CONF_EXHAUST_SWITCH) else None}
         saved["gp"] = ga == STATE_ON and not self.needed()
         if saved["gp"]:
             await self.engine.pre_save(self.key, saved)  # 0.1.0b20: on disk before anything is switched
@@ -1104,7 +1435,15 @@ class ExhaustPart(Part):
         saved = {"auto_id": self.opts.get(CONF_EXHAUST_AUTO), "sw_id": self.opts.get(CONF_EXHAUST_SWITCH), **saved}
         if saved.get("gp"):
             await self._resume(saved)
-        # Not paused (safety made it run): left running, its own automation takes over again.
+        elif saved.get("sw_id") and saved.get("auto_id"):
+            # Not paused (safety made it run): left running, its own automation takes over again.
+            orig_skip(self.engine, [saved["sw_id"]])
+        elif saved.get("sw_id") and saved.get("gs") in ("on", "off") and self.state(saved["sw_id"]) != saved["gs"]:
+            # 0.1.0b21: no automation to take over: the fan as it was before the period.
+            if saved["gs"] == STATE_ON:
+                await self._on([saved["sw_id"]])
+            else:
+                await self._off([saved["sw_id"]])
 
 
 # ---------------------------------------------------------------------------------------------- custom parts
@@ -1281,17 +1620,18 @@ class CustomPart(Part):
         v = self.num(b, None)
         return above is not None and v is not None and v >= above
 
+    def held(self, saved):
+        e = (saved.get("cfg") or {}).get("entity") or self.entity
+        return {e} if e else set()
+
     def snapshot(self) -> dict[str, Any] | None:
+        """The fields to put back, as the entity shows them now (None: it does not answer). 0.1.0b21: all of them –
+        a thermostat's mode, set point(s), fan, swing and preset; a fan's speed/preset, swing and direction; a light's
+        brightness and colour; a select's option; a number's value."""
         st = self.hass.states.get(self.entity)
         if st is None or st.state in BAD:
             return None
-        if self.domain == "light":
-            return {"s": st.state, "b": st.attributes.get("brightness")}
-        if self.domain == "fan":
-            return {"s": st.state, "pct": st.attributes.get("percentage")}
-        if self.domain == "climate":
-            return {"s": st.state, "t": st.attributes.get("temperature")}
-        return {"s": st.state}
+        return capture(st)
 
     async def _set(self, value: Any) -> bool:
         """0.1.0b18: True when every call went through (or nothing had to be done)."""
@@ -1337,44 +1677,8 @@ class CustomPart(Part):
         return all(results)
 
     async def _put_back(self, prev: dict[str, Any]) -> bool:
-        e, dom = self.entity, self.domain
-        st = self.hass.states.get(e)
-        s = prev.get("s")
-        results: list[bool] = []
-
-        async def call(*args: Any) -> bool:
-            r = await self.engine.call(*args)
-            results.append(r)
-            return r
-        if dom == "light":
-            if s == "off":
-                if self.state(e) != "off":
-                    await call("light", "turn_off", {"entity_id": e})
-            elif s == STATE_ON:
-                b = prev.get("b")
-                if isinstance(b, (int, float)) and (st is None or st.attributes.get("brightness") != b or st.state != STATE_ON):
-                    await call("light", "turn_on", {"entity_id": e, "brightness": b})
-                elif self.state(e) != STATE_ON:
-                    await call("light", "turn_on", {"entity_id": e})
-        elif dom == "fan":
-            if s == "off":
-                if self.state(e) != "off":
-                    await call("fan", "turn_off", {"entity_id": e})
-            elif s == STATE_ON:
-                pct = prev.get("pct")
-                if isinstance(pct, (int, float)) and (st is None or st.attributes.get("percentage") != pct):
-                    await call("fan", "set_percentage", {"entity_id": e, "percentage": pct})
-                elif self.state(e) != STATE_ON:
-                    await call("fan", "turn_on", {"entity_id": e})
-        elif dom == "climate":
-            t = prev.get("t")
-            if isinstance(t, (int, float)) and st is not None and st.attributes.get("temperature") != t:
-                await call("climate", "set_temperature", {"entity_id": e, "temperature": t})
-            if s in RESTORABLE_HVAC and self.state(e) != s:
-                await call("climate", "set_hvac_mode", {"entity_id": e, "hvac_mode": s})
-        elif s is not None:
-            results.append(await self._set(s))
-        return all(results)
+        """Every saved field back (0.1.0b21: put_back_fields – also fan/swing/preset, colour, direction ...)."""
+        return await put_back_fields(self.engine, self.entity, prev)
 
     def _forced(self, ctx: dict[str, Any]) -> bool:
         """0.1.0b11: switched off on "Sluk nu" (Sluk med bekræft): the in-use guard does not apply."""
@@ -1392,9 +1696,9 @@ class CustomPart(Part):
             self.waiting = True
             return None
         self.waiting = False
-        prev = self.snapshot()
-        if prev is None:
+        if self.snapshot() is None:
             return None  # unavailable now – try again on the next run
+        prev = self.take(self.entity)  # 0.1.0b21: the state from before the period (also when taken again)
         out = {"cfg": dict(self.cfg), "prev": prev, "ot": time.time()}
         if self.target is not None:
             out["v"] = self.value()
@@ -1487,8 +1791,10 @@ class CustomPart(Part):
             return None
         prev = saved.get("prev") or {}
         if self.only_if_unchanged() and not self.still_saving(saved.get("v")):
+            orig_skip(self.engine, [self.entity], person=True)
             return None  # changed by hand while saving: leave it as the user set it
-        if self.cfg.get("restore_cheap") and not ctx.get("now") and not ctx.get("haste") and self.snapshot() != prev:
+        if (self.cfg.get("restore_cheap") and not ctx.get("now") and not ctx.get("haste")
+                and not same(prev, self.hass.states.get(self.entity))):
             now = time.time()
             at = saved.get("rt")
             if not isinstance(at, (int, float)):
