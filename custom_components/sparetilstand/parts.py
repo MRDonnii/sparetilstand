@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.util import dt as dt_util
+
+from . import plan as P
 
 from .const import (
     CONF_DECOR_CONTROLLERS,
@@ -757,6 +761,7 @@ SWITCH_LIKE = ("switch", "input_boolean", "automation")
 CUSTOM_DOMAINS = [*SWITCH_LIKE, "light", "fan", "select", "input_select", "number", "input_number", "climate"]
 CUSTOM_HOLD_S = 300.0  # after "in use" ends, wait this long before saving again
 CUSTOM_RESTORE_MAX_S = 6 * 3600.0  # keep trying to put back an unavailable entity this long
+CUSTOM_CHEAP_MAX_H = 6.0  # 0.1.0b9: "put back in the cheapest hour" waits at most this long by default
 
 
 def custom_value_text(domain: str, value: Any, unit: str | None = None) -> str:
@@ -944,9 +949,10 @@ class CustomPart(Part):
         return {"cfg": dict(self.cfg), "prev": prev}
 
     async def keep(self, ctx, saved):
-        if saved.get("rs"):
+        if saved.get("rs") or "rt" in saved:
+            # Saving again while it waited to be put back (unreachable, or waiting for a cheap hour).
             await self._set(self.cfg.get("value", "off"))
-            return {k: v for k, v in saved.items() if k != "rs"}
+            return {k: v for k, v in saved.items() if k not in ("rs", "rt")}
         now = time.time()
         if saved.get("paused"):
             if self.busy():
@@ -968,13 +974,76 @@ class CustomPart(Part):
             _LOGGER.warning("Sparetilstand: %s was not reachable for %s h; gave up putting it back", self.entity,
                             round(CUSTOM_RESTORE_MAX_S / 3600))
             return None
-        if not saved.get("paused"):
-            await self._put_back(saved.get("prev") or {})
+        if saved.get("paused"):
+            return None
+        prev = saved.get("prev") or {}
+        if self.cfg.get("only_if_unchanged") and not self.still_saving():
+            return None  # changed by hand while saving: leave it as the user set it
+        if self.cfg.get("restore_cheap") and not ctx.get("now") and self.snapshot() != prev:
+            now = time.time()
+            at = saved.get("rt")
+            if not isinstance(at, (int, float)):
+                at = self.restore_time(now)
+                if at > now + 60:
+                    self.engine.log(f"{self.cfg.get('name') or self.entity} sættes tilbage kl. "
+                                    f"{dt_util.as_local(dt_util.utc_from_timestamp(at)).strftime('%H:%M')} (billigste time)")
+                saved = {**saved, "rt": at}
+            if now < at:
+                return saved
+        await self._put_back(prev)
         return None
+
+    def restore_deadline(self, now: float) -> float:
+        """Latest time to put it back: now + max hours, and not after the optional clock time (next occurrence)."""
+        max_h = _f(self.cfg.get("restore_max_h"), CUSTOM_CHEAP_MAX_H) or CUSTOM_CHEAP_MAX_H
+        deadline = now + max(0.25, min(24.0, max_h)) * 3600
+        by = str(self.cfg.get("restore_by") or "").strip()
+        if by:
+            try:
+                hh, mm = (int(x) for x in by.split(":")[:2])
+                local = dt_util.as_local(dt_util.utc_from_timestamp(now))
+                t = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                if t.timestamp() <= now:
+                    t = (local + timedelta(days=1)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+                deadline = min(deadline, t.timestamp())
+            except (TypeError, ValueError):
+                pass
+        return deadline
+
+    def restore_time(self, now: float) -> float:
+        """The start of the cheapest hour from now to the deadline (an earlier hour wins when it is at most
+        restore_tol dearer). Without prices: now."""
+        slots = [x for x in (getattr(self.engine, "slots", None) or []) if x.e > now]
+        at = P.cheapest_start(slots, now, self.restore_deadline(now), tol=_f(self.cfg.get("restore_tol"), 0.0) or 0.0)
+        return now if at is None else at
+
+    def still_saving(self) -> bool:
+        """True while the entity still has the value it got while saving (nobody changed it)."""
+        e, dom, v = self.entity, self.domain, str(self.cfg.get("value", "off"))
+        st = self.hass.states.get(e)
+        if st is None or st.state in BAD:
+            return True
+        num = _f(v, None)
+        if v in ("on", "off") or dom in SWITCH_LIKE:
+            return st.state == v
+        if dom in ("select", "input_select"):
+            return st.state == v
+        if dom in ("number", "input_number"):
+            return num is not None and _f(st.state, None) == num
+        if dom == "light":
+            return st.state == STATE_ON and num is not None and abs(round((st.attributes.get("brightness") or 0) / 2.55) - num) <= 2
+        if dom == "fan":
+            return num is not None and _f(st.attributes.get("percentage"), None) == num
+        if dom == "climate":
+            return num is not None and _f(st.attributes.get("temperature"), None) == num
+        return True
 
     def status(self, saved: dict[str, Any] | None, on: bool) -> tuple[str, str]:
         """(status text, tone) for the card."""
         if saved:
+            if isinstance(saved.get("rt"), (int, float)):
+                at = dt_util.as_local(dt_util.utc_from_timestamp(saved["rt"])).strftime("%H:%M")
+                return f"Sættes tilbage kl. {at} (billigste time)", "wait"
             if saved.get("rs"):
                 return "Sættes tilbage, når den svarer igen", "wait"
             if saved.get("paused"):
