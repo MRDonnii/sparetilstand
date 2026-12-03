@@ -458,6 +458,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     from .services_b22 import async_register_b22  # noqa: PLC0415 - 0.1.0b22: machines + "Når ingen er hjemme"
 
     async_register_b22(hass, _engines)
+    from .services_b26 import async_register_b26  # noqa: PLC0415 - 0.1.0b26: health, Prøv i morgen, Kopiér opsætning
+
+    async_register_b26(hass, _engines)
 
     # 0.1.0b24: suggestions (new devices, level limits)
     from .suggest import register_services  # noqa: PLC0415

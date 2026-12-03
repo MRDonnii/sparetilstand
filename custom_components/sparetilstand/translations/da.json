@@ -719,6 +719,9 @@
       },
       "maanedsrapport": {
         "name": "Sparet denne måned"
+      },
+      "sundhed": {
+        "name": "Sundhedstjek"
       }
     },
     "binary_sensor": {
@@ -1340,6 +1343,52 @@
     "brug_graenseforslag": {
       "name": "Brug de foreslåede grænser",
       "description": "Sætter niveauernes prisgrænser til forslaget ud fra de sidste måneders priser."
+    },
+    "sundhedstjek": {
+      "name": "Sundhedstjek nu",
+      "description": "Tjekker at alle enheder, målere, prissensoren og telefonerne, som Sparetilstand bruger, findes, svarer og viser fornuftige tal. Ændrer intet."
+    },
+    "proev_i_morgen": {
+      "name": "Prøv i morgen",
+      "description": "Viser hvad morgendagens plan vil gøre – niveau, hvad hver del slukker og hvornår, og hvad der sættes tilbage – uden at røre noget.",
+      "fields": {
+        "dato": {
+          "name": "Dato",
+          "description": "I dag eller i morgen (standard i morgen)."
+        }
+      }
+    },
+    "eksporter_opsaetning": {
+      "name": "Eksportér opsætning",
+      "description": "Indstillinger, niveauer, grænser, rækker, kategorier, egne dele, lysprofiler, advarsler og Rør aldrig disse som én tekst (også en sikkerhedskopi). Telefoner står for sig og indlæses aldrig blindt.",
+      "fields": {
+        "fra_backup": {
+          "name": "Fra kopien",
+          "description": "Opsætningen som den var før sidste indlæsning."
+        }
+      }
+    },
+    "importer_opsaetning": {
+      "name": "Indlæs opsætning",
+      "description": "Tjekker en eksporteret opsætning (ændrer intet) eller indlæser den. Enheder, som denne Home Assistant ikke har, skal vælges eller springes over først. Kun mens Sparetilstand er slået fra.",
+      "fields": {
+        "opsaetning": {
+          "name": "Opsætning",
+          "description": "Den eksporterede opsætning (tekst eller objekt)."
+        },
+        "kort": {
+          "name": "Valg",
+          "description": "{enhed eller rum i filen: enhed eller rum her, eller tom for at springe over}."
+        },
+        "anvend": {
+          "name": "Indlæs",
+          "description": "Indlæs opsætningen (fra: kun tjek)."
+        },
+        "med_telefoner": {
+          "name": "Med telefoner",
+          "description": "Tag også telefonerne fra filen, som findes på denne Home Assistant."
+        }
+      }
     }
   },
   "selector": {

@@ -719,6 +719,9 @@
       },
       "maanedsrapport": {
         "name": "Saved this month"
+      },
+      "sundhed": {
+        "name": "Health check"
       }
     },
     "binary_sensor": {
@@ -1340,6 +1343,52 @@
     "brug_graenseforslag": {
       "name": "Use the suggested limits",
       "description": "Sets the price limits of the levels to the suggestion from the last months' prices."
+    },
+    "sundhedstjek": {
+      "name": "Health check now",
+      "description": "Checks that every device, meter, the price sensor and the phones Sparetilstand uses exist, answer and show sensible values. Changes nothing."
+    },
+    "proev_i_morgen": {
+      "name": "Try tomorrow",
+      "description": "Works out what tomorrow's plan would do – level, what each part switches and when, and what is put back – without touching anything.",
+      "fields": {
+        "dato": {
+          "name": "Date",
+          "description": "Today or tomorrow (default tomorrow)."
+        }
+      }
+    },
+    "eksporter_opsaetning": {
+      "name": "Export setup",
+      "description": "The settings, levels, limits, rows, categories, own parts, light profiles, warnings and the never-touch list as one text (also a backup). Phones are listed apart and never imported blindly.",
+      "fields": {
+        "fra_backup": {
+          "name": "From the backup",
+          "description": "The setup as it was before the last import."
+        }
+      }
+    },
+    "importer_opsaetning": {
+      "name": "Import setup",
+      "description": "Checks an exported setup (changes nothing) or applies it. Devices this Home Assistant does not have must be mapped or skipped first. Only while Sparetilstand is off.",
+      "fields": {
+        "opsaetning": {
+          "name": "Setup",
+          "description": "The exported setup (text or object)."
+        },
+        "kort": {
+          "name": "Mapping",
+          "description": "{entity or room in the file: entity or room here, or empty to skip}."
+        },
+        "anvend": {
+          "name": "Apply",
+          "description": "Apply the import (off: only check)."
+        },
+        "med_telefoner": {
+          "name": "With phones",
+          "description": "Also take the phones from the file that exist on this Home Assistant."
+        }
+      }
     }
   },
   "selector": {
