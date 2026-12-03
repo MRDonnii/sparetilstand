@@ -282,6 +282,9 @@ SIGNAL_UPDATE = f"{DOMAIN}_update"
 CONF_LIGHT_ENERGY = "light_energy"  # energy (kWh) or power (W) sensor for all lights, e.g. "Lys Total"
 CONF_SOURCES = "energy_sources"  # {row id: entity id} overrides
 CONF_SAME_WEEKDAY = "same_weekday"
+CONF_HEAT_REPLACED = "heat_replaced"  # 0.1.0b18: subtract the other heat source for heat pumps (default off)
+CONF_MAIN_METER = "main_meter"  # 0.1.0b18: the house meter, for a cross-check only (else the Energy dashboard's grid)
+CONF_SAVINGS_KINDS = "savings_kinds"  # 0.1.0b18: {row id: spar|indhent|udskudt} overrides
 BASELINE_DAYS = 14
 
 # ---------------------------------------------------------------- 0.1.0b3: ventilation lowest level + safety

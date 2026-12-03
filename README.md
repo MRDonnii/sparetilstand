@@ -467,10 +467,24 @@ af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvo
   beskeden dagen før ("forventet besparelse ca. X kr").
 - **Sparet:** det sædvanlige forbrug i den tid, delen faktisk var slukket, minus det måleren faktisk målte (aldrig under
   0), × den rigtige pris pr. kvarter/time. Lægges sammen pr. dag og i alt pr. del og gemmes.
-- Varmepumper: prisen for den varme, den anden kilde nu leverer, trækkes fra (`kWh × (elpris − COP × varmepris)`).
-- Lys: ud fra en måler for alt lys (fx "Lys Total") – et skøn.
-- `sensor.sparetilstand_sparet_i_dag`/`_i_alt` er nu summen af delene (før: effekt × pris). Pr. del findes
-  `sensor.sparetilstand_sparet_<del>_kr`/`_kwh` til HA's statistik-grafer.
+- **Fra 0.1.0b18 – det reelt sparede i forhold til hverdagen, ingen gæt:**
+  - **Varmepumper** tæller fuldt (det sparede strøm × prisen) – varmen er komfort, der ikke erstattes. Skal en anden
+    varmekilde trækkes fra, slås "Varmen fra varmepumperne erstattes af en anden varmekilde" til under Besparelse.
+  - **Maskiner, der bare venter** (opvask, vask, tørretumbler – fundet på navnet): kun prisforskellen tæller. Når
+    maskinen har kørt senere (målt over det sædvanlige, inden for 14 timer), regnes de flyttede kWh × (prisen i perioden
+    − prisen da den kørte). Kører den ikke, tælles intet. Deres sædvanlige forbrug er et trimmet gennemsnit (de kører
+    ikke hver dag, så midterværdien ville være 0).
+  - **Ting der indhenter bagefter** (køleskab, fryser, dele med "højst slukket", ventilationen): det de bruger ekstra
+    efter perioden (indtil de er tilbage ved det sædvanlige, højst 8 timer) × prisen da, trækkes fra.
+  - **Dage hvor huset var tomt** (den valgte "alle er væk"-sensor) tæller ikke med i det sædvanlige forbrug.
+  - **Enheder uden måler** gættes ikke med; de står som "Ikke talt med (ingen måler)".
+  - **Hovedmåler som kontrol:** hele husets forbrug (valgt måler, ellers elmåleren fra Energi-oversigten), mens der
+    spares, mod det sædvanlige i de samme timer – vises ved siden af summen af delene, erstatter den ikke.
+  - Arten kan rettes pr. række med `data["spartype"]`/option `savings_kinds` (`spar`, `indhent`, `udskudt`).
+- Lys: ud fra en måler for alt lys (fx "Lys Total"); er det Powercalc, står der, at det er regnet ud fra lampernes styrke.
+- `sensor.sparetilstand_sparet_i_dag`/`_i_alt` er summen af delene. Attributten `besparelse` på `sensor.sparetilstand_dele`
+  har `linjer` (korte tekster til kortet), `forklaring`, `ikke_maalt`, `trukket_fra_kr`, `flyttet_kr`, `hovedmaaler`.
+  Pr. del findes `sensor.sparetilstand_sparet_<del>_kr`/`_kwh` til HA's statistik-grafer.
 
 ## Ekstra (alle slået fra som standard, undtagen dagsrapporten)
 - **Dagsrapport:** når dagens sidste spare-periode slutter: "Sparetilstand sparede ca. 23 kr i dag – mest på

@@ -120,7 +120,37 @@ def entity_of(hass: HomeAssistant, engine: Engine, platform: str, key: str) -> s
     return er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{engine.entry.entry_id}_{key}")
 
 
-def build_card(hass: HomeAssistant, engine: Engine, with_price: bool = True) -> dict[str, Any]:
+FRONT_PRICE = "custom:th-electricity-price-card"
+# 0.1.0b18: keys of the house's own price chart (the front page) that the page's chart takes over, so both look and
+# work the same (levels/colours, the car's charging plan, the next cheap period, the style switch).
+FRONT_KEYS = ("switch_entity", "style_entity", "style", "classic", "levels", "charge", "planned", "next_cheap", "days",
+              "advice", "power_save")
+
+
+def find_front_price(cfgs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The house's own price chart (Smart Home Cards) on another dashboard: the one with the most settings."""
+    found: list[dict[str, Any]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == FRONT_PRICE:
+                found.append(node)
+            for k, v in node.items():
+                if k != "price_card":
+                    walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    for cfg in cfgs:
+        walk(cfg)
+    if not found:
+        return None
+    return max(found, key=lambda c: (bool(c.get("charge")), len(c)))
+
+
+def build_card(hass: HomeAssistant, engine: Engine, with_price: bool = True,
+               front: dict[str, Any] | None = None) -> dict[str, Any]:
     card: dict[str, Any] = {"type": CARD}
     for ck, (platform, key) in CARD_KEYS.items():
         eid = entity_of(hass, engine, platform, key)
@@ -139,13 +169,21 @@ def build_card(hass: HomeAssistant, engine: Engine, with_price: bool = True) -> 
         card["prices"] = prices
     if with_price and o.get(CONF_PRICE_ENTITY):
         pc: dict[str, Any] = {"type": PRICE_CARD, "fill_height": False,
-                              "current": o[CONF_PRICE_ENTITY], "next_cheap": False, "charge_panel": False}
+                              "current": o[CONF_PRICE_ENTITY], "next_cheap": True, "charge_panel": False,
+                              "days": False}
         if o.get(CONF_TOMORROW_ENTITY):
             pc["tomorrow"] = o[CONF_TOMORROW_ENTITY]
-        if card.get("plan"):
-            pc["planned"] = [{"entity": card["plan"], "name": "Sparetilstand", "icon": "leaf"}]
-        if card.get("price_limit"):
-            pc["levels"] = {"extreme": card["price_limit"]}
+        if front:
+            # 0.1.0b18: the same chart as on the front page (levels, colours, the car's plan, next cheap period).
+            pc.update({k: copy.deepcopy(front[k]) for k in FRONT_KEYS if k in front})
+            pc["charge_panel"] = False
+        else:
+            if card.get("plan"):
+                pc["planned"] = [{"entity": card["plan"], "name": "Sparetilstand", "icon": "leaf"}]
+            if card.get("price_limit"):
+                pc["levels"] = {"extreme": card["price_limit"]}
+        if card.get("plan") and card["plan"] != "sensor.sparetilstand_plan":
+            pc["power_save"] = card["plan"]  # the chart finds the plan sensor by this id
         card["price_card"] = pc
     return card
 
@@ -166,6 +204,8 @@ def merge_card(old: dict[str, Any], gen: dict[str, Any]) -> dict[str, Any]:
         pc = {**opc, **gpc}
         if isinstance(opc.get("levels"), dict) and isinstance(gpc.get("levels"), dict):
             pc["levels"] = {**opc["levels"], **gpc["levels"]}
+        if gpc.get("planned") is True and isinstance(opc.get("planned"), list):
+            pc["planned"] = True  # 0.1.0b18: the chart shows the car's plan and Sparetilstand by itself
         new["price_card"] = pc
     return new
 
@@ -326,8 +366,14 @@ async def async_sync_page(
     o = engine.options
     chosen = mode or o.get(CONF_PAGE_MODE)
     rec: dict[str, Any] = dict(engine.data.get("page") or {})
-    gen = build_card(hass, engine)
     data = _lovelace(hass)
+    front = None
+    try:
+        front = find_front_price([await _load(d) for d in data.dashboards.values()
+                                  if getattr(d, "mode", None) == "storage"])
+    except Exception:  # noqa: BLE001 - only to make the chart look like the front page
+        _LOGGER.debug("Sparetilstand: could not read the dashboards for the price chart", exc_info=True)
+    gen = build_card(hass, engine, front=front)
 
     if chosen is None:
         # No choice made yet: a new install gets its own page; an older one only when no page shows the card yet
