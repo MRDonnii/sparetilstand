@@ -915,6 +915,10 @@ class PlugsPart(Part):
                 await self._off(a["off"])
                 saved = dict(saved, off=[e for e in saved.get("off", []) if e in sel] + a["off"],
                              wait=[x for x in saved.get("wait", []) if x.rstrip("*") in sel] + a["wait"])
+                if a["wait"]:
+                    # 0.1.0b15: a plug that just joined (e.g. switched on by hand to start a PC) gets its second
+                    # check a minute later like at the start, not in this same run with an old timestamp.
+                    saved["wait_t"] = time.time()
         waiting = [x.rstrip("*") for x in saved.get("wait", [])]
         # "Two checks in a row" means checks at least a minute apart.
         if not waiting or time.time() - float(saved.get("wait_t") or 0) < 60:
