@@ -117,7 +117,7 @@ async def test_sluk_nu_then_not_today(hass, calls, monkeypatch):  # noqa: F811
     eng.data["saved"]["stik"]["wait_t"] -= 120
     await run(hass, eng)
     assert len(offs(calls)) == n_off and len(calls["notify.mobile_app_example"]) == 1
-    assert eng.data["adv_run"][CONSOLE] == {"skip": dt_util.now().date().isoformat()}
+    assert eng.data["adv_run"][CONSOLE].get("skip") == dt_util.now().date().isoformat()
     # The skip outlives the end of the period (a later period the same day).
     await eng.set_on(False)
     await run(hass, eng)

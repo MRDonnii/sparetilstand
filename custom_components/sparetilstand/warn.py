@@ -9,8 +9,10 @@ For a row set to sluk_bekraeft on the active level:
                                on while in use and switched off when it goes to standby – or at once on "Sluk nu"
                                (never a printer that is printing).
   * "Lad den køre i dag"    -> left alone until the quiet hours end the next morning (also in a later period).
-  * switched on by hand after we switched it off -> not switched off again in standby; if it is used again, the
-                               question comes again.
+  * switched on again after it was off (0.1.0b18) -> the question comes again at once, as at the start of the
+                               period (once per switch-on), and it is never switched off without an answer. "Sluk
+                               når den er færdig" then switches it off when it is idle after use (or 15 min idle).
+                               After "Lad den køre i dag" it asks again only when it was switched off and on again.
 Held devices are simply left out of their group's selection (the b10 selection logic), so a device that is held after
 it was switched off is put back on, and one whose hold ends is switched off like a newly chosen device.
 
@@ -58,6 +60,7 @@ ADV_PREFIX = "SPAREADV_"
 ADV_VERBS = ("SLUKNU", "FAERDIG", "IKKEIDAG")
 ADV_KEYS = ("hoejttaler", "reserve", "tekst", "lydstyrke", "notify")
 QUIET_DEFAULT = {"fra": 21, "til": 7}
+MANUAL_IDLE_S = 900  # 0.1.0b18: switched on again + "Sluk når den er færdig" but never used: off after 15 min idle
 GROUP_OF = {"stik": PART_PLUGS, "pynt": PART_DECOR, "skaerm": PART_SCREEN, "varme": PART_HEAT}
 OFF_STATES = ("off", "unavailable", "unknown", "standby", None)
 TTS_DIR = ("www", "tale")
@@ -160,6 +163,10 @@ class WarnMixin:
             return [u[HP_CLIMATE] for u in o.get(CONF_HEAT_PUMPS) or []]
         return []
 
+    def _adv_off(self, entity: str) -> bool:
+        st = self.hass.states.get(entity)
+        return st is not None and st.state == "off"
+
     def _adv_on(self, entity: str) -> bool:
         st = self.hass.states.get(entity)
         return st is not None and st.state not in OFF_STATES
@@ -225,9 +232,6 @@ class WarnMixin:
                 if sel is not None and t["entity"] not in sel:
                     continue
             active.append(rid)
-            if t["entity"] in self.overridden() and not (self.data["adv_run"].get(rid) or {}).get("now"):
-                held.setdefault(t["part"], set()).add(t["entity"])  # 0.1.0b15: switched on by hand – no question
-                continue
             verdict = await self._adv_decide(rid, t)
             if verdict == "hold":
                 held.setdefault(t["part"], set()).add(t["entity"])
@@ -262,8 +266,20 @@ class WarnMixin:
         out = "go"
         if st.get("skip"):
             if self._skip_valid(st["skip"]):
-                return "hold"
-            st = {}
+                # 0.1.0b18: "Lad den køre" lasts until it is switched off and on again; then it asks again.
+                if self._adv_off(e):
+                    if st.get("seen") and not st.get("off"):
+                        run[rid] = {**st, "off": True}
+                    return "hold"
+                if not on:
+                    return "hold"
+                if not st.get("off") or self.dry_run:
+                    if not st.get("seen"):
+                        run[rid] = {**st, "seen": True}
+                    return "hold"
+                st = {"cut": now}
+            else:
+                st = {}
         if st.get("now"):
             if t["printer"] and use:
                 out = "hold"  # a printer that prints is never switched off
@@ -272,18 +288,26 @@ class WarnMixin:
             else:
                 st, out = {"cut": now, "forced": True}, "force"
         elif st.get("cut") and on and not self.dry_run:
-            st = {"manual": now}  # switched on by hand after we switched it off
-            self.log(f"Tændt i hånden: {t['navn']} slukkes ikke igen i hvile")
+            # 0.1.0b18: switched on (by hand) after it was off – ask again just like at the start of the period, once
+            # for this switch-on, and never switch it off without an answer.
+            st, out = {"manual": now, "asked": now}, "hold"
+            self.log(f"Tændt igen: {t['navn']} – spørger, før den slukkes")
+            await self._adv_ask(rid, t, watt)
         elif st.get("cut"):
             out = "force" if st.get("forced") else "go"
-        if out == "go" and not st.get("cut"):
+        elif st.get("manual"):
             if not on:
-                st = {"cut": now}  # off (by us, by hand or from the start): a later switch-on by hand is respected
-            elif st.get("manual") and not use:
+                st = {"cut": now}  # off again: the next switch-on asks again
+            elif st.get("ok") and not use and (st.get("used") or now - float(st.get("ok_t") or now) >= MANUAL_IDLE_S):
+                out = "go"  # "Sluk når den er færdig": it has been used and is idle now (or never used)
+            else:
+                if st.get("ok") and use:
+                    st["used"] = now
                 out = "hold"
+        if out == "go" and not st.get("cut") and not st.get("manual"):
+            if not on:
+                st = {"cut": now}  # off (by us, by hand or from the start): a later switch-on asks again
             elif use:
-                if st.get("manual"):
-                    st = {}
                 if not st.get("asked"):
                     st = {"asked": now}
                     await self._adv_ask(rid, t, watt)
@@ -327,6 +351,7 @@ class WarnMixin:
             st = {"skip": dt_util.now().date().isoformat()}
         elif verb == "FAERDIG":
             st["ok"] = True
+            st["ok_t"] = time.time()
         else:
             return
         run[rid] = st
