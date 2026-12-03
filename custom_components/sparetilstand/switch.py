@@ -15,12 +15,15 @@ ICONS = {
     "main": "mdi:leaf", "auto": "mdi:calendar-clock", "varsel": "mdi:bell-ring-outline", "provekorsel": "mdi:test-tube",
     "lysprofiler": "mdi:lightbulb-group-outline", "dagsrapport": "mdi:message-text-clock-outline",
     "tomt_hus_fuld": "mdi:home-export-outline", "maskineforslag": "mdi:dishwasher", "forvarmning": "mdi:radiator",
+    "tjek": "mdi:check-decagram-outline", "slutrapport": "mdi:clipboard-check-outline",
 }
 KEYS = {
     "main": "on", "auto": "auto", "varsel": "varsel", "provekorsel": "dry_run",
     # 0.1.0b3 – all new functions start off (except the day report, which only sends a message).
     "lysprofiler": "profiles_on", "dagsrapport": "report", "tomt_hus_fuld": "away_full",
     "maskineforslag": "machines_on", "forvarmning": "preheat_on",
+    # 0.1.0b20 – safety, both on: read back after every action, message when something did not come back
+    "tjek": "check_on", "slutrapport": "end_report",
 }
 
 

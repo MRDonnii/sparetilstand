@@ -1,0 +1,475 @@
+"""0.1.0b20 – safety: "Tjek efter hver handling" (forslag 1) and "Rapport ved periodens slut" (forslag 2).
+
+Tjek efter hver handling
+  After Sparetilstand switches or sets something (a plug, an own device, a heat pump, the ventilation, a screen, the
+  exhaust, decorations) the device's state is read back a few seconds later. When it does not match, the same call is
+  sent again, at most three times with a longer pause each time (10 s, 30 s, 60 s), and then one message lists what did
+  not follow. The same principle as the light guard (lightguard.py): a person who changes the device in between wins
+  (a change by a person/automation, or any change away from the wanted state after it was reached once, stops the
+  retries); a device that is unavailable is not retried (a heat pump whose supply was cut is unavailable on purpose,
+  so an "off" counts as done); a device that failed three times rests for an hour (one check, no retries, no new
+  message). A newer call for the same device replaces the old check, and a check only lives as long as the period it
+  was made in (a switch-off check stops when the period ends, a put-back check when a new period starts).
+
+Rapport ved periodens slut
+  When a period ends, every device that was put back is checked against what it should be, once everything is back
+  (or after 30 minutes at the latest). All OK: only the log and the card. Something wrong: one phone message with the
+  list and a "Prøv igen" button (and the card shows it with the same button).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.core import Event, callback
+from homeassistant.util import dt as dt_util
+
+from .const import CONF_NOTIFY, NOTIFY_ICON
+
+if TYPE_CHECKING:
+    from .engine import Engine
+
+_LOGGER = logging.getLogger(__name__)
+
+CHECK_FIRST_S = 5.0  # the first read-back ("efter et par sekunder")
+CHECK_RETRY_S = (10.0, 30.0, 60.0)  # the wait after retry 1, 2 and 3 (longer each time)
+FAILED_REST_S = 3600.0  # a device that failed three times is not retried (or messaged again) for an hour
+PUSH_BATCH_S = 60.0  # failures within this time go in one message
+REPORT_MIN_S = 30.0  # the end report waits at least this long after the period ended
+REPORT_MAX_S = 1800.0  # ... and at most this long for parts that are still being put back
+BAD_STATES = ("unavailable", "unknown")
+ACTION_RETRY = "SPARETJEK_IGEN"
+NOTE_ID = "sparetilstand_tjek"
+
+ON_OFF_DOMAINS = ("switch", "light", "fan", "input_boolean", "automation")
+NUMBER_DOMAINS = ("number", "input_number")
+SELECT_DOMAINS = ("select", "input_select")
+
+
+def _f(v: Any) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _ids(data: dict[str, Any]) -> list[str]:
+    ids = data.get("entity_id")
+    if isinstance(ids, str):
+        return [e.strip() for e in ids.split(",") if e.strip()]
+    return [str(e) for e in ids or []]
+
+
+def expectation(domain: str, service: str, data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """What each entity of a call should show afterwards: {entity: {"s": state} | {"a": attr, "v": value, "tol": x}}.
+    "off" marks an effect where an unavailable device counts as done (e.g. a heat pump whose supply is cut next).
+    Calls that are not a plain switch/set (notifications, scenes, dimming with transitions) give {}."""
+    out: dict[str, dict[str, Any]] = {}
+    for e in _ids(data):
+        ed = e.split(".", 1)[0]
+        want: dict[str, Any] | None = None
+        if service in ("turn_on", "turn_off") and domain in ("homeassistant", *ON_OFF_DOMAINS) and ed in ON_OFF_DOMAINS:
+            on = service == "turn_on"
+            want = {"s": "on" if on else "off", "off": not on}
+            if on and ed == "light":
+                if isinstance(data.get("brightness"), (int, float)):
+                    want.update(a="brightness", v=float(data["brightness"]), tol=3.0)
+                elif isinstance(data.get("brightness_pct"), (int, float)):
+                    want.update(a="brightness", v=float(data["brightness_pct"]) * 2.55, tol=6.0)
+        elif service == "select_option" and domain in SELECT_DOMAINS and ed == domain:
+            want = {"s": str(data.get("option"))}
+        elif service == "set_value" and domain in NUMBER_DOMAINS and ed == domain and _f(data.get("value")) is not None:
+            want = {"n": _f(data.get("value"))}
+        elif domain == "climate" and ed == "climate" and service == "set_hvac_mode" and data.get("hvac_mode"):
+            want = {"s": str(data["hvac_mode"]), "off": data["hvac_mode"] == "off"}
+        elif domain == "climate" and ed == "climate" and service == "set_temperature" and _f(data.get("temperature")) is not None:
+            want = {"a": "temperature", "v": _f(data.get("temperature")), "tol": 0.5}
+        elif domain == "fan" and ed == "fan" and service == "set_percentage" and _f(data.get("percentage")) is not None:
+            want = {"a": "percentage", "v": _f(data.get("percentage")), "tol": 5.0}
+        if want is not None:
+            out[e] = want
+    return out
+
+
+def matches(state: Any, want: dict[str, Any]) -> bool:
+    if state is None or state.state in BAD_STATES:
+        return False
+    if "s" in want and state.state != want["s"]:
+        return False
+    if "n" in want:
+        got = _f(state.state)
+        step = _f(state.attributes.get("step")) or 0.0
+        if got is None or abs(got - want["n"]) > max(step / 2, 0.01):
+            return False
+    if "a" in want:
+        got = _f(state.attributes.get(want["a"]))
+        if got is None or abs(got - float(want["v"])) > float(want.get("tol", 0.01)):
+            return False
+    return True
+
+
+def want_text(want: dict[str, Any]) -> str:
+    """The wanted state in plain Danish."""
+    if want.get("s") == "off":
+        return "slukket"
+    if want.get("s") == "on" and "a" not in want:
+        return "tændt"
+    if "n" in want:
+        return f"sat til {want['n']:g}".replace(".", ",")
+    if want.get("a") == "temperature":
+        return f"sat til {float(want['v']):g} °C".replace(".", ",")
+    if want.get("a") == "brightness":
+        return f"tændt på {round(float(want['v']) / 2.55)} %"
+    if want.get("a") == "percentage":
+        return f"sat til {float(want['v']):g} %"
+    if "s" in want:
+        return f"sat til «{want['s']}»"
+    return "sat"
+
+
+@dataclass
+class Check:
+    entity: str
+    domain: str
+    service: str
+    data: dict[str, Any]
+    want: dict[str, Any]
+    on: bool  # Sparetilstand was on when the call was made (a switch-off), else a put-back
+    session: Any
+    back: bool = False  # part of putting things back at the end of a period (for the end report)
+    tries: int = 0
+    seen_ok: bool = False
+    t0: float = field(default_factory=time.time)
+
+
+class Verifier:
+    """One per engine."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self.hass = engine.hass
+        self.checks: dict[str, Check] = {}
+        self.failed: dict[str, dict[str, Any]] = {}  # entity -> {"t", "navn", "tekst"} (still not right)
+        self.rest: dict[str, float] = {}  # entity -> when it failed three times
+        self.left: dict[str, float] = {}  # entity -> when a person changed it during a check
+        self.ok_at: dict[str, float] = {}  # entity -> when a check last saw it right
+        self.wait = asyncio.sleep
+        self._push_due: Any = None
+        self._push_list: list[str] = []
+
+    # ------------------------------------------------------------------ settings
+    @property
+    def on(self) -> bool:
+        return bool(self.engine.data.get("check_on", True))
+
+    def name(self, entity: str) -> str:
+        st = self.hass.states.get(entity)
+        return str(st.attributes.get("friendly_name") or entity) if st else entity
+
+    # ------------------------------------------------------------------ starting checks
+    def started(self, domain: str, service: str, data: dict[str, Any], back: bool) -> None:
+        """Called by engine.call after a real call went through."""
+        eng = self.engine
+        wants = expectation(domain, service, data)
+        if not wants:
+            return
+        d = eng.data
+        rep = d.get("slut")
+        if back and isinstance(rep, dict) and rep.get("status") == "venter":
+            for e, w in wants.items():
+                rep.setdefault("want", {})[e] = {"d": domain, "s": service, "data": {**data, "entity_id": e}, "w": w}
+        if not self.on:
+            return
+        for e, w in wants.items():
+            chk = Check(e, domain, service, {**data, "entity_id": e}, w, bool(d.get("on")), d.get("session"), back)
+            self.checks[e] = chk
+            eng.task(self._run(chk), "sparetilstand_check")
+
+    def current(self, chk: Check) -> bool:
+        eng = self.engine
+        if eng._stopping or eng.simulating or self.checks.get(chk.entity) is not chk:  # noqa: SLF001
+            return False
+        if chk.entity in eng.never_touch():
+            return False
+        d = eng.data
+        # A switch-off check ends with the period; a put-back check ends when a new period starts.
+        return bool(d.get("on")) == chk.on and (not chk.on or d.get("session") == chk.session)
+
+    async def _run(self, chk: Check) -> None:
+        e = chk.entity
+        resting = time.time() - self.rest.get(e, 0.0) < FAILED_REST_S
+        waits = [CHECK_FIRST_S, *CHECK_RETRY_S]
+        try:
+            for i, delay in enumerate(waits):
+                await self.wait(delay)
+                if not self.current(chk):
+                    return
+                st = self.hass.states.get(e)
+                if matches(st, chk.want):
+                    await self._ok(chk)
+                    return
+                if st is None or st.state in BAD_STATES:
+                    if chk.want.get("off"):
+                        await self._ok(chk)  # an unavailable device is not drawing power
+                        return
+                    continue  # not retried while it does not answer; looked at again later
+                if resting or i == len(waits) - 1:
+                    break
+                chk.tries += 1
+                eng = self.engine
+                eng.log(f"Tjek: {self.name(e)} blev ikke {want_text(chk.want)} – prøver igen ({chk.tries}/3)")
+                await eng.call(chk.domain, chk.service, chk.data, check=False)
+            if self.current(chk):
+                await self._fail(chk, resting)
+        finally:
+            if self.checks.get(e) is chk:
+                self.checks.pop(e, None)
+
+    async def _ok(self, chk: Check) -> None:
+        e = chk.entity
+        self.ok_at[e] = time.time()
+        self.rest.pop(e, None)
+        if self.failed.pop(e, None) is not None:
+            self.engine.log(f"Tjek: {self.name(e)} er i orden igen")
+            await self._note()
+            self.engine.notify_entities()
+
+    async def _fail(self, chk: Check, resting: bool) -> None:
+        e = chk.entity
+        now = time.time()
+        st = self.hass.states.get(e)
+        tekst = (f"skulle være {want_text(chk.want)}, men " +
+                 ("svarer ikke" if st is None or st.state in BAD_STATES else f"er {self._now_text(st, chk.want)}"))
+        new = e not in self.failed
+        self.failed[e] = {"t": now, "navn": self.name(e), "tekst": tekst, "entity": e,
+                          "d": chk.domain, "s": chk.service, "data": chk.data, "w": chk.want}
+        if not resting:
+            self.rest[e] = now
+            self.engine.log(f"Tjek: {self.name(e)} {tekst} efter tre forsøg")
+            _LOGGER.warning("Sparetilstand: %s did not follow %s.%s after three tries", e, chk.domain, chk.service)
+        await self._note()
+        self.engine.notify_entities()
+        rep = self.engine.data.get("slut")
+        in_report = chk.back and isinstance(rep, dict) and rep.get("status") == "venter"
+        if new and not resting and not in_report:
+            self._queue_push(e)
+
+    @staticmethod
+    def _now_text(st: Any, want: dict[str, Any]) -> str:
+        if st.state == "on" and want.get("s") in ("on", "off") and "a" not in want:
+            return "tændt"
+        if st.state == "off":
+            return "slukket"
+        if want.get("a"):
+            v = _f(st.attributes.get(want["a"]))
+            if v is not None:
+                return want_text({"a": want["a"], "v": v}).replace("sat til ", "").replace("tændt på ", "")
+        return f"«{st.state}»"
+
+    # ------------------------------------------------------------------ a person changed it
+    @callback
+    def on_state(self, event: Event) -> None:
+        e = event.data.get("entity_id")
+        if e not in self.checks and e not in self.failed:
+            return
+        new = event.data.get("new_state")
+        chk = self.checks.get(e)
+        want = chk.want if chk else self.failed[e]["w"]
+        if matches(new, want):
+            if chk:
+                chk.seen_ok = True
+            elif e in self.failed:
+                self.engine.task(self._ok(Check(e, "", "", {}, want, False, None)), "sparetilstand_check_ok")
+            return
+        if chk is None or new is None or new.state in BAD_STATES:
+            return
+        ctx = event.context
+        own = self.engine._own_ctx  # noqa: SLF001
+        if ctx.id in own or (ctx.parent_id and ctx.parent_id in own):
+            return
+        if ctx.user_id or ctx.parent_id or chk.seen_ok:
+            # A person (or an automation) changed it, or it changed away again after it was right: they win.
+            self.checks.pop(e, None)
+            self.left[e] = time.time()
+            self.engine.log(f"Tjek: {self.name(e)} blev ændret udefra – prøver ikke igen")
+
+    # ------------------------------------------------------------------ messages
+    async def _note(self) -> None:
+        eng = self.engine
+        if not self.failed:
+            await eng.call("persistent_notification", "dismiss", {"notification_id": NOTE_ID}, check=False)
+            return
+        lines = [f"- {v['navn']} {v['tekst']}" for v in self.failed.values()]
+        await eng.call("persistent_notification", "create", {
+            "notification_id": NOTE_ID,
+            "title": "Sparetilstand: noget fulgte ikke med",
+            "message": "Sparetilstand prøvede tre gange, men disse gjorde ikke, som de skulle:\n" + "\n".join(lines)
+                       + "\n\nTjek dem selv – eller tryk «Prøv igen» i Sparetilstand-kortet.",
+        }, check=False)
+
+    def _queue_push(self, entity: str) -> None:
+        if entity not in self._push_list:
+            self._push_list.append(entity)
+        if self._push_due is not None:
+            return
+        from homeassistant.helpers.event import async_call_later  # noqa: PLC0415
+
+        @callback
+        def _go(_now: Any) -> None:
+            self._push_due = None
+            self.engine.task(self._send_push(), "sparetilstand_check_push")
+
+        self._push_due = async_call_later(self.hass, PUSH_BATCH_S, _go)
+
+    def cancel(self) -> None:
+        self.checks.clear()
+        if self._push_due is not None:
+            self._push_due()
+            self._push_due = None
+
+    async def _send_push(self) -> None:
+        items = [self.failed[e] for e in self._push_list if e in self.failed]
+        self._push_list = []
+        if not items:
+            return
+        msg = "Disse gjorde ikke, som Sparetilstand bad om (prøvet tre gange): " + "; ".join(
+            f"{v['navn']} {v['tekst']}" for v in items)
+        await self.push("Sparetilstand: noget fulgte ikke med", msg, "sparetilstand_tjek")
+
+    async def push(self, title: str, msg: str, tag: str) -> bool:
+        eng = self.engine
+        targets = eng.options.get(CONF_NOTIFY) or []
+        data = {"tag": tag, "group": "sparetilstand", "notification_icon": NOTIFY_ICON,
+                "notification_icon_color": "white", "color": "#d84315",
+                "actions": [{"action": ACTION_RETRY, "title": "Prøv igen"}]}
+        sent = False
+        for target in targets:
+            svc = target.split(".", 1)[1] if target.startswith("notify.") else target
+            sent |= await eng.call("notify", svc, {"title": title, "message": msg, "data": data}, check=False)
+        eng.log(f"Besked: {msg}" if sent else f"Besked kunne ikke sendes: {msg}")
+        return sent
+
+    # ------------------------------------------------------------------ the end report (forslag 2)
+    def start_report(self) -> None:
+        """A period ended: collect what is put back from now on."""
+        self.engine.data["slut"] = {"status": "venter", "t0": time.time(), "want": {}}
+
+    def report_waiting(self) -> list[str]:
+        """Parts still being put back (not counting a deliberate wait for the cheapest hour)."""
+        out = []
+        for key, v in (self.engine.data.get("saved") or {}).items():
+            if v.get("_dry") and not self.engine.dry_run:
+                continue
+            if isinstance(v.get("rt"), (int, float)):
+                continue
+            out.append(key)
+        return out
+
+    def cheap_waits(self) -> list[dict[str, Any]]:
+        out = []
+        for key, v in (self.engine.data.get("saved") or {}).items():
+            if isinstance(v.get("rt"), (int, float)):
+                at = dt_util.as_local(dt_util.utc_from_timestamp(v["rt"])).strftime("%H.%M")
+                out.append({"navn": self.engine.row_name(key), "tekst": f"tændes kl. {at} (billigste time)"})
+        return out
+
+    async def check_report(self) -> None:
+        """Every run: finish the end report when everything is back (or after REPORT_MAX_S)."""
+        d = self.engine.data
+        rep = d.get("slut")
+        if not isinstance(rep, dict) or rep.get("status") != "venter":
+            return
+        if d.get("on"):
+            d.pop("slut", None)  # a new period started before the report: it is not needed any more
+            return
+        now = time.time()
+        t0 = float(rep.get("t0") or now)
+        want = rep.get("want") or {}
+        busy = [e for e in want if e in self.checks]
+        waiting = self.report_waiting()
+        if now - t0 < REPORT_MIN_S or ((busy or waiting) and now - t0 < REPORT_MAX_S):
+            return
+        await self.finish_report(rep, waiting)
+
+    async def finish_report(self, rep: dict[str, Any], waiting: list[str]) -> None:
+        eng = self.engine
+        d = eng.data
+        t0 = float(rep.get("t0") or time.time())
+        fejl, ok = [], 0
+        for e, info in (rep.get("want") or {}).items():
+            st = self.hass.states.get(e)
+            if matches(st, info["w"]):
+                ok += 1
+                continue
+            if self.left.get(e, 0) >= t0 or (self.ok_at.get(e, 0) >= t0 and st is not None and st.state not in BAD_STATES):
+                ok += 1  # it was right, and a person changed it afterwards
+                continue
+            if info["w"].get("off") and (st is None or st.state in BAD_STATES):
+                ok += 1
+                continue
+            now_txt = "svarer ikke" if st is None or st.state in BAD_STATES else f"er {self._now_text(st, info['w'])}"
+            fejl.append({"entity": e, "navn": self.name(e), "tekst": f"skulle være {want_text(info['w'])}, men {now_txt}",
+                         "d": info["d"], "s": info["s"], "data": info["data"], "w": info["w"]})
+        for key in waiting:
+            fejl.append({"entity": "", "navn": eng.row_name(key), "tekst": "er ikke sat tilbage endnu (svarer ikke)"})
+        res = {"status": "fejl" if fejl else "ok", "t": time.time(), "t0": t0, "ok": ok, "fejl": fejl,
+               "venter": self.cheap_waits()}
+        d["slut"] = res
+        eng.save()
+        if not fejl:
+            eng.log(f"Slut-tjek: alt er sat tilbage ({ok} enheder i orden)")
+        else:
+            names = "; ".join(f"{x['navn']} {x['tekst']}" for x in fejl)
+            eng.log(f"Slut-tjek: {len(fejl)} ikke i orden – {names}")
+            if d.get("end_report", True):
+                await self.push("Sparetilstand: ikke alt kom tilbage",
+                                f"Perioden er slut, men {len(fejl)} ting er ikke, som de var før: {names}",
+                                "sparetilstand_slut")
+        eng.notify_entities()
+
+    async def retry(self) -> int:
+        """"Prøv igen" (the button on the message or the card): send the put-back calls again and report again."""
+        eng = self.engine
+        d = eng.data
+        items: dict[str, dict[str, Any]] = {}
+        rep = d.get("slut")
+        if isinstance(rep, dict):
+            for x in rep.get("fejl") or []:
+                if x.get("entity") and x.get("d"):
+                    items[x["entity"]] = x
+        for e, x in self.failed.items():
+            items.setdefault(e, x)
+        if not items:
+            return 0
+        self.rest = {k: v for k, v in self.rest.items() if k not in items}
+        self.failed = {k: v for k, v in self.failed.items() if k not in items}
+        await self._note()
+        if not d.get("on"):
+            self.start_report()
+        eng.log(f"Prøver igen: {', '.join(x.get('navn') or e for e, x in items.items())}")
+        for e, x in items.items():
+            await eng.call(x["d"], x["s"], {**x["data"], "entity_id": e}, back=not d.get("on"))
+        eng.notify_entities()
+        return len(items)
+
+    @callback
+    def on_action(self, event: Event) -> None:
+        if str(event.data.get("action") or "") == ACTION_RETRY:
+            self.engine.task(self.retry(), "sparetilstand_check_retry")
+
+    # ------------------------------------------------------------------ for the card
+    def view(self) -> dict[str, Any]:
+        rep = self.engine.data.get("slut")
+        slut = None
+        if isinstance(rep, dict):
+            slut = {"status": rep.get("status"), "ok": rep.get("ok", 0),
+                    "fejl": [{"navn": x.get("navn"), "tekst": x.get("tekst")} for x in rep.get("fejl") or []],
+                    "venter": rep.get("venter") or [],
+                    "tid": dt_util.as_local(dt_util.utc_from_timestamp(float(rep.get("t") or rep.get("t0") or 0)))
+                    .strftime("%d/%m %H.%M") if rep.get("t") or rep.get("t0") else None}
+        return {"til": self.on, "slutrapport": bool(self.engine.data.get("end_report", True)),
+                "fejl": [{"navn": v["navn"], "tekst": v["tekst"]} for v in self.failed.values()],
+                "igang": len(self.checks), "slut": slut}

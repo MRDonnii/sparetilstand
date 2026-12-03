@@ -47,7 +47,7 @@ class SpareSensor(SpareEntity, SensorEntity):
     _unrecorded_attributes = frozenset({
         "dele", "niveau_dele", "lysprofiler", "lysprofil_rum", "forslag", "fejl", "besparelse", "funktioner",
         "perioder", "dyre", "blocks", "log", "niveau_indhold", "aktive_dele", "saetter_tilbage",
-        "niveau_liste", "del_matrix",
+        "niveau_liste", "del_matrix", "tjek",
     })
 
     def __init__(self, engine, key: str) -> None:
@@ -152,7 +152,10 @@ class SpareSensor(SpareEntity, SensorEntity):
                     "lysprofiler": bool(d.get("profiles_on")), "dagsrapport": bool(d.get("report", True)),
                     "tomt_hus_fuld": bool(d.get("away_full")), "maskineforslag": bool(d.get("machines_on")),
                     "forvarmning": bool(d.get("preheat_on")),
+                    "tjek": bool(d.get("check_on", True)), "slutrapport": bool(d.get("end_report", True)),
                 },
+                # 0.1.0b20: what did not follow after the read-back, and the last end report
+                "tjek": e.verify.view(),
             }
         if k == "status":
             return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),

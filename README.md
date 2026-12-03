@@ -221,6 +221,28 @@ tilbage) bevares over genindlæsningen.
   der allerede var slukket, kommer tilbage. De kan ikke tilføjes som enheder og tælles ikke med som stik.
 - Tjenestekald til enheder afbrydes efter 30 sekunder (tæller som fejlet).
 
+### Sikkerhed 2 (0.1.0b20)
+- **Tjek efter hver handling** (`switch.sparetilstand_tjek`, til): når Sparetilstand slukker, tænder eller sætter en
+  værdi (stik, egne enheder, varmepumper, ventilation, skærm, udsugning, pynt), læses enheden tilbage efter 5
+  sekunder. Afviger den, sendes samme kald igen op til 3 gange (pause 10, 30 og 60 sekunder), derefter én samlet
+  besked (telefon + en note i HA). Ændrer en person (eller en automation) enheden imens, stopper forsøgene. En enhed,
+  der ikke svarer, prøves ikke igen; et "sluk" på en enhed, der bliver utilgængelig (fx en varmepumpe uden strøm),
+  tæller som gjort. En enhed, der fejlede, hviler en time (ingen nye forsøg eller beskeder). Lys har deres egen vagt
+  (`lightguard.py`).
+- **Rapport ved periodens slut** (`switch.sparetilstand_slutrapport`, til): når alt er sat tilbage (højst 30 minutter
+  efter), tjekkes hver enhed mod det, den skulle være. Alt i orden: kun log og kort. Fejl: én besked med listen og
+  knappen «Prøv igen» (tjenesten `sparetilstand.proev_igen` gør det samme). Kortet viser det under attributten `tjek`
+  på `sensor.sparetilstand_dele`.
+- **Nødbremse efter nedetid** (`number.sparetilstand_nedetid_timer`, 2 t, 0 = kun ved periodens slut): ved start
+  efter genstart/nedbrud sættes alt tilbage med det samme (uden at vente på billigste time), hvis perioden sluttede
+  imens, eller HA var nede længere end grænsen; resten af en kørende periode springes så over. Ellers tændes egne
+  enheder med «Højst slukket» straks, hvis de har været slukket for længe (nedetiden tæller med). Alle dele gemmer
+  det, der skal sættes tilbage, på disken, før de ændrer noget.
+- **Køleskab/fryser efter temperatur** (egne enheder; kortets (i) eller `sparetilstand.ret_enhed` med `temp_maaler`
+  og `temp_graense`): over grænsen (standard 8 °C, fryser -15 °C ud fra navnet) tændes den straks og holdes tændt,
+  til den er 2 grader under grænsen. Kan måleren ikke læses, tændes den. Er den for varm ved periodens start,
+  slukkes den ikke.
+
 ### Printer med slukket stik (0.1.0b14)
 - Er printerstikket slukket (fx af Sparetilstand selv), regnes printeren ikke som i gang, selv om dens integration
   er utilgængelig – kun en effektmåling over grænsen siger andet. Så holder udsugningen sig ikke kørende hele perioden.

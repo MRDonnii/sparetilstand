@@ -110,6 +110,12 @@ def row_help(engine: Engine, row: dict[str, Any]) -> dict[str, Any]:
         else:
             off = f"Slukkes, når perioden starter. {BACK}"
             info = "Ingen måler – den kan ikke se, om den er i gang."
+        if cp is not None and cp.cfg.get("temp_entity") and cp.temp_guarded():
+            lim = _w(cp.temp_limit())
+            extra = (f" Bliver den varmere end {lim} °C (eller kan måleren ikke læses), tændes den med det samme og "
+                     f"holdes tændt, til den er {_w(2.0)} grader koldere igen.")
+            off += extra
+            info += f" Temperatur: {cp.cfg['temp_entity']}, grænse {lim} °C."
         if cp is not None and cp.max_off_s():
             extra = (f" Den er højst slukket {_min(cp.max_off_s())} ad gangen; så tændes den i {_min(cp.on_s())} "
                      "og slukkes igen.")
@@ -148,7 +154,25 @@ def general_help(engine: Engine) -> list[dict[str, str]]:
                   "tændes den et stykke tid og slukkes igen."},
         {"titel": "Genstart midt i en periode",
          "tekst": "Sparetilstand husker, hvad den har slukket, og fortsætter efter en genstart. Enheder med måler "
-                  "venter lidt efter genstarten, før de regnes som færdige."},
+                  "venter lidt efter genstarten, før de regnes som færdige. Den skriver ned, hvordan alt var, før den "
+                  "slukker noget, så intet bliver glemt ved et strømsvigt."},
+        {"titel": "Efter et strømsvigt",
+         "tekst": f"Var Home Assistant slukket i mere end {_w(engine.number('nedetid_timer'))} timer, eller sluttede "
+                  "perioden imens, sættes alt tilbage med det samme, når den starter igen. Resten af perioden "
+                  "springes over. Køleskabe med «Højst slukket» tændes straks, hvis de har været slukket for længe "
+                  "(også tiden, hvor Home Assistant var slukket, tæller med). Grænsen står under Indstillinger."},
+        {"titel": "Tjek efter hver handling",
+         "tekst": "Når Sparetilstand slukker, tænder eller indstiller noget, ser den efter et par sekunder, om det "
+                  "skete. Er det ikke sket, prøver den igen op til tre gange med længere pause hver gang. Virker det "
+                  "stadig ikke, får I én samlet besked. Ændrer en person selv enheden imens, prøver den ikke igen."},
+        {"titel": "Besked når perioden slutter",
+         "tekst": "Når alt er sat tilbage efter en periode, tjekkes hver enhed. Er alt i orden, kommer der ingen "
+                  "besked (det står i kortet). Er noget ikke kommet tilbage, kommer der en besked med listen og en "
+                  "knap «Prøv igen»."},
+        {"titel": "Køleskab og fryser efter temperatur",
+         "tekst": "Et køleskab eller en fryser kan få en temperaturmåler (tryk på (i) ud for den). Bliver den for "
+                  "varm (standard 8 °C for køleskab og -15 °C for fryser), tændes den med det samme og holdes tændt, "
+                  "til den er kølet ned igen. Kan måleren ikke læses, tændes den også."},
         {"titel": "Rør aldrig disse",
          "tekst": "Enheder under «Rør aldrig disse» (fx computere og servere) bliver aldrig slukket, uanset tabellen."},
         {"titel": "Kategorier",
