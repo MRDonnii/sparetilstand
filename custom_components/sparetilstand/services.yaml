@@ -127,7 +127,7 @@ set_del_niveau:
       required: true
       selector:
         select:
-          options: ["ror_ikke", "sluk", "taend", "vaerdi", "trin_ned", "laveste", "normalt", "svagt", "preset", "slukket", "bevaegelse", "standard"]
+          options: ["ror_ikke", "sluk", "sluk_bekraeft", "taend", "vaerdi", "trin_ned", "laveste", "normalt", "svagt", "preset", "slukket", "bevaegelse", "standard"]
 tilfoej_enhed:
   fields:
     entity_id:
@@ -153,3 +153,55 @@ fjern_enhed:
       example: "custom_ab12cd34"
       selector:
         text:
+set_advarsel:
+  fields:
+    del:
+      example: "stik:switch.playstation"
+      selector:
+        text:
+    hoejttaler:
+      selector:
+        entity:
+          domain: media_player
+    reserve:
+      selector:
+        entity:
+          domain: media_player
+    tekst:
+      selector:
+        text:
+          multiline: true
+    lydstyrke:
+      selector:
+        number:
+          min: 1
+          max: 100
+    notify:
+      example: "notify.mobile_app_phone"
+      selector:
+        text:
+    stille_fra:
+      selector:
+        number:
+          min: 0
+          max: 23
+    stille_til:
+      selector:
+        number:
+          min: 0
+          max: 23
+proev_advarsel:
+  fields:
+    del:
+      required: true
+      example: "stik:switch.playstation"
+      selector:
+        text:
+    kun_vis:
+      selector:
+        boolean:
+opret_side:
+  fields:
+    genskab:
+      selector:
+        boolean:
