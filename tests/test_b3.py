@@ -144,7 +144,14 @@ async def test_room_on_profile_and_dry_run(hass, calls, monkeypatch):  # noqa: F
     await eng.async_run(periodic=True)
     assert eng.profile_rooms() == ["dining"]
     res = await eng.turn_on_room("dining")
-    assert calls["light.turn_on"][-1].data == {"entity_id": ["light.dining_spots"], "brightness_pct": 25, "transition": 1}
+    # b9: straight to the preset (no fade), AL manual control set every time.
+    assert calls["light.turn_on"][-1].data == {"entity_id": ["light.dining_spots"], "brightness_pct": 25, "transition": 0}
+    # A lamp with colour temperature is turned on warm white in the same call.
+    hass.states.async_set("light.dining_spots", "off", {"supported_color_modes": ["color_temp", "xy"]})
+    await eng.turn_on_room("dining")
+    assert calls["light.turn_on"][-1].data == {"entity_id": ["light.dining_spots"], "brightness_pct": 25,
+                                                "color_temp_kelvin": 2400, "transition": 0}
+    hass.states.async_set("light.dining_spots", "off")
     # Daytime: not dark -> nothing.
     hass.states.async_set("sun.sun", "above_horizon")
     n = len(calls["light.turn_on"])
