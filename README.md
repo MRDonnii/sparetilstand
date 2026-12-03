@@ -376,6 +376,17 @@ sammen. Det er kun visning – valgene på niveauerne står stadig på hver enhe
   mørkets frembrud), en skærm tændes ikke, hvis ingen er der, og en udsugning, der kører af sikkerhedsgrunde, lades
   køre, når dens egen automation tager over.
 
+### Hærdning (0.1.0b24)
+Gennemgang med fokus på, at alt kommer tilbage hver gang og uden frem og tilbage:
+- **Køleskab/fryser der venter på billigste time** sættes tilbage med det samme, hvis "Højst slukket" er nået, eller hvis den er for varm (eller måleren ikke kan læses).
+- **"Før"-tilstanden** tages kun igen, hvis en *person* har ændret enheden (app, kontakt-automation markeret som manuel). En automation, der ændrer den bagefter, bliver aldrig den nye "før".
+- **Et gammelt tjek** (læs-tilbage efter sluk) stopper, når delen er sat tilbage. **"Prøv igen"** fra en gammel besked tænder aldrig noget midt i en ny periode.
+- **Adaptive Lighting**: kontakter findes via integrationen (også omdøbte), vagten efter perioden lader det være, som andre har tændt, og Sparetilstands egne YAML-automationer (`automation.sparetilstand_*`) regnes som "os selv". Lamper, der allerede var under manuel styring før perioden, forbliver det bagefter. AL-konfigurationer med lysgrupper genkendes. Mens rummets lysprofil bruges, holdes AL-kontakten slukket (højst ét forsøg hvert 5. min., hvis noget andet tænder den).
+- **Egne dele med "alle auto-niveauer"** følger samme kolonne som rummene i Automatisk.
+- **Nedtoning** bruger scenens egen lysstyrke pr. lampe, og lamper som en ambient-automation (id med "ambient") har tændt, slukkes ikke.
+- **Fade ved tænding** gælder kun Hue-lamper; andre pærer (fx Matter/Zigbee) får ingen fade som standard, fordi nogle starter i sidste lysstyrke under en fade. En lysprofil kan have sin egen `fade`.
+- **Robusthed**: en fejl i prognose/plan/niveau stopper aldrig tilbagesætningen; pause sætter altid tilbage med det samme; priser for i morgen, der falder ud et øjeblik, klipper ikke en kørende periode ved midnat; tryk igen på "Start når det er billigst", mens programmet kører, gør intet; månedsrapporten sendes, når HA kommer op igen, hvis den var nede den 1.; uden historik slettes forslagslisten ikke.
+
 ### Spare-presets som scener (0.1.0b9)
 En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
 scene-editor. `sparetilstand.taend_rum` tænder scenen i ét kald uden overgang (kun hvis en af dens lamper er slukket),

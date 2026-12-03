@@ -229,7 +229,7 @@ class LightGuard:
                 for eid, attrs in missing.items():
                     if not self.active(request):
                         return
-                    fade = self.engine.fade_s() if hasattr(self.engine, "fade_s") else 0
+                    fade = self.engine.fade_for([eid]) if hasattr(self.engine, "fade_for") else 0
                     await self.engine.call("light", "turn_on", {"entity_id": eid, **attrs, "transition": fade}, check=False)
             await self.wait(3)
             if not self.active(request):

@@ -62,6 +62,7 @@ class ControlMixin:
 
     def _control_init(self) -> None:
         self._al_guard_t = 0.0  # 0 = the first run after a start checks at once
+        self._spar_ctx: dict[str, float] = {}  # 0.1.0b24: contexts of the automation.sparetilstand_* runs
         self._al_first = True  # after a start the contexts are new: one try even when it looks foreign
         self._pause_timer: Any = None
         self._seen_actions: dict[str, float] = {}
@@ -115,13 +116,12 @@ class ControlMixin:
             when = "resten af dagen" if rest_of_day else f"til kl. {dt_util.as_local(dt_util.utc_from_timestamp(until)).strftime('%H.%M')}"
             self.log(f"Pause {when} ({by}) – alt sættes tilbage nu")
             self.save()
+        # 0.1.0b24: put back at once, no waiting for the cheapest hour. Set before anything is awaited and kept until
+        # a run with Sparetilstand off has put things back (a state run may take the lock first).
+        self._haste = True
         await self.async_save_now()  # written at once: the pause must survive a restart right after
         self._arm_pause_timer()
-        self._haste = True  # put back at once, no waiting for the cheapest hour
-        try:
-            await self.async_run(reason="pause")
-        finally:
-            self._haste = False
+        await self.async_run(reason="pause")
         return until
 
     async def resume(self, by: str = "kort") -> None:
@@ -207,12 +207,27 @@ class ControlMixin:
             want = (saved.get("prev") or {}).get("s")
             if want in ("on", "off") and ent not in watch:
                 watch[ent] = {"want": want, "t": now, "n": 0}
+        # 0.1.0b24: a switch someone else took over during the period (switched on from outside, or a person changed
+        # it) is theirs: the guard must not fight it after the period.
+        ov = d.get("overstyret") if isinstance(d.get("overstyret"), dict) else {}
+        orig = (d.get("orig") or {}).get("e") if isinstance(d.get("orig"), dict) else None
+        for ent in list(watch):
+            if ent in ov or (isinstance(orig, dict) and isinstance(orig.get(ent), dict) and orig[ent].get("p")):
+                watch.pop(ent, None)
 
     def is_al(self, ent: str) -> bool:
         if not ent.startswith("switch."):
             return False
         reg = er.async_get(self.hass).async_get(ent)
-        return (reg is not None and reg.platform == "adaptive_lighting") or ent.startswith(AL_PREFIX)
+        if reg is not None:
+            return reg.platform == "adaptive_lighting"  # 0.1.0b24: the registry decides (renamed switches too)
+        return ent.startswith(AL_PREFIX)
+
+    def own_context(self, ctx: Any) -> bool:
+        """0.1.0b24: a change made by the integration itself or by one of the Sparetilstand YAML automations
+        (automation.sparetilstand_*, e.g. the AL guard) – not someone else's."""
+        ids = {ctx.id, ctx.parent_id or ""}
+        return any(i in self._own_ctx or i in self._spar_ctx for i in ids if i)
 
     def profile_al_entities(self) -> set[str]:
         """The Adaptive Lighting switches of the rooms whose light profile is in use now: the profile wins, they stay
@@ -246,7 +261,7 @@ class ControlMixin:
             if st.state == x["want"]:
                 watch.pop(ent, None)
                 continue
-            foreign = st.context is not None and st.context.id not in self._own_ctx
+            foreign = st.context is not None and not self.own_context(st.context)
             if foreign and (int(x.get("n") or 0) >= 1 or not first):
                 # someone else (a person or the room's own automation) set it after us: theirs, not ours to undo
                 watch.pop(ent, None)
