@@ -353,3 +353,61 @@ async def test_until_cheap_ends_when_switched_off_by_hand(hass, calls, monkeypat
     set_world(hass, price_fn=lambda s: 2.0)
     await eng.async_run()
     assert eng.data["on"] is True
+
+
+# ---------------------------------------------------------------- a preset scene with only a light group
+async def test_room_scene_with_only_a_light_group(hass, calls, monkeypatch):  # noqa: F811
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    set_world(hass)
+    scene_on = async_mock_service(hass, "scene", "turn_on")
+    _, eng = await setup(hass, monkeypatch, dry=False, calls=calls)
+    hass.states.async_set("sun.sun", "below_horizon")
+    hass.states.async_set("light.wc_spot", "off", {"entity_id": ["light.wc_2", "light.wc_3"]})
+    hass.states.async_set("light.wc_2", "off")
+    hass.states.async_set("light.wc_3", "off")
+    hass.states.async_set("scene.sparetilstand_wc", "2026-12-03", {"entity_id": ["light.wc_spot"], "id": "swc"})
+    await eng.set_profile("wc", {"lys": ["light.wc_spot"], "pct": 10, "niveauer": ["Let", "Mellem", "Fuld"]})
+    await eng.set_option("profiles_on", True)
+    await eng.set_option("level", "Automatisk efter pris")
+    await eng.set_on(True)
+    await eng.async_run()
+    monkeypatch.setattr(eng.light_guard, "scene_wants_light", lambda _s: True)
+    for targets in (None, {}):  # no per-lamp targets (provider scene) or none found for the group
+        monkeypatch.setattr(eng.light_guard, "scene_targets", lambda _s, t=targets: t)
+        n = len(scene_on)
+        res = await eng.turn_on_room("wc")
+        assert res.get("scene") == "scene.sparetilstand_wc", res
+        assert sorted(res["sendt"]) == ["light.wc_2", "light.wc_3"]
+        assert len(scene_on) == n + 1
+    # The lamps are on: not sent again.
+    hass.states.async_set("light.wc_2", "on", {"brightness": 26})
+    hass.states.async_set("light.wc_3", "on", {"brightness": 26})
+    n = len(scene_on)
+    res = await eng.turn_on_room("wc")
+    assert res["sendt"] == [] and len(scene_on) == n
+
+
+async def test_scene_targets_expand_a_light_group(hass):
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.sparetilstand.lightguard import LightGuard
+
+    hass.states.async_set("light.wc_spot", "off", {"entity_id": ["light.wc_2", "light.wc_3"]})
+    hass.states.async_set("light.wc_2", "off")
+    hass.states.async_set("light.wc_3", "off")
+    await async_setup_component(hass, "scene", {"scene": [{"name": "wc", "entities": {
+        "light.wc_spot": {"state": "on", "brightness": 26}}}]})
+    await hass.async_block_till_done()
+
+    def expand(ids):
+        found = set(ids)
+        for e in list(ids):
+            st = hass.states.get(e)
+            if st and st.attributes.get("entity_id"):
+                found |= expand(st.attributes["entity_id"])
+        return found
+
+    from types import SimpleNamespace
+    eng = SimpleNamespace(hass=hass, _expand=expand, never_touch=set)
+    assert sorted(LightGuard(eng).scene_targets("scene.wc")) == ["light.wc_2", "light.wc_3"]
