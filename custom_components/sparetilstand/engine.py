@@ -1306,8 +1306,13 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             self.save()
 
         # 5. Light profiles, dimming, pre-heating, day report, notification, repairs.
-        if d.get("al_manual") and not self.profile_rooms():
-            await self.release_profiles()
+        if d.get("al_manual"):
+            await self.release_unused_profiles()  # 0.1.0b21: per room, also when only the level changed
+        try:
+            self.al_note()
+            await self.al_guard()  # 0.1.0b21: Adaptive Lighting back as before, retried while Sparetilstand is off
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: Adaptive Lighting guard failed")
         if on and (d["light"] == LIGHT_DIM or self.profile_rooms() or self.room_actions(level)):
             await self._dim()
         await self.handle_preheat()

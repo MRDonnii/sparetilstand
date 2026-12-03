@@ -84,6 +84,9 @@ SETTINGS = [
     ("nedetid_timer", "Sæt alt tilbage efter nedetid på",
      "Har Home Assistant været slukket så længe (fx strømsvigt), sættes alt tilbage med det samme, når den starter "
      "igen. 0 = kun når perioden er slut."),
+    ("fade_sek", "Fade ved tænding (sek.)",
+     "Spare-lyset tænder blødt op til sin styrke over så mange sekunder, som vi plejer. Det tænder aldrig fuldt "
+     "først. 0 = med det samme."),
 ]
 
 
