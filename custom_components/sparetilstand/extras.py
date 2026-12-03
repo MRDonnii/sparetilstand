@@ -1164,6 +1164,15 @@ class ExtrasMixin:
                                                       if act == ACT_PRESET and (prof.get(a) or {}).get("lys")})
         return rooms
 
+    def _leaf_lights(self, ids: list[str]) -> list[str]:
+        """The single lamps behind `ids` (light groups expanded, the groups themselves left out)."""
+        out = []
+        for e in sorted(self._expand(ids)):
+            st = self.hass.states.get(e)
+            if e.startswith("light.") and not (st is not None and isinstance(st.attributes.get("entity_id"), (list, tuple))):
+                out.append(e)
+        return out
+
     def _expand(self, ids: list[str]) -> set[str]:
         out: set[str] = set()
         todo = list(ids)
@@ -1243,7 +1252,12 @@ class ExtrasMixin:
             # Inspect leaves, not a group's any-on state. Explicitly off scene
             # members must not make every presence update replay the preset.
             desired = self.light_guard.scene_targets(scene)
-            on_members = list(desired) if desired is not None else members
+            # 0.1.0b21: no per-lamp targets (a scene with only a light group, a provider scene): its lamps, groups
+            # expanded to their leaves – else the group itself – decide whether it must be sent.
+            if desired or (desired is not None and not self.light_guard.scene_wants_light(scene)):
+                on_members = list(desired)  # (all of its lights meant to be off: nothing to send)
+            else:
+                on_members = self._leaf_lights(members) or members
             off = [e for e in on_members if (x := self.hass.states.get(e)) is not None and x.state != STATE_ON]
             if off:
                 await self._al_manual(members, True)

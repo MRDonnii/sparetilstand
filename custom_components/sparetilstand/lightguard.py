@@ -122,6 +122,17 @@ class LightGuard:
                         targets.pop(member, None)
         return {e: v for e, v in targets.items() if e not in self.engine.never_touch()}
 
+    def scene_wants_light(self, scene: str) -> bool:
+        """0.1.0b21: does the scene switch any light on? (True when its config cannot be read.)"""
+        from homeassistant.components.homeassistant.scene import DATA_PLATFORM
+
+        platform = self.hass.data.get(DATA_PLATFORM)
+        entity = platform.entities.get(scene) if platform is not None else None
+        config = getattr(entity, "scene_config", None)
+        if config is None:
+            return True
+        return any(e.startswith("light.") and getattr(st, "state", None) == "on" for e, st in config.states.items())
+
     def active(self, request: Request) -> bool:
         eng = self.engine
         if eng._stopping or eng.simulating or self.requests.get(request.area) is not request:
