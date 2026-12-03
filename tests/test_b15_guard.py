@@ -156,3 +156,32 @@ async def test_restart_mid_period_does_not_switch_a_metered_device_on(hass, call
     await eng.async_run()
     assert "switch.kaffe" not in ids(calls, "turn_on")
     assert "custom_ka" in eng.data["saved"]
+
+
+async def test_fridge_no_limit_stays_off_all_period(hass, calls, monkeypatch):  # noqa: F811
+    """0.1.0b21: "Ingen grænse" (no max_off_min, or 0 from the card) – off the whole period, on again only when the
+    period ends (not in a cheap hour afterwards, no pause on the way)."""
+    set_world(hass)
+    hass.states.async_set("switch.fridge", "on")
+    parts = [{"id": "fr", "entity": "switch.fridge", "name": "Køleskab", "value": "off", "max_off_min": 240, "on_min": 60}]
+    _, eng = await setup(hass, monkeypatch, dry=False, options=dict(OPTIONS, custom_parts=parts), calls=calls)
+    await hass.services.async_call(DOMAIN, "ret_enhed", {"del": "custom_fr", "max_slukket_min": 0}, blocking=True)
+    await hass.async_block_till_done()
+    eng = hass.config_entries.async_get_entry("test").runtime_data
+    eng._started = True  # noqa: SLF001
+    cfg = next(c for c in eng.options["custom_parts"] if c["id"] == "fr")
+    assert "max_off_min" not in cfg and not eng.parts["custom_fr"].max_off_s()
+    await eng.set_cell("custom_fr", "Let", "sluk")
+    await eng.set_option("level", "Let")
+    await eng.set_on(True)
+    await eng.async_run()
+    assert ids(calls, "turn_off").count("switch.fridge") == 1
+    own = Context(id=list(eng._own_ctx)[-1])  # noqa: SLF001
+    hass.states.async_set("switch.fridge", "off", context=own)
+    await hass.async_block_till_done()
+    eng.data["saved"]["custom_fr"]["ot"] = eng.data["saved"]["custom_fr"].get("ot", 0) - 10 * 3600  # off for 10 h
+    await eng.async_run()
+    assert "switch.fridge" not in ids(calls, "turn_on")  # no limit: still off
+    await eng.set_on(False)
+    await eng.async_run()
+    assert ids(calls, "turn_on").count("switch.fridge") == 1  # on at the end of the period, at once
