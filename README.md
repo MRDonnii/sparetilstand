@@ -14,10 +14,13 @@ Den kan køre helt af sig selv efter elpriserne. Ingen AI styrer noget; reglerne
 > røre noget. Slå `switch.sparetilstand_provekorsel` fra, når du er tryg ved den.
 
 ## Det lover den (sikkerhed)
-- **Alt sættes tilbage, som det var.** Hver del gemmer tilstanden *før* den ændrer noget, og sætter den tilbage
-  bagefter. Det gemte ligger på disken, så en genstart (også et strømsvigt) midt i en periode ikke taber noget.
-- **Varmepumper** tændes først på strømmen igen; tilstand, temperatur og flag sættes tilbage, når enheden svarer
-  (og har haft 20 sekunder til at starte) – højst 10 minutter efter.
+- **Alt sættes tilbage, som det var før perioden – præcis.** Første gang Sparetilstand skal røre en enhed i en
+  periode, gemmes alt, hvad den skal tilbage til. Det gemte bliver ikke overskrevet, før perioden er slut – heller ikke
+  når niveauet skifter, når en enhed slippes og tages igen, eller ved en genstart. Det, der var slukket før, er slukket
+  bagefter. Se «Tilbage som før» nedenfor.
+- **Varmepumper** tændes først på strømmen igen (kun hvis strømmen var tændt før); tilstand, temperatur, blæser,
+  lameller, forvalg og flag sættes tilbage, når enheden svarer (og har haft 20 sekunder til at starte) – højst 10
+  minutter efter.
 - **Uden elpriser starter den ikke.** Forsvinder prissensoren midt i en periode, kører perioden færdig efter de
   priser, den allerede kendte (dagspriser ændrer sig ikke), og slutter til tiden. Efter 30 minutter uden priser
   kommer en besked under Indstillinger → Reparationer.
@@ -347,6 +350,32 @@ sammen. Det er kun visning – valgene på niveauerne står stadig på hver enhe
 - ⓘ ved hver række forklarer, hvad hvert valg gør for netop den enhed (attributten `forklaring`/`info` i
   `del_matrix`), og "Sådan virker det" (`hjaelp`) samler de fælles regler.
 
+### Tilbage som før (0.1.0b21)
+- **Hvad der gemmes** (første gang en enhed røres i perioden):
+  - varmepumper og termostater: tilstand (varme/køl/slukket …), temperatur (eller laveste/højeste), blæser, lameller
+    (op/ned og til siden), forvalg, strømmen (stikket) og flagene;
+  - ventilation: trinene (normal/maks/min eller det faste trin);
+  - egne enheder: tænd/sluk (kontakter, hjælpere, automationer), valgt mulighed (select), tal (number), blæsere
+    (tændt, hastighed eller forvalg, svingning, retning), lys (tændt, lysstyrke, farvetemperatur/farve) og termostater
+    som ovenfor;
+  - stik, skærme, pynt, udsugning og lysets hjælpere/automationer: tændt eller slukket.
+- **Gemmes kun én gang pr. periode.** Skifter niveauet (Let → Høj → Mellem), slippes en enhed og tages igen, kommer en
+  ny enhed med på et højere niveau, eller genstarter HA, bruges stadig det, der blev gemt før Sparetilstand rørte
+  enheden. En enhed, der først kommer med midt i perioden, gemmes, som den er der – den er jo ikke rørt endnu.
+- **Slukket før = slukket bagefter.** En varmepumpe, hvis strøm var slukket før perioden, får ikke strøm bagefter.
+- **Rækkefølge for varmepumper:** strømmen først, så ventes der på, at enheden svarer (højst 10 minutter), så
+  tilstanden, så forvalg, blæser og lameller, og temperaturen til sidst. Hvert kald tjekkes bagefter (se «Tjek efter
+  hver handling»).
+- **En person bestemmer.** Ændrer en person en enhed i perioden (tænder den i hånden, eller ændrer den, efter den er sat
+  tilbage), bliver den, som personen satte den – den sættes ikke "tilbage" bagefter, og det tæller ikke som en fejl.
+- **Slutrapporten** sammenligner hver enhed felt for felt med tilstanden fra før (tilstand, temperatur, blæser,
+  lameller, forvalg, strøm, valg, tal, lysstyrke …) og skriver på almindeligt dansk, hvad der ikke passer, fx
+  «Stue varmepumpe: blæser skulle være «auto», men er «low»». «Prøv igen» sender alle felterne igen. Rapporten kommer
+  også, når sparetilstand slås fra i hånden.
+- Undtagelser (som før, og ikke fejl i rapporten): pynt-lys tændes ikke i dagslys (deres hjælpere gør det ved
+  mørkets frembrud), en skærm tændes ikke, hvis ingen er der, og en udsugning, der kører af sikkerhedsgrunde, lades
+  køre, når dens egen automation tager over.
+
 ### Spare-presets som scener (0.1.0b9)
 En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
 scene-editor. `sparetilstand.taend_rum` tænder scenen i ét kald uden overgang (kun hvis en af dens lamper er slukket),
@@ -613,10 +642,21 @@ anything; the rules are fixed.
 > Switch `switch.sparetilstand_provekorsel` off when you trust it.
 
 ### Guarantees
-- **Everything is put back as it was** – the state before the change is saved to disk first, so a restart (or a power
-  cut) in the middle of a period loses nothing.
-- **Heat pumps** get their power back first; mode, set point and flags are restored once the unit answers again (and
-  had 20 s to start), at the latest after 10 minutes.
+- **Everything is put back exactly as it was before the period** – the state before the change is saved to disk first,
+  so a restart (or a power cut) in the middle of a period loses nothing. 0.1.0b21: it is saved once per period, the
+  first time Sparetilstand is about to touch a device, and never overwritten while the period lasts (level changes,
+  a device released and taken again, a device joining on a higher level, restarts). What was off before stays off
+  (also a heat pump whose supply was off). Saved per type: thermostats/heat pumps – mode, set point (or low/high), fan,
+  swing (vertical and horizontal), preset, supply and flags; ventilation – the steps; own devices – on/off, select
+  option, number value, fan (on, speed or preset, oscillation, direction), light (on, brightness, colour temperature or
+  colour); plugs, screens, decoration, exhaust and light helpers – on/off.
+- **A person decides:** a device a person changes during the period (switched on by hand, or changed after it was put
+  back) is left as the person set it – it is not put "back", and the end report does not count it as an error.
+- **Heat pumps** get their power back first (only if it was on before); then Sparetilstand waits until the unit
+  answers (and had 20 s to start, at most 10 minutes), sets the mode, then preset, fan and swing, and the set point
+  last. Each call is read back and retried (the b20 check).
+- **The end report** compares every device field by field with the state from before the period and lists what does
+  not match in plain Danish; «Prøv igen» sends every field again. It also comes when the mode is switched off by hand.
 - **No prices, no start.** If the price sensor disappears during a period, the period finishes on the prices already
   known (day-ahead prices do not change) and ends on time. After 30 minutes without prices a repair issue appears.
 - **Safety before saving:** the exhaust runs again at once on high CO2 or while the 3D printer prints; ventilation

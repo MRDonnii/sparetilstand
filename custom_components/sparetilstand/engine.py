@@ -130,7 +130,7 @@ from .const import (
     PRINTER_UNSURE,
 )
 from .extras import ExtrasMixin, default_est, is_self_use
-from .parts import PART_CLASSES, CustomPart, Part, custom_value_text
+from .parts import PART_CLASSES, CustomPart, Part, custom_value_text, orig_sweep
 from .lightguard import LightGuard
 from .verify import Verifier
 from .warn import WarnMixin
@@ -1348,6 +1348,10 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             if saved.get("_dry") and not self.dry_run:
                 d["saved"].pop(key, None)
                 return
+            rep = d.get("slut")
+            if not d["on"] and not saved.get("_dry") and not (isinstance(rep, dict) and rep.get("sid") == d.get("session")):
+                # 0.1.0b21: also a period switched off by hand gets the end report (once per period)
+                self.verify.start_report()
             prev = self._real_task
             self._real_task = None if saved.get("_dry") else asyncio.current_task()
             self._back_task = asyncio.current_task()
@@ -1361,6 +1365,7 @@ class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             else:
                 d["saved"].pop(key, None)
                 self.log(f"Del sat tilbage: {key}")
+        orig_sweep(self)  # 0.1.0b21: what is back / still held / taken over by a person (the state from before)
 
     # ------------------------------------------------------------------ 0.1.0b20: the downtime brake (forslag 3)
     def brake_reason(self, now: float | None = None) -> str | None:
