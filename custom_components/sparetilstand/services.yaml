@@ -205,3 +205,67 @@ opret_side:
     genskab:
       selector:
         boolean:
+opret_kategori:
+  fields:
+    navn:
+      required: true
+      example: "Hvidevarer"
+      selector:
+        text:
+omdoeb_kategori:
+  fields:
+    kategori:
+      required: true
+      example: "hvidevarer"
+      selector:
+        text:
+    navn:
+      required: true
+      example: "Køkken og vask"
+      selector:
+        text:
+slet_kategori:
+  fields:
+    kategori:
+      required: true
+      example: "hvidevarer"
+      selector:
+        text:
+flyt_kategori:
+  fields:
+    kategori:
+      required: true
+      example: "hvidevarer"
+      selector:
+        text:
+    retning:
+      required: true
+      selector:
+        select:
+          options: ["op", "ned"]
+set_kategori:
+  fields:
+    del:
+      required: true
+      example: "egne_opvask"
+      selector:
+        text:
+    kategori:
+      example: "hvidevarer"
+      selector:
+        text:
+flyt_enhed:
+  fields:
+    del:
+      required: true
+      example: "egne_opvask"
+      selector:
+        text:
+    retning:
+      selector:
+        select:
+          options: ["op", "ned"]
+    kategori:
+      example: "hvidevarer"
+      selector:
+        text:

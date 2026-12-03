@@ -44,6 +44,7 @@ from .const import (
     CONF_LUX_MAX_DEFAULT,
     CONF_MACHINES,
     CONF_MANUAL_AUTOMATIONS,
+    CONF_NEVER_TOUCH,
     CONF_NOTIFY,
     CONF_NOTIFY_AFTER,
     CONF_NOTIFY_URL,
@@ -119,7 +120,6 @@ from .const import (
     VENT_STEP,
     active_levels,
     inherit_levels,
-    CONF_NEVER_TOUCH,
 )
 from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, custom_value_error
 
@@ -244,6 +244,25 @@ def _price_schema(o: dict[str, Any]) -> vol.Schema:
     )
 
 
+def _place_schema(hass, o: dict[str, Any], adopt: bool = False) -> vol.Schema:
+    """Where the page lies: own dashboard (default), a tab on an existing dashboard, or no page."""
+    from .page import CONF_PAGE_DASHBOARD, CONF_PAGE_MODE, PAGE_MODES, dashboard_choices  # noqa: PLC0415
+
+    dashes = [sel.SelectOptionDict(value=k, label=v) for k, v in dashboard_choices(hass).items()]
+    fields: dict[Any, Any] = {
+        vol.Required(CONF_PAGE_MODE, default=o.get(CONF_PAGE_MODE) or "own"): sel.SelectSelector(
+            sel.SelectSelectorConfig(options=PAGE_MODES, translation_key="page_mode", mode=sel.SelectSelectorMode.LIST)
+        ),
+    }
+    dkey = (vol.Optional(CONF_PAGE_DASHBOARD, description={"suggested_value": o[CONF_PAGE_DASHBOARD]})
+            if o.get(CONF_PAGE_DASHBOARD) else vol.Optional(CONF_PAGE_DASHBOARD))
+    fields[dkey] = sel.SelectSelector(sel.SelectSelectorConfig(options=dashes, mode=sel.SelectSelectorMode.DROPDOWN)) \
+        if dashes else sel.TextSelector()
+    if adopt:
+        fields[vol.Optional("genskab", default=False)] = bool
+    return vol.Schema(fields)
+
+
 class SparetilstandConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
@@ -254,11 +273,28 @@ class SparetilstandConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             errors = _price_errors(self.hass, user_input)
             if not errors:
-                ensure_plug_label(self.hass, DEFAULT_PLUG_LABEL)
-                return self.async_create_entry(
-                    title="Sparetilstand", data={}, options={**user_input, CONF_PLUG_LABEL: DEFAULT_PLUG_LABEL}
-                )
+                self._price = dict(user_input)
+                return await self.async_step_place()
         return self.async_show_form(step_id="user", data_schema=_price_schema(user_input or {}), errors=errors)
+
+    async def async_step_place(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """0.1.0b15: where the integration puts its page (it is made by itself after the start)."""
+        from .page import CONF_PAGE_DASHBOARD, CONF_PAGE_MODE, MODE_TAB  # noqa: PLC0415
+
+        if user_input is not None:
+            mode = user_input.get(CONF_PAGE_MODE) or "own"
+            dash = user_input.get(CONF_PAGE_DASHBOARD) or None
+            if mode == MODE_TAB and not dash:
+                return self.async_show_form(
+                    step_id="place", data_schema=_place_schema(self.hass, user_input),
+                    errors={CONF_PAGE_DASHBOARD: "page_no_dashboard"},
+                )
+            ensure_plug_label(self.hass, DEFAULT_PLUG_LABEL)
+            opts = {**getattr(self, "_price", {}), CONF_PLUG_LABEL: DEFAULT_PLUG_LABEL, CONF_PAGE_MODE: mode}
+            if mode == MODE_TAB:
+                opts[CONF_PAGE_DASHBOARD] = dash
+            return self.async_create_entry(title="Sparetilstand", data={}, options=opts)
+        return self.async_show_form(step_id="place", data_schema=_place_schema(self.hass, {}))
 
     @staticmethod
     @callback
@@ -877,24 +913,46 @@ class SparetilstandOptionsFlow(OptionsFlow):
         return self.async_show_form(step_id="preview", data_schema=vol.Schema({}), description_placeholders={"preview": text})
 
     async def async_step_page(self, user_input=None) -> ConfigFlowResult:
-        """0.1.0b11: make the page "Sparetilstand" (genskab: make an existing one again, the old one is kept)."""
-        from .page import async_create_page  # noqa: PLC0415
+        """0.1.0b15: where the page lies (own dashboard / tab on a dashboard / none); made or updated right away."""
+        from .page import (  # noqa: PLC0415
+            CONF_PAGE_DASHBOARD,
+            CONF_PAGE_MODE,
+            MODE_NONE,
+            MODE_TAB,
+            PageError,
+            PageExists,
+            async_sync_page,
+        )
 
-        schema = vol.Schema({vol.Optional("genskab", default=False): bool})
+        schema = _place_schema(self.hass, self.o, adopt=True)
         if user_input is not None:
-            eng = self._engine()
+            mode = user_input.get(CONF_PAGE_MODE) or "own"
+            dash = user_input.get(CONF_PAGE_DASHBOARD) or None
             errors: dict[str, str] = {}
-            if eng is None:
+            eng = self._engine()
+            if mode == MODE_TAB and not dash:
+                errors[CONF_PAGE_DASHBOARD] = "page_no_dashboard"
+            elif eng is None:
                 errors["base"] = "page_failed"
-            else:
+            elif mode != MODE_NONE:
                 try:
-                    await async_create_page(self.hass, eng, bool(user_input.get("genskab")))
-                except ValueError:
+                    await async_sync_page(self.hass, eng, mode=mode, dashboard=dash,
+                                          adopt=bool(user_input.get("genskab")), explicit=True)
+                except PageExists:
                     errors["base"] = "page_exists"
+                except PageError:
+                    errors["base"] = "page_failed"
                 except Exception:  # noqa: BLE001
                     errors["base"] = "page_failed"
             if errors:
-                return self.async_show_form(step_id="page", data_schema=schema, errors=errors)
+                return self.async_show_form(
+                    step_id="page", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
+                )
+            self.o[CONF_PAGE_MODE] = mode
+            if dash and mode == MODE_TAB:
+                self.o[CONF_PAGE_DASHBOARD] = dash
+            else:
+                self.o.pop(CONF_PAGE_DASHBOARD, None)
             return await self.async_step_init()
         return self.async_show_form(step_id="page", data_schema=schema)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
@@ -38,6 +39,9 @@ def _engines(hass: HomeAssistant) -> list[Engine]:
     ) else [
         e.runtime_data for e in hass.config_entries.async_entries(DOMAIN) if getattr(e, "runtime_data", None)
     ]
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -149,6 +153,31 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             except ValueError as err:
                 raise ServiceValidationError(str(err)) from err
 
+    # 0.1.0b15: categories and order in the device table (only how it is shown).
+    async def _category(call: ServiceCall) -> ServiceResponse:
+        out: dict = {}
+        d = call.data
+        for eng in _engines(hass):
+            try:
+                if call.service == "opret_kategori":
+                    out = {"kategori": eng.add_category(d["navn"])}
+                elif call.service == "omdoeb_kategori":
+                    eng.rename_category(d["kategori"], d["navn"])
+                elif call.service == "slet_kategori":
+                    eng.delete_category(d["kategori"])
+                elif call.service == "flyt_kategori":
+                    eng.move_category(d["kategori"], d["retning"])
+                elif call.service == "set_kategori":
+                    eng.set_category(d["del"], d.get("kategori") or None)
+                elif call.service == "flyt_enhed":
+                    if d.get("kategori"):
+                        eng.set_category(d["del"], d["kategori"])
+                    if d.get("retning"):
+                        eng.move_row(d["del"], d["retning"])
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+        return out
+
     async def _set_warning(call: ServiceCall) -> None:
         for eng in _engines(hass):
             try:
@@ -250,6 +279,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(DOMAIN, "fjern_enhed", _remove_device, schema=vol.Schema({vol.Required("del"): cv.string}))
+    updown = vol.In(["op", "ned"])
+    for name, schema in (
+        ("opret_kategori", {vol.Required("navn"): cv.string}),
+        ("omdoeb_kategori", {vol.Required("kategori"): cv.string, vol.Required("navn"): cv.string}),
+        ("slet_kategori", {vol.Required("kategori"): cv.string}),
+        ("flyt_kategori", {vol.Required("kategori"): cv.string, vol.Required("retning"): updown}),
+        ("set_kategori", {vol.Required("del"): cv.string, vol.Optional("kategori"): vol.Any(None, cv.string)}),
+        ("flyt_enhed", {vol.Required("del"): cv.string, vol.Optional("retning"): updown,
+                        vol.Optional("kategori"): cv.string}),
+    ):
+        hass.services.async_register(DOMAIN, name, _category, schema=vol.Schema(schema),
+                                     supports_response=SupportsResponse.OPTIONAL)
     maybe_entity = vol.Any(None, "", cv.entity_id)
     hass.services.async_register(
         DOMAIN, "set_advarsel", _set_warning,
@@ -279,6 +320,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         DOMAIN, "dagsrapport", _report, schema=vol.Schema({vol.Optional("send", default=False): cv.boolean}),
         supports_response=SupportsResponse.OPTIONAL,
     )
+    # 0.1.0b15: the cards come with the integration (no card pack needed).
+    from .page import async_register_cards  # noqa: PLC0415
+
+    try:
+        await async_register_cards(hass)
+    except Exception:  # the integration works without its page
+        _LOGGER.exception("Sparetilstand: the cards could not be loaded")
     return True
 
 
