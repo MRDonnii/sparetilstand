@@ -80,6 +80,7 @@ from .const import (
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+FADE_PLATFORMS = ("hue",)  # 0.1.0b24: bulbs that fade up cleanly from off (others get no fade by default)
 _LOGGER = logging.getLogger(__name__)
 
 ENERGY_UNITS = {"kWh": 1.0, "Wh": 0.001, "MWh": 1000.0}
@@ -1173,6 +1174,23 @@ class ExtrasMixin:
         v = max(0.0, min(5.0, v))
         return int(v) if v == int(v) else v
 
+    def fade_for(self, lamps: list[str], p: dict[str, Any] | None = None) -> float:
+        """0.1.0b24: the fade for these lamps. A room's own "fade" (profile) wins; else "Fade ved tænding" only when
+        every lamp is a Hue lamp – other bulbs (e.g. Matter/Zigbee bulbs) can start at their last brightness during
+        a fade, so they get no fade (the safe default). Lamps not in the registry count as not Hue."""
+        if isinstance(p, dict) and isinstance(p.get("fade"), (int, float)):
+            v = max(0.0, min(5.0, float(p["fade"])))
+            return int(v) if v == int(v) else v
+        v = self.fade_s()
+        if not v:
+            return 0
+        reg = er.async_get(self.hass)
+        for e in self._leaf_lights(list(lamps)) or list(lamps):
+            ent = reg.async_get(e)
+            if ent is None or ent.platform not in FADE_PLATFORMS:
+                return 0
+        return v
+
     def _leaf_lights(self, ids: list[str]) -> list[str]:
         """The single lamps behind `ids` (light groups expanded, the groups themselves left out)."""
         out = []
@@ -1202,8 +1220,9 @@ class ExtrasMixin:
         reg = er.async_get(self.hass)
         out: dict[str, list[str]] = {}
         for entry in self.hass.config_entries.async_entries("adaptive_lighting"):
-            conf = set(entry.options.get("lights") or entry.data.get("lights") or [])
-            hit = sorted(conf & want)
+            conf = list(entry.options.get("lights") or entry.data.get("lights") or [])
+            # 0.1.0b24: an AL config may name a light group (e.g. a room group): its members count too
+            hit = sorted(self._expand(conf) & want)
             if not hit:
                 continue
             for e in er.async_entries_for_config_entry(reg, entry.entry_id):
@@ -1212,10 +1231,32 @@ class ExtrasMixin:
         return out
 
     async def _al_manual(self, lights: list[str], manual: bool) -> None:
-        for sw, ls in self.al_switches(lights).items():
-            await self.call("adaptive_lighting", "set_manual_control", {"entity_id": sw, "lights": ls, "manual_control": manual}, check=False)
+        """Put `lights` under manual control (profiles in use) or hand them back. 0.1.0b24: a lamp that was already
+        under manual control before Sparetilstand took it is remembered ("al_manual_before") and left manual when
+        it is handed back – exactly as before."""
         held = set(self.data.get("al_manual") or [])
-        self.data["al_manual"] = sorted(held | set(lights)) if manual else sorted(held - set(lights))
+        before = set(self.data.get("al_manual_before") or [])
+        for sw, ls in self.al_switches(lights).items():
+            if manual:
+                st = self.hass.states.get(sw)
+                was = st.attributes.get("manual_control") if st is not None else None
+                if isinstance(was, (list, tuple)):
+                    before |= {x for x in ls if x in was and x not in held}
+                send = ls
+            else:
+                send = [x for x in ls if x not in before]
+            if send:
+                await self.call("adaptive_lighting", "set_manual_control",
+                                {"entity_id": sw, "lights": send, "manual_control": manual}, check=False)
+        if manual:
+            self.data["al_manual"] = sorted(held | set(lights))
+        else:
+            self.data["al_manual"] = sorted(held - set(lights))
+            before -= self._expand(lights)
+        if before:
+            self.data["al_manual_before"] = sorted(before)
+        else:
+            self.data.pop("al_manual_before", None)
 
     async def turn_on_room(self, area: str, test: bool = False) -> dict[str, Any]:
         """sparetilstand.taend_rum: what the room's own automation calls instead of its normal "on" while a light
@@ -1270,7 +1311,8 @@ class ExtrasMixin:
             off = [e for e in on_members if (x := self.hass.states.get(e)) is not None and x.state != STATE_ON]
             if off:
                 await self._al_manual(members, True)
-                await self.call("scene", "turn_on", {"entity_id": scene, "transition": self.fade_s()}, check=False)
+                await self.call("scene", "turn_on", {"entity_id": scene, "transition": self.fade_for(on_members or members, p)},
+                                check=False)
             res.update({"scene": scene, "lys": members, "sendt": off})
             return res
         # Only lamps that are off or clearly brighter: a flapping presence sensor must not re-send commands
@@ -1289,7 +1331,7 @@ class ExtrasMixin:
             await self._al_manual(todo, True)
             # Straight to the preset in as few calls as possible: warm white where the lamp can, no fade.
             warm = {e for e in todo if "color_temp" in self._modes(e)}
-            for data in LP.call_groups(p, todo, warm, PROFILE_KELVIN, transition=self.fade_s()):
+            for data in LP.call_groups(p, todo, warm, PROFILE_KELVIN, transition=self.fade_for(todo, p)):
                 await self.call("light", "turn_on", data, check=False)
         res["sendt"] = todo
         return res

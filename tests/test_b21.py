@@ -426,7 +426,11 @@ async def test_fade_when_turning_on_presets(hass, calls, monkeypatch):  # noqa: 
     assert eng.fade_s() == 1 and hass.states.get("number.sparetilstand_fade_sek").state == "1.0"
     hass.states.async_set("sun.sun", "below_horizon")
     hass.states.async_set("scene.sparetilstand_k", "2026-12-03", {"entity_id": ["light.a"], "id": "sk"})
-    hass.states.async_set("light.a", "off")
+    from homeassistant.helpers import entity_registry as er
+
+    hass.states.async_remove("light.a")
+    assert er.async_get(hass).async_get_or_create("light", "hue", "a-uid", suggested_object_id="a").entity_id == "light.a"
+    hass.states.async_set("light.a", "off")  # 0.1.0b24: a Hue lamp (others get no fade)
     await eng.set_profile("k", {"lys": ["light.a"], "pct": 10, "niveauer": ["Let", "Mellem", "Fuld"]})
     await eng.set_option("profiles_on", True)
     await eng.set_option("level", "Automatisk efter pris")

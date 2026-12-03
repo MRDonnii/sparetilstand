@@ -126,7 +126,7 @@ async def test_room_scene_turn_on_and_save(hass, calls, monkeypatch, tmp_path): 
     await eng.async_run()
     res = await eng.turn_on_room("k")
     assert res["scene"] == "scene.sparetilstand_k" and scene_on[-1].data == {"entity_id": "scene.sparetilstand_k",
-                                                                              "transition": 1}
+                                                                              "transition": 0}  # b24: no Hue
     # All lamps on: nothing is sent again.
     hass.states.async_set("light.a", "on", {"brightness": 26, "color_mode": "color_temp", "color_temp_kelvin": 2400})
     hass.states.async_set("light.b", "on", {"brightness": 3, "color_mode": "xy", "xy_color": [0.47861, 0.41]})
