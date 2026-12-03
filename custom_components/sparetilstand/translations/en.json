@@ -575,6 +575,9 @@
       },
       "startbesked": {
         "name": "Message when the plan starts (with pause)"
+      },
+      "maanedsrapport": {
+        "name": "Month report on the 1st"
       }
     },
     "select": {
@@ -710,6 +713,12 @@
       },
       "sparet_egne_kwh": {
         "name": "Saved on own parts (kWh)"
+      },
+      "logbog": {
+        "name": "Log book"
+      },
+      "maanedsrapport": {
+        "name": "Saved this month"
       }
     },
     "binary_sensor": {
@@ -1269,6 +1278,34 @@
         "minutter": {
           "name": "Minutes",
           "description": "0-1440, default 30."
+        }
+      }
+    },
+    "logbog": {
+      "name": "Log book",
+      "description": "What Sparetilstand did in the last 7 days, newest first (who and why).",
+      "fields": {
+        "entity_id": {
+          "name": "Device",
+          "description": "Only lines for this device."
+        },
+        "slags": {
+          "name": "Kind",
+          "description": "Only this kind (slukket, taendt, skruet_ned, sat_tilbage, overstyret, spurgt, svaret, til, fra, pause, fortsat)."
+        },
+        "antal": {
+          "name": "Number",
+          "description": "At most this many lines."
+        }
+      }
+    },
+    "maanedsrapport": {
+      "name": "Month report",
+      "description": "Saved this month and the months before (optionally send the last finished month).",
+      "fields": {
+        "send": {
+          "name": "Send",
+          "description": "Send the report now."
         }
       }
     }

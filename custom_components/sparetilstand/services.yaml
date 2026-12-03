@@ -3,7 +3,13 @@ start:
     level:
       selector:
         select:
-          options: ["Let", "Mellem", "Fuld", "Niveau4", "Niveau5", "Automatisk efter pris"]
+          options:
+          - Let
+          - Mellem
+          - Fuld
+          - Niveau4
+          - Niveau5
+          - Automatisk efter pris
 stop:
 recompute_plan:
 genberegn_besparelse:
@@ -14,10 +20,15 @@ answer:
       required: true
       selector:
         select:
-          options: ["JA", "NEJ", "SPRING", "TVING", "OK"]
+          options:
+          - JA
+          - NEJ
+          - SPRING
+          - TVING
+          - OK
     date:
       selector:
-        date:
+        date: null
 taend_rum:
   fields:
     area_id:
@@ -27,13 +38,13 @@ taend_rum:
           multiple: true
     test:
       selector:
-        boolean:
+        boolean: null
 set_lysprofil:
   fields:
     area_id:
       required: true
       selector:
-        area:
+        area: null
     lys:
       selector:
         entity:
@@ -44,18 +55,23 @@ set_lysprofil:
         number:
           min: 1
           max: 100
-          unit_of_measurement: "%"
+          unit_of_measurement: '%'
     mork:
       selector:
-        boolean:
+        boolean: null
     altid:
       selector:
-        boolean:
+        boolean: null
     niveauer:
       selector:
         select:
           multiple: true
-          options: ["Let", "Mellem", "Fuld", "Niveau4", "Niveau5"]
+          options:
+          - Let
+          - Mellem
+          - Fuld
+          - Niveau4
+          - Niveau5
     lux:
       selector:
         entity:
@@ -75,23 +91,23 @@ slet_lysprofil:
     area_id:
       required: true
       selector:
-        area:
+        area: null
 gem_rum_preset:
   fields:
     area_id:
       required: true
       selector:
-        area:
+        area: null
 foreslaa_lysprofiler:
   fields:
     save:
       selector:
-        boolean:
+        boolean: null
 dagsrapport:
   fields:
     send:
       selector:
-        boolean:
+        boolean: null
 set_niveauer:
   fields:
     antal:
@@ -103,54 +119,84 @@ set_niveauer:
     navne:
       example: '{"Niveau4": "Meget høj"}'
       selector:
-        object:
+        object: null
     fra_kr:
       example: '[5, 6.5, 8, 10, 12]'
       selector:
-        object:
+        object: null
     dele:
       example: '{"Niveau4": {"l": "Slukket", "v": 1}}'
       selector:
-        object:
+        object: null
 set_del_niveau:
   fields:
     del:
       required: true
-      example: "stik:switch.tv"
+      example: stik:switch.tv
       selector:
-        text:
+        text: null
     niveau:
       required: true
       selector:
         select:
-          options: ["Let", "Mellem", "Fuld", "Niveau4", "Niveau5"]
+          options:
+          - Let
+          - Mellem
+          - Fuld
+          - Niveau4
+          - Niveau5
     handling:
       required: true
       selector:
         select:
-          options: ["ror_ikke", "sluk", "sluk_bekraeft", "taend", "vaerdi", "trin_ned", "laveste", "normalt", "svagt", "preset", "slukket", "bevaegelse", "standard"]
+          options:
+          - ror_ikke
+          - sluk
+          - sluk_bekraeft
+          - taend
+          - vaerdi
+          - trin_ned
+          - laveste
+          - normalt
+          - svagt
+          - preset
+          - slukket
+          - bevaegelse
+          - standard
 tilfoej_enhed:
   fields:
     entity_id:
       required: true
       selector:
         entity:
-          domain: ["switch", "input_boolean", "automation", "light", "fan", "select", "input_select", "number", "input_number", "climate"]
+          domain:
+          - switch
+          - input_boolean
+          - automation
+          - light
+          - fan
+          - select
+          - input_select
+          - number
+          - input_number
+          - climate
     navn:
       selector:
-        text:
+        text: null
     vaerdi:
-      example: "off"
+      example: 'off'
       selector:
-        text:
+        text: null
     handlinger:
       example: '{"Fuld": "sluk", "Let": "ror_ikke"}'
       selector:
-        object:
+        object: null
     maaler:
       selector:
         entity:
-          domain: ["sensor", "binary_sensor"]
+          domain:
+          - sensor
+          - binary_sensor
     under_watt:
       selector:
         number:
@@ -179,15 +225,15 @@ fjern_enhed:
   fields:
     del:
       required: true
-      example: "custom_ab12cd34"
+      example: custom_ab12cd34
       selector:
-        text:
+        text: null
 set_advarsel:
   fields:
     del:
-      example: "stik:switch.playstation"
+      example: stik:switch.playstation
       selector:
-        text:
+        text: null
     hoejttaler:
       selector:
         entity:
@@ -206,9 +252,9 @@ set_advarsel:
           min: 1
           max: 100
     notify:
-      example: "notify.mobile_app_phone"
+      example: notify.mobile_app_phone
       selector:
-        text:
+        text: null
     stille_fra:
       selector:
         number:
@@ -223,92 +269,98 @@ proev_advarsel:
   fields:
     del:
       required: true
-      example: "stik:switch.playstation"
+      example: stik:switch.playstation
       selector:
-        text:
+        text: null
     kun_vis:
       selector:
-        boolean:
+        boolean: null
 opret_side:
   fields:
     genskab:
       selector:
-        boolean:
+        boolean: null
 opret_kategori:
   fields:
     navn:
       required: true
-      example: "Hvidevarer"
+      example: Hvidevarer
       selector:
-        text:
+        text: null
 omdoeb_kategori:
   fields:
     kategori:
       required: true
-      example: "hvidevarer"
+      example: hvidevarer
       selector:
-        text:
+        text: null
     navn:
       required: true
-      example: "Køkken og vask"
+      example: Køkken og vask
       selector:
-        text:
+        text: null
 slet_kategori:
   fields:
     kategori:
       required: true
-      example: "hvidevarer"
+      example: hvidevarer
       selector:
-        text:
+        text: null
 flyt_kategori:
   fields:
     kategori:
       required: true
-      example: "hvidevarer"
+      example: hvidevarer
       selector:
-        text:
+        text: null
     retning:
       required: true
       selector:
         select:
-          options: ["op", "ned"]
+          options:
+          - op
+          - ned
 set_kategori:
   fields:
     del:
       required: true
-      example: "egne_opvask"
+      example: egne_opvask
       selector:
-        text:
+        text: null
     kategori:
-      example: "hvidevarer"
+      example: hvidevarer
       selector:
-        text:
+        text: null
 flyt_enhed:
   fields:
     del:
       required: true
-      example: "egne_opvask"
+      example: egne_opvask
       selector:
-        text:
+        text: null
     retning:
       selector:
         select:
-          options: ["op", "ned"]
+          options:
+          - op
+          - ned
     kategori:
-      example: "hvidevarer"
+      example: hvidevarer
       selector:
-        text:
+        text: null
 ret_enhed:
   fields:
     del:
       required: true
-      example: "custom_ab12cd34"
+      example: custom_ab12cd34
       selector:
-        text:
+        text: null
     maaler:
       selector:
         entity:
-          domain: ["sensor", "binary_sensor"]
+          domain:
+          - sensor
+          - binary_sensor
     under_watt:
       selector:
         number:
@@ -344,7 +396,7 @@ ret_enhed:
           min: -40
           max: 30
           step: 0.5
-          unit_of_measurement: "°C"
+          unit_of_measurement: °C
 proev_igen:
 pause:
   fields:
@@ -356,47 +408,56 @@ pause:
           step: 1
     resten_af_dagen:
       selector:
-        boolean:
+        boolean: null
 genoptag:
 spring_periode:
   fields:
     start:
       required: true
-      example: "2026-12-04T07:00:00+01:00"
+      example: '2026-12-04T07:00:00+01:00'
       selector:
-        text:
+        text: null
     spring:
       selector:
-        boolean:
+        boolean: null
 laas_niveau:
   fields:
     dato:
       selector:
-        date:
+        date: null
     niveau:
       selector:
         select:
-          options: ["Let", "Mellem", "Fuld", "Niveau4", "Niveau5"]
+          options:
+          - Let
+          - Mellem
+          - Fuld
+          - Niveau4
+          - Niveau5
 svar_spoergsmaal:
   fields:
     del:
       required: true
-      example: "stik:switch.example"
+      example: stik:switch.example
       selector:
-        text:
+        text: null
     svar:
       required: true
       selector:
         select:
-          options: ["SLUKNU", "UDSAET", "LADKOER", "FAERDIG"]
+          options:
+          - SLUKNU
+          - UDSAET
+          - LADKOER
+          - FAERDIG
 start_til_billig:
 start_billigst:
   fields:
     del:
       required: true
-      example: "custom_ab12cd34"
+      example: custom_ab12cd34
       selector:
-        text:
+        text: null
     varighed_min:
       example: 120
       selector:
@@ -406,30 +467,30 @@ start_billigst:
           step: 15
           unit_of_measurement: min
     senest:
-      example: "07:00"
+      example: 07:00
       selector:
-        time:
+        time: null
 annuller_billigst:
   fields:
     del:
       required: true
-      example: "custom_ab12cd34"
+      example: custom_ab12cd34
       selector:
-        text:
+        text: null
     start_nu:
       selector:
-        boolean:
+        boolean: null
 set_vaek:
   fields:
     del:
       required: true
-      example: "skaerm"
+      example: skaerm
       selector:
-        text:
+        text: null
     handling:
-      example: "sluk"
+      example: sluk
       selector:
-        text:
+        text: null
 vaek_forsinkelse:
   fields:
     minutter:
@@ -440,3 +501,21 @@ vaek_forsinkelse:
           min: 0
           max: 1440
           unit_of_measurement: min
+logbog:
+  fields:
+    entity_id:
+      selector:
+        entity: null
+    slags:
+      selector:
+        text: null
+    antal:
+      selector:
+        number:
+          min: 1
+          max: 5000
+maanedsrapport:
+  fields:
+    send:
+      selector:
+        boolean: null
