@@ -412,14 +412,24 @@
           "temperature": "Temperatur",
           "busy_entity": "Vent mens denne er i brug",
           "busy_states": "I brug i disse tilstande",
-          "busy_above": "I brug over"
+          "busy_above": "I brug over",
+          "restore_cheap": "Sæt tilbage i den billigste time bagefter",
+          "restore_max_h": "Vent højst",
+          "restore_by": "Senest kl.",
+          "restore_tol": "Tag en tidligere time, hvis den højst er så meget dyrere",
+          "only_if_unchanged": "Sæt kun tilbage, hvis ingen har ændret den imens"
         },
         "data_description": {
           "pct": "Kun til 'dæmp' eller 'kør med'.",
           "temperature": "Kun til 'sæt temperatur'.",
           "busy_entity": "Valgfri. Fx en printerstatus eller en effekt-sensor. Mens den er i brug, venter delen – og bliver den brugt, mens der spares, sættes delen tilbage, til den har været fri i 5 minutter.",
           "busy_states": "Fx 'printing' eller 'playing'.",
-          "busy_above": "Til et tal eller en effekt-sensor, fx 20 (W)."
+          "busy_above": "Til et tal eller en effekt-sensor, fx 20 (W).",
+          "restore_cheap": "I stedet for med det samme, når sparetilstanden slutter: delen sættes tilbage i starten af den billigste time (fx et køleskab, der skal køle op igen billigt).",
+          "restore_max_h": "Timer efter sparetilstanden slutter.",
+          "restore_by": "Valgfrit klokkeslæt, fx 02:00.",
+          "restore_tol": "I prisens enhed, fx 0,10 kr. En tidligere time er bedre for maden og komforten.",
+          "only_if_unchanged": "Fx en kompressor: tændes den igen i hånden under sparetilstanden, får den lov at være bagefter."
         }
       },
       "preview": {

@@ -181,6 +181,7 @@ class Engine(ExtrasMixin):
                 part = CustomPart(self, cfg)
                 self.parts[part.key] = part
         self.slots: list[P.Slot] = []
+        self._restore_now = False  # True when removing the integration: put everything back at once
         self.plan: dict[str, list[dict[str, Any]]] = {"perioder": [], "dyre": []}
         self.dry_log: deque[str] = deque(maxlen=60)
         self._lock = asyncio.Lock()
@@ -706,7 +707,8 @@ class Engine(ExtrasMixin):
 
     # ------------------------------------------------------------------ main run
     def _ctx(self, periodic: bool = False) -> dict[str, Any]:
-        return {"light": self.data["light"], "periodic": periodic, "level": self.data.get("active_level")}
+        return {"light": self.data["light"], "periodic": periodic, "level": self.data.get("active_level"),
+                "now": self._restore_now}
 
     async def async_run(self, reason: str = "", periodic: bool = False) -> None:
         if self._lock.locked():
@@ -1293,6 +1295,13 @@ class Engine(ExtrasMixin):
             unit = st_obj.attributes.get("unit_of_measurement") if st_obj else None
             status, tone = cp.status(self.data["saved"].get(cp.key), on)
             info = "Sættes tilbage, som den var, bagefter"
+            if cp.cfg.get("restore_cheap"):
+                h = float(cp.cfg.get("restore_max_h") or 6)
+                info += f" – i den billigste time inden for {h:g} t".replace(".", ",")
+                if cp.cfg.get("restore_by"):
+                    info += f", senest kl. {str(cp.cfg['restore_by'])[:5]}"
+            if cp.cfg.get("only_if_unchanged"):
+                info += ". Kun hvis ingen har ændret den imens"
             if cp.cfg.get("busy_entity"):
                 info += ". Venter, mens den er i brug"
             out.append({

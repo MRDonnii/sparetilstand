@@ -105,6 +105,16 @@ Bagefter sættes den præcis tilbage (tilstand, lysstyrke, procent, valg, tal, t
 ikke, når perioden slutter, sættes den tilbage, så snart den svarer igen. Sletter du en del, mens den sparer, sættes
 den tilbage først.
 
+**Valgfrit (0.1.0b9):**
+- **"Sæt tilbage i den billigste time bagefter"** – i stedet for med det samme sættes delen tilbage i starten af den
+  billigste hele time efter perioden, dog højst **"Vent højst"** timer efter (standard 6) og valgfrit **"Senest kl."**
+  (fx 02:00). En tidligere time vælges, hvis den højst er **"Tag en tidligere time …"** dyrere (fx 0,10 kr). Uden
+  priser sættes den tilbage med det samme. Tidspunktet huskes over en genstart, kortet viser "Sættes tilbage kl. …",
+  og starter sparetilstanden igen imens, fortsætter den bare med at spare. Var den allerede tændt igen (i hånden),
+  ventes der ikke. Eksempel: et køleskab i garagen, der skal køle op igen, når strømmen er billig.
+- **"Sæt kun tilbage, hvis ingen har ændret den imens"** – til dele, der kun skal slukkes én gang ved start (fx en
+  kompressor): tændes den igen i hånden, får den lov at være bagefter.
+
 **Eksempel – en PC's strømprofil:** enhed `select.min_pc_power_profile`, mens der spares `Strømbesparelse`, alle
 niveauer. Har du i dag en automation, der skifter profilen, når `switch.sparetilstand` tænder og slukker, kan den
 slås fra, når den egne del er sat op og afprøvet i prøvekørsel – så sørger integrationen for at gemme den gamle profil
@@ -331,7 +341,10 @@ Configure → **Your own parts** turns any switch, helper, automation, light, fa
 part: choose the value while saving (off/on, a light dimmed to a percent, a fan percent, a select option, a number,
 a thermostat off or set to a temperature), the levels, and optionally "wait while in use" (an entity plus states such
 as `printing`, or a limit such as 20 W). Afterwards it is restored exactly; an entity that does not answer at the end
-is restored as soon as it answers again. Example: a PC power profile `select.my_pc_power_profile` → `Power saving` on
+is restored as soon as it answers again. Optional (0.1.0b9): **put back in the cheapest hour afterwards** (at most N
+hours later, default 6, optionally by a clock time; an earlier hour wins when at most a set amount dearer; without
+prices at once; kept over a restart) – e.g. a garage fridge – and **only put back if nobody changed it meanwhile**
+(a one-shot part such as a compressor). Example: a PC power profile `select.my_pc_power_profile` → `Power saving` on
 all levels replaces a hand-made automation that followed `switch.sparetilstand`.
 
 ### Lights and screen

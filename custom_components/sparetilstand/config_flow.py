@@ -699,6 +699,12 @@ class SparetilstandOptionsFlow(OptionsFlow):
         fields[vol.Optional("busy_entity", description={"suggested_value": busy}) if busy else vol.Optional("busy_entity")] = _ent()
         fields[_opt("busy_states", cfg)] = _text_list()
         fields[_opt("busy_above", cfg)] = _num(0, 100000, 1)
+        # 0.1.0b9: put back in the cheapest hour afterwards, and/or only when nobody changed it meanwhile.
+        fields[vol.Optional("restore_cheap", default=bool(cfg.get("restore_cheap")))] = sel.BooleanSelector()
+        fields[vol.Optional("restore_max_h", default=float(cfg.get("restore_max_h") or 6))] = _num(0.5, 24, 0.5, "h")
+        fields[_opt("restore_by", cfg)] = sel.TimeSelector()
+        fields[vol.Optional("restore_tol", default=float(cfg.get("restore_tol") or 0))] = _num(0, 100, 0.01)
+        fields[vol.Optional("only_if_unchanged", default=bool(cfg.get("only_if_unchanged")))] = sel.BooleanSelector()
         return vol.Schema(fields)
 
     async def async_step_custom_value(self, user_input=None) -> ConfigFlowResult:
@@ -727,8 +733,18 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 return self.async_show_form(step_id="custom_value", data_schema=self.add_suggested_values_to_schema(
                     schema, user_input), errors=errors, description_placeholders=self._custom_ph(cfg))
             cfg["value"] = value
-            for k in ("busy_entity", "busy_states", "busy_above"):
+            for k in ("busy_entity", "busy_states", "busy_above", "restore_cheap", "restore_max_h", "restore_by",
+                      "restore_tol", "only_if_unchanged"):
                 cfg.pop(k, None)
+            if ui.get("restore_cheap"):
+                cfg["restore_cheap"] = True
+                cfg["restore_max_h"] = float(ui.get("restore_max_h") or 6)
+                if ui.get("restore_by"):
+                    cfg["restore_by"] = str(ui["restore_by"])[:5]
+                if ui.get("restore_tol"):
+                    cfg["restore_tol"] = float(ui["restore_tol"])
+            if ui.get("only_if_unchanged"):
+                cfg["only_if_unchanged"] = True
             if ui.get("busy_entity"):
                 cfg["busy_entity"] = ui["busy_entity"]
                 if states:
