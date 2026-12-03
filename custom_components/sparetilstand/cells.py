@@ -80,7 +80,7 @@ from .const import (
     VENT_LOWEST,
 )
 from .help import general_help, row_help
-from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, custom_value_error
+from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, TEMP_DOMAINS, TEMP_MARGIN_C, custom_value_error
 
 _LOGGER = logging.getLogger(__name__)
 NO_POWER_DOMAINS = ("input_boolean", "input_select", "input_number", "automation")
@@ -362,6 +362,10 @@ class CellsMixin:
                     row["vagt"] = {"maaler": cp.cfg.get("busy_entity") or "", "under_watt": cp.cfg.get("busy_above"),
                                    "hvile_min": round(cp.rest_s() / 60, 1), "max_slukket_min": cp.cfg.get("max_off_min"),
                                    "taendt_min": cp.cfg.get("on_min"), "forslag_maaler": self.power_entity(cp.entity) or ""}
+                    if cp.domain in TEMP_DOMAINS:  # 0.1.0b20: fridge/freezer by temperature
+                        row["vagt"].update({"temp_maaler": cp.cfg.get("temp_entity") or "",
+                                            "temp_graense": cp.cfg.get("temp_max"), "temp_standard": cp.temp_default(),
+                                            "temp_nu": cp.temp_now(), "temp_margen": TEMP_MARGIN_C})
             rows.append(row)
         return {"niveauer": [{"id": x, "navn": names[x], "farve": colours[x]} for x in lv], "raekker": rows,
                 "kategorier": cats, "hjaelp": general_help(self),
@@ -539,7 +543,9 @@ def custom_actions(domain: str) -> list[str]:
 
 
 GUARD_KEYS = {"maaler": "busy_entity", "under_watt": "busy_above", "hvile_min": "busy_rest_min",
-              "max_slukket_min": "max_off_min", "taendt_min": "on_min"}
+              "max_slukket_min": "max_off_min", "taendt_min": "on_min",
+              # 0.1.0b20: temperature sensor and limit (°C, may be negative; empty = the default 8 / -15 °C)
+              "temp_maaler": "temp_entity", "temp_graense": "temp_max"}
 
 
 def apply_guard(hass: Any, cfg: dict[str, Any], guard: dict[str, Any]) -> dict[str, Any]:
@@ -560,6 +566,15 @@ def apply_guard(hass: Any, cfg: dict[str, Any], guard: dict[str, Any]) -> dict[s
             out["busy_entity"] = v
             out.pop("no_power", None)
             continue
+        if k == "temp_maaler":
+            if not v:
+                out.pop("temp_entity", None)
+                out.pop("temp_max", None)
+                continue
+            if hass.states.get(v) is None:
+                raise ValueError(f"{v} findes ikke")
+            out["temp_entity"] = v
+            continue
         if v in (None, ""):
             out.pop(ck, None)
             continue
@@ -567,6 +582,11 @@ def apply_guard(hass: Any, cfg: dict[str, Any], guard: dict[str, Any]) -> dict[s
             n = float(v)
         except (TypeError, ValueError) as err:
             raise ValueError(f"{v} er ikke et tal") from err
+        if k == "temp_graense":
+            if not -40 <= n <= 30:
+                raise ValueError("Grænsen skal være mellem -40 og 30 °C")
+            out[ck] = n
+            continue
         if n < 0:
             raise ValueError("Tallet må ikke være negativt")
         if k == "max_slukket_min" and n == 0:

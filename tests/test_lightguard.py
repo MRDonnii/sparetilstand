@@ -50,7 +50,7 @@ def activate(guard):
 async def test_retry_only_missing_lamp_with_its_scene_values(hass, world):
     engine, guard, tasks, _ = world
 
-    async def call(domain, service, data):
+    async def call(domain, service, data, **_kw):
         hass.states.async_set(data["entity_id"], "on", {k: v for k, v in data.items() if k != "entity_id"})
         return True
 
@@ -58,7 +58,7 @@ async def test_retry_only_missing_lamp_with_its_scene_values(hass, world):
     activate(guard)
     await tasks.pop()
     engine.call.assert_awaited_once_with("light", "turn_on", {
-        "entity_id": "light.b", "brightness": 103, "color_temp_kelvin": 2202, "transition": 0})
+        "entity_id": "light.b", "brightness": 103, "color_temp_kelvin": 2202, "transition": 0}, check=False)
     assert not guard.requests
 
 

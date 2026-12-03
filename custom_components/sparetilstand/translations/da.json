@@ -566,6 +566,12 @@
       },
       "forvarmning": {
         "name": "Forvarm før dyre perioder"
+      },
+      "tjek": {
+        "name": "Tjek efter hver handling"
+      },
+      "slutrapport": {
+        "name": "Besked hvis noget ikke kom tilbage"
       }
     },
     "select": {
@@ -615,6 +621,9 @@
       },
       "svagt_procent": {
         "name": "Svagt lys"
+      },
+      "nedetid_timer": {
+        "name": "Sæt alt tilbage efter nedetid på"
       }
     },
     "sensor": {
@@ -1117,8 +1126,20 @@
         "taendt_min": {
           "name": "Tændt i (min)",
           "description": "Så længe er den tændt mellem to slukninger (med Højst slukket)."
+        },
+        "temp_maaler": {
+          "name": "Temperaturmåler",
+          "description": "Køleskab/fryser: en føler inde i den. Over grænsen tændes den med det samme og holdes tændt, til den er kold igen. Tom: ingen måler."
+        },
+        "temp_graense": {
+          "name": "Grænse (°C)",
+          "description": "Over den tændes den. Tom: 8 °C for et køleskab, -15 °C for en fryser."
         }
       }
+    },
+    "proev_igen": {
+      "name": "Prøv igen",
+      "description": "Sender det, der ikke fulgte med (efter tjekket eller ved periodens slut), igen og tjekker det igen."
     }
   },
   "selector": {

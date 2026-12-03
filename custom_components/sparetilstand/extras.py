@@ -930,7 +930,7 @@ class ExtrasMixin:
         sent = False
         for target in targets:
             svc = target.split(".", 1)[1] if target.startswith("notify.") else target
-            sent |= await self.call("notify", svc, {"title": "Sparetilstand i dag", "message": msg, "data": data})
+            sent |= await self.call("notify", svc, {"title": "Sparetilstand i dag", "message": msg, "data": data}, check=False)
         if sent and day and not self.simulating:
             self.est()["report_day"] = day
             self.save()
@@ -1122,7 +1122,7 @@ class ExtrasMixin:
 
     async def _al_manual(self, lights: list[str], manual: bool) -> None:
         for sw, ls in self.al_switches(lights).items():
-            await self.call("adaptive_lighting", "set_manual_control", {"entity_id": sw, "lights": ls, "manual_control": manual})
+            await self.call("adaptive_lighting", "set_manual_control", {"entity_id": sw, "lights": ls, "manual_control": manual}, check=False)
         held = set(self.data.get("al_manual") or [])
         self.data["al_manual"] = sorted(held | set(lights)) if manual else sorted(held - set(lights))
 
@@ -1174,7 +1174,7 @@ class ExtrasMixin:
             off = [e for e in on_members if (x := self.hass.states.get(e)) is not None and x.state != STATE_ON]
             if off:
                 await self._al_manual(members, True)
-                await self.call("scene", "turn_on", {"entity_id": scene, "transition": 0})
+                await self.call("scene", "turn_on", {"entity_id": scene, "transition": 0}, check=False)
             res.update({"scene": scene, "lys": members, "sendt": off})
             return res
         # Only lamps that are off or clearly brighter: a flapping presence sensor must not re-send commands
@@ -1194,7 +1194,7 @@ class ExtrasMixin:
             # Straight to the preset in as few calls as possible: warm white where the lamp can, no fade.
             warm = {e for e in todo if "color_temp" in self._modes(e)}
             for data in LP.call_groups(p, todo, warm, PROFILE_KELVIN):
-                await self.call("light", "turn_on", data)
+                await self.call("light", "turn_on", data, check=False)
         res["sendt"] = todo
         return res
 

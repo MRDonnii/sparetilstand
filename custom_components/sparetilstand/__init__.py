@@ -140,8 +140,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         out: dict = {}
         for eng in _engines(hass):
             try:
-                guard = {k: call.data[k] for k in ("maaler", "under_watt", "hvile_min", "max_slukket_min", "taendt_min")
-                         if k in call.data}
+                guard = {k: call.data[k] for k in ("maaler", "under_watt", "hvile_min", "max_slukket_min", "taendt_min",
+                                                    "temp_maaler", "temp_graense") if k in call.data}
                 out = {"del": await eng.add_device(call.data["entity_id"], call.data.get("navn"),
                                                    call.data.get("vaerdi"), call.data.get("handlinger"), guard)}
             except ValueError as err:
@@ -274,6 +274,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         vol.Optional("hvile_min"): vol.Any(None, "", vol.Coerce(float)),
         vol.Optional("max_slukket_min"): vol.Any(None, "", vol.Coerce(float)),
         vol.Optional("taendt_min"): vol.Any(None, "", vol.Coerce(float)),
+        # 0.1.0b20: fridge/freezer by temperature
+        vol.Optional("temp_maaler"): vol.Any(None, "", cv.entity_id),
+        vol.Optional("temp_graense"): vol.Any(None, "", vol.Coerce(float)),
     }
     hass.services.async_register(
         DOMAIN, "tilfoej_enhed", _add_device,
@@ -299,6 +302,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     hass.services.async_register(DOMAIN, "ret_enhed", _edit_device,
                                  schema=vol.Schema({vol.Required("del"): cv.string, **guard_fields}))
+
+    async def _retry_checks(call: ServiceCall) -> ServiceResponse:
+        """0.1.0b20: "Prøv igen" – send what did not follow (after a check or at the end of a period) again."""
+        n = 0
+        for eng in _engines(hass):
+            n += await eng.verify.retry()
+        return {"antal": n}
+
+    hass.services.async_register(DOMAIN, "proev_igen", _retry_checks, schema=vol.Schema({}),
+                                 supports_response=SupportsResponse.OPTIONAL)
     updown = vol.In(["op", "ned"])
     for name, schema in (
         ("opret_kategori", {vol.Required("navn"): cv.string}),

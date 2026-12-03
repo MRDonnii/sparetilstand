@@ -404,7 +404,7 @@ class WarnMixin:
         for target in m["notify"]:
             svc = target.split(".", 1)[1] if target.startswith("notify.") else target
             payload = {"title": title, "message": m["besked"], "data": data}
-            await self.call("notify", svc, payload)
+            await self.call("notify", svc, payload, check=False)
         if m["hoejttaler"]:
             if self.simulating:
                 self.log(f"(prøvekørsel) ville sige i {m['hoejttaler']}: {m['tale']}")

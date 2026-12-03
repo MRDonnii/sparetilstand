@@ -198,14 +198,17 @@ class LightPart(Part):
         aut = {}
         if ctx["light"] == "Slukket":
             aut = {e: self.state(e) for e in self.opts.get(CONF_LIGHT_AUTOMATIONS, [])}
+        out = {"amb": amb, "aut": aut}
+        await self.engine.pre_save(self.key, out)  # 0.1.0b20: on disk before anything is switched
         await self._off([e for e, s in {**amb, **aut}.items() if s == STATE_ON])
-        return {"amb": amb, "aut": aut}
+        return out
 
     async def keep(self, ctx, saved):
         # Lights may go from Slukket to Svagt (or back) while the part is on.
         aut = saved.get("aut", {})
         if ctx["light"] == "Slukket" and not aut and self.opts.get(CONF_LIGHT_AUTOMATIONS):
             aut = {e: self.state(e) for e in self.opts.get(CONF_LIGHT_AUTOMATIONS, [])}
+            await self.engine.pre_save(self.key, dict(saved, aut=aut))
             await self._off([e for e, s in aut.items() if s == STATE_ON])
             return dict(saved, aut=aut)
         if ctx["light"] != "Slukket" and aut:
@@ -255,10 +258,12 @@ class ScreenPart(Part):
         sel = self.sel(ctx)
         scr = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, []) if sel is None or e in sel}
         aut = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_AUTOMATIONS, [])}
+        out = {"s": scr, "aut": aut}
+        await self.engine.pre_save(self.key, out)  # 0.1.0b20: on disk before anything is switched
         await self._off([e for e, s in aut.items() if s == STATE_ON])
         if not self._busy() and (self._always() or self._present() is not True):
             await self._off([e for e, s in scr.items() if s == STATE_ON])
-        return {"s": scr, "aut": aut}
+        return out
 
     async def keep(self, ctx, saved):
         sel = self.sel(ctx)
@@ -270,9 +275,10 @@ class ScreenPart(Part):
             scr = dict(saved.get("s", {}))
             new = {e: self.state(e) for e in self.opts.get(CONF_SCREEN_ENTITIES, []) if e in sel and e not in scr}
             if new:
+                saved = dict(saved, s={**scr, **new})
+                await self.engine.pre_save(self.key, saved)
                 if not self._busy() and (self._always() or self._present() is not True):
                     await self._off([e for e, s in new.items() if s == STATE_ON])
-                saved = dict(saved, s={**scr, **new})
         # "always": a screen someone woke (touch) goes off again after a short while.
         if not self._always() or self._busy():
             return saved
@@ -327,9 +333,11 @@ class DecorPart(Part):
         ctl = {e: self.state(e) for e in self.opts.get(CONF_DECOR_CONTROLLERS, [])}
         ent = {e: self.state(e) for e in self.opts.get(CONF_DECOR_ENTITIES, []) if sel is None or e in sel}
         w = sum(self.engine.power_of(e) for e, s in ent.items() if s == STATE_ON)
+        out = {"ctl": ctl, "ent": ent, "w": round(w, 1)}
+        await self.engine.pre_save(self.key, out)  # 0.1.0b20: on disk before anything is switched
         await self._off([e for e, s in ctl.items() if s == STATE_ON])
         await self._off([e for e, s in ent.items() if s == STATE_ON])
-        return {"ctl": ctl, "ent": ent, "w": round(w, 1)}
+        return out
 
     def saved_state(self, saved, entity):
         return (saved.get("ent") or {}).get(entity)
@@ -359,8 +367,9 @@ class DecorPart(Part):
         for e in gone:
             ent.pop(e)
         add = {e: self.state(e) for e in new}
-        await self._off([e for e, s in add.items() if s == STATE_ON])
         ent.update(add)
+        await self.engine.pre_save(self.key, dict(saved, ent=ent))
+        await self._off([e for e, s in add.items() if s == STATE_ON])
         w = sum(self.engine.power_of(e) for e, s in ent.items() if s == STATE_ON)
         return dict(saved, ent=ent, w=round(w, 1))
 
@@ -405,6 +414,7 @@ class HeatPart(Part):
         sel = self.sel(ctx)
         units, w, wd = self._snap([u for u in self.units() if sel is None or u[HP_CLIMATE] in sel])
         saved = {"extra": extra, "u": units, "w": round(w, 1), "wd": round(wd, 1)}
+        await self.engine.pre_save(self.key, saved)  # 0.1.0b20: on disk before anything is switched
         await self._off([e for e, s in extra.items() if s == STATE_ON])
         await self._switch_off(units)
         return saved
@@ -549,8 +559,9 @@ class HeatPart(Part):
         have |= set(saved.get("man") or [])  # 0.1.0b13: switched on by hand – not switched off again this period
         add, _w, _wd = self._snap([u for u in self.units() if add_new and u[HP_CLIMATE] in sel and u[HP_CLIMATE] not in have])
         if add:
-            await self._switch_off(add)
             new["u"] = [*rows, *add]
+            await self.engine.pre_save(self.key, new)  # 0.1.0b20
+            await self._switch_off(add)
         out = [r for r in self._rows(new) if r["id"] not in sel]
         ud = dict(saved.get("ud") or {"u": []})
         if out:
@@ -825,6 +836,7 @@ class VentPart(Part):
         saved.update(nn=t["n"], nx=t["x"], nl=t["l"])
         if self.mode_override is not None:
             saved["lm"] = self.lowest_mode
+        await self.engine.pre_save(self.key, saved)  # 0.1.0b20: on disk before anything is set
         await self._write(saved, t)
         return saved
 
@@ -1068,6 +1080,7 @@ class ExhaustPart(Part):
                  "gs": self.state(o.get(CONF_EXHAUST_SWITCH)) if o.get(CONF_EXHAUST_SWITCH) else None}
         saved["gp"] = ga == STATE_ON and not self.needed()
         if saved["gp"]:
+            await self.engine.pre_save(self.key, saved)  # 0.1.0b20: on disk before anything is switched
             await self._pause(saved)
         return saved
 
@@ -1100,6 +1113,12 @@ CUSTOM_DOMAINS = [*SWITCH_LIKE, "light", "fan", "select", "input_select", "numbe
 CUSTOM_HOLD_S = 300.0  # after "in use" ends, wait this long before saving again
 CUSTOM_RESTORE_MAX_S = 6 * 3600.0  # keep trying to put back an unavailable entity this long
 CUSTOM_CHEAP_MAX_H = 6.0  # 0.1.0b9: "put back in the cheapest hour" waits at most this long by default
+# 0.1.0b20 (forslag 4): fridge/freezer by temperature – default limits and the margin before it may go off again
+FRIDGE_MAX_C = 8.0
+FREEZER_MAX_C = -15.0
+TEMP_MARGIN_C = 2.0
+TEMP_DOMAINS = (*SWITCH_LIKE, "light", "fan")
+FREEZER_WORDS = ("frys", "freez", "kumme")
 
 
 def custom_value_text(domain: str, value: Any, unit: str | None = None) -> str:
@@ -1189,7 +1208,41 @@ class CustomPart(Part):
         return inherit_levels(lv, self.cfg.get("levels_n"))
 
     def entities(self) -> list[str]:
-        return [e for e in (self.entity, self.cfg.get("busy_entity")) if e]
+        return [e for e in (self.entity, self.cfg.get("busy_entity"), self.cfg.get("temp_entity")) if e]
+
+    # ------------------------------------------------------------------ 0.1.0b20: temperature guard (forslag 4)
+    def is_freezer(self) -> bool:
+        from .categories import fold  # noqa: PLC0415
+
+        text = fold(f"{self.cfg.get('name') or ''} {self.entity}")
+        return any(w in text for w in FREEZER_WORDS)
+
+    def temp_default(self) -> float:
+        return FREEZER_MAX_C if self.is_freezer() else FRIDGE_MAX_C
+
+    def temp_limit(self) -> float:
+        v = _f(self.cfg.get("temp_max"), None)
+        return self.temp_default() if v is None else v
+
+    def temp_guarded(self) -> bool:
+        """A temperature sensor is set, and the device is switched off while saving."""
+        return bool(self.cfg.get("temp_entity")) and self.domain in TEMP_DOMAINS and str(self.value()) == "off"
+
+    def temp_now(self) -> float | None:
+        return self.num(self.cfg.get("temp_entity"), None) if self.cfg.get("temp_entity") else None
+
+    def temp_hot(self) -> bool:
+        """Over the limit, or the sensor cannot be read (the safe side: on)."""
+        t = self.temp_now()
+        return t is None or t > self.temp_limit()
+
+    def temp_cold(self) -> bool:
+        t = self.temp_now()
+        return t is not None and t <= self.temp_limit() - TEMP_MARGIN_C
+
+    def _temp_text(self) -> str:
+        t = self.temp_now()
+        return "måleren kan ikke læses" if t is None else f"{t:g} °C".replace(".", ",")
 
     def rest_s(self) -> float:
         """0.1.0b15: how long it must be quiet (under the limit) before it counts as not in use. Own setting
@@ -1331,6 +1384,13 @@ class CustomPart(Part):
         if self.busy() and not self._forced(ctx):
             self.waiting = True
             return None
+        if self.temp_guarded() and self.temp_hot():
+            # 0.1.0b20: too warm (or the sensor cannot be read): it stays on until it is cold enough.
+            if not self.waiting:
+                self.engine.log(f"{self.cfg.get('name') or self.entity} er for varm ({self._temp_text()}) – "
+                                "slukkes ikke nu")
+            self.waiting = True
+            return None
         self.waiting = False
         prev = self.snapshot()
         if prev is None:
@@ -1371,9 +1431,27 @@ class CustomPart(Part):
     async def keep(self, ctx, saved):
         if saved.get("rs") or "rt" in saved:
             # Saving again while it waited to be put back (unreachable, or waiting for a cheap hour).
+            if self.temp_guarded() and self.temp_hot():
+                return dict({k: v for k, v in saved.items() if k not in ("rs", "rt")}, th=time.time())
             await self._set(self.value())
             return {k: v for k, v in saved.items() if k not in ("rs", "rt")}
         now = time.time()
+        if self.temp_guarded() and str(saved.get("v", self.cfg.get("value", "off"))) == "off":
+            # 0.1.0b20: over the limit -> on at once, and held on until it is the margin under the limit again.
+            name = self.cfg.get("name") or self.entity
+            if saved.get("th"):
+                if self.temp_cold():
+                    await self._set(self.value())
+                    self.engine.log(f"{name} er kølet ned ({self._temp_text()}) – slukkes igen")
+                    return dict({k: v for k, v in saved.items() if k not in ("th", "cyc")}, ot=now)
+                if self.state(self.entity) == "off":
+                    await self._set("on")  # it must stay on while it is too warm
+                return saved
+            if self.temp_hot():
+                await self._set("on")
+                self.engine.log(f"{name} er for varm ({self._temp_text()}, grænse "
+                                f"{self.temp_limit():g} °C) – tændt, til den er kølet ned".replace(".", ","))
+                return dict({k: v for k, v in saved.items() if k != "cyc"}, th=now)
         if str(saved.get("v", self.cfg.get("value", "off"))) == str(self.value()):
             cyc = await self._cycle(saved, now)
             if cyc is not None:
@@ -1410,7 +1488,7 @@ class CustomPart(Part):
         prev = saved.get("prev") or {}
         if self.only_if_unchanged() and not self.still_saving(saved.get("v")):
             return None  # changed by hand while saving: leave it as the user set it
-        if self.cfg.get("restore_cheap") and not ctx.get("now") and self.snapshot() != prev:
+        if self.cfg.get("restore_cheap") and not ctx.get("now") and not ctx.get("haste") and self.snapshot() != prev:
             now = time.time()
             at = saved.get("rt")
             if not isinstance(at, (int, float)):
@@ -1488,10 +1566,14 @@ class CustomPart(Part):
                 return f"Sættes tilbage kl. {at} (billigste time)", "wait"
             if saved.get("rs"):
                 return "Sættes tilbage, når den svarer igen", "wait"
+            if saved.get("th"):
+                return f"For varm ({self._temp_text()}) – tændt, til den er kølet ned", "wait"
             if saved.get("paused"):
                 return "I brug – sat tilbage så længe", "wait"
             return ("Slukket nu" if str(self.cfg.get("value")) == "off" else "Sparer nu"), "ok"
         if on and self.waiting:
+            if self.temp_guarded() and self.temp_hot():
+                return f"For varm ({self._temp_text()}) – slukkes ikke", "wait"
             return "Venter – i brug", "wait"
         return "", ""
 
