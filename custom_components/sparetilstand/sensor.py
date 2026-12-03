@@ -61,14 +61,16 @@ class SpareSensor(SpareEntity, SensorEntity):
             self._attr_native_unit_of_measurement = "kr"
             self._attr_suggested_display_precision = 2
             if key == "sparet_i_alt":
-                self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+                # 0.1.0b13: TOTAL (not TOTAL_INCREASING) – a total can go down (a part removed, a correction), and a
+                # drop must not be read as a meter reset by the statistics.
+                self._attr_state_class = SensorStateClass.TOTAL
         elif key == "forventet":
             self._attr_native_unit_of_measurement = "kr"
             self._attr_suggested_display_precision = 2
         elif key == "sparet_kwh_i_alt":
             self._attr_device_class = SensorDeviceClass.ENERGY
             self._attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-            self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+            self._attr_state_class = SensorStateClass.TOTAL
             self._attr_suggested_display_precision = 2
         elif key == "aktivt_niveau":
             self._attr_device_class = SensorDeviceClass.ENUM
@@ -189,7 +191,7 @@ def level_list(e) -> list[dict[str, Any]]:
 class PartTotal(SpareEntity, SensorEntity):
     """kr or kWh saved in total by one part (for HA's statistics graphs)."""
 
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_state_class = SensorStateClass.TOTAL  # 0.1.0b13: may go down (see SpareSensor)
 
     def __init__(self, engine, group: str, unit: str) -> None:
         super().__init__(engine, f"sparet_{group}_{unit}", "sensor")

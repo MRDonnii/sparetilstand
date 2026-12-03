@@ -288,7 +288,9 @@ def build_plan(slots: list[Slot], cfg: PlanSettings, tz: tzinfo) -> dict[str, li
                 seen.add(p["dag"])
                 d0 = datetime.combine(date.fromisoformat(p["dag"]), datetime.min.time(), tz)
                 d1 = datetime.combine(date.fromisoformat(p["dag"]) + timedelta(days=1), datetime.min.time(), tz)
-                plan.append(dict(p, start=d0.isoformat(), slut=d1.isoformat()))
+                # 0.1.0b13: a period of that day that goes on after midnight is not cut at midnight.
+                end = max([d1.timestamp(), *(ts(q["slut"]) for q in dyre if q["dag"] == p["dag"])])
+                plan.append(dict(p, start=d0.isoformat(), slut=_iso(end, tz) if end > d1.timestamp() else d1.isoformat()))
             elif not p["kor"]:
                 plan.append(p)
     else:
@@ -317,7 +319,10 @@ def hhmm(iso: str) -> str:
 
 def time_span(start: str, end: str) -> str:
     a, b = hhmm(start), hhmm(end)
-    return "hele dagen" if a == "00.00" and b == "00.00" else f"kl. {a}–{b}"
+    if a == "00.00" and ts(end) - ts(start) >= 23 * 3600:
+        # 0.1.0b13: "Hele dagen" can go on after midnight when a period of the day does.
+        return "hele dagen" if b == "00.00" else f"hele dagen og til kl. {b} natten efter"
+    return f"kl. {a}–{b}"
 
 
 def level_text(levels: list[dict[str, str]], names: dict[str, str] | None = None) -> str:

@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -282,8 +284,8 @@ class CellsMixin:
         return {k: self.cell(f"udelys:{k}", lvl) if live else ACT_NORMAL for k in self.outdoor_areas()}
 
     def blocked_rooms(self) -> list[str]:
-        """Rooms whose light must not turn on by itself now."""
-        if not self.data.get("on"):
+        """Rooms whose light must not turn on by itself now (0.1.0b13: none in dry run – nothing is really blocked)."""
+        if not self.data.get("on") or self.dry_run:
             return []
         lvl = self.data.get("active_level")
         return sorted(r["id"][4:] for r in self.cell_rows()
@@ -387,6 +389,8 @@ class CellsMixin:
         ent = reg.async_get(entity_id)
         if dom in NO_POWER_DOMAINS or (ent is not None and ent.platform == "adaptive_lighting"):
             cfg["no_power"] = True
+        if ent is not None and ent.platform == "adaptive_lighting":
+            cfg["only_if_unchanged"] = True  # 0.1.0b13: other automations switch AL during the period
         elif dom in (*SWITCH_LIKE, "light", "fan"):
             p = self.power_entity(entity_id)
             if p:
@@ -421,7 +425,9 @@ class CellsMixin:
             raise ValueError(f"{row_id} kan ikke fjernes")
         o = self.options
         d = self.data
-        ctx = {**self._ctx(), "now": True}
+        # 0.1.0b13: not "now" – a device that does not answer is put back when it is reachable again (the saved state
+        # is kept until then), never forgotten.
+        ctx = self._ctx()
         async with self._lock:
             prev_task = self._real_task
             if row["gruppe"] == "egne":
@@ -431,12 +437,17 @@ class CellsMixin:
                     # A real change is put back for real, also in dry run (as in the normal run).
                     self._real_task = None if saved.get("_dry") else asyncio.current_task()
                     try:
-                        left = None if saved.get("_dry") and not self.dry_run else await part.restore(ctx, saved)
+                        left = None if saved.get("_dry") and not self.dry_run else await part.restore(
+                            {**ctx, "now": bool(saved.get("_dry")) or part.snapshot() is not None}, saved)
                     finally:
                         self._real_task = prev_task
                     if left:
-                        _LOGGER.warning("Sparetilstand: %s could not be put back before it was removed", row_id)
-                    d["saved"].pop(row_id, None)
+                        # Unreachable now: kept (with its cfg) and put back by the normal run when it answers.
+                        d["saved"][row_id] = {**left, "_restoring": True, "_dry": saved.get("_dry", False),
+                                              "_t": saved.get("_t")}
+                        self.log(f"{part.entity} svarer ikke – sættes tilbage, når den er tilbage")
+                    else:
+                        d["saved"].pop(row_id, None)
                 cid = row_id[len(CUSTOM_PREFIX):]
                 change: dict[str, Any] = {CONF_CUSTOM_PARTS: [c for c in o.get(CONF_CUSTOM_PARTS) or []
                                                               if str(c.get("id")) != cid]}
@@ -447,7 +458,23 @@ class CellsMixin:
                 if saved is not None:
                     self._real_task = None if saved.get("_dry") else asyncio.current_task()
                     try:
-                        d["saved"][group] = await self.parts[group].release(ctx, saved, entity)
+                        part = self.parts[group]
+                        st = self.hass.states.get(entity)
+                        was = part.saved_state(saved, entity) if group != PART_HEAT else None
+                        if (was is not None and (st is None or st.state in ("unavailable", "unknown"))
+                                and not saved.get("_dry")):
+                            # 0.1.0b13: unreachable now – taken out of the group, and kept as a saved own part that is
+                            # put back (switched on again if it was on) when the device is back.
+                            d["saved"][group] = part.forget(saved, entity)
+                            if was == "on":
+                                cid = "rm_" + re.sub(r"[^a-z0-9_]", "_", entity.lower())
+                                d["saved"][f"{CUSTOM_PREFIX}{cid}"] = {
+                                    "cfg": {"id": cid, "entity": entity, "name": row["navn"], "value": "off"},
+                                    "prev": {"s": "on"}, "_restoring": True, "_dry": False, "_t": saved.get("_t"),
+                                    "rs": {"t0": time.time()}}
+                                self.log(f"{entity} svarer ikke – tændes igen, når den er tilbage")
+                        else:
+                            d["saved"][group] = await part.release(ctx, saved, entity)
                     finally:
                         self._real_task = prev_task
                 change = {}
