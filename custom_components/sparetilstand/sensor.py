@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import estimate as E
-from .const import LEVELS, PART_CUSTOM, PART_LIGHT, PART_ORDER
+from .const import LEVEL_AUTO, LEVEL_NAMES, LEVELS, PART_CUSTOM, PART_LIGHT, PART_ORDER, level_name
 from .entity import SpareEntity
 from .extras import GROUP_NAMES
 
@@ -116,6 +116,8 @@ class SpareSensor(SpareEntity, SensorEntity):
                 "niveau_dele": d["matrix"],
                 "aktivt_niveau": d.get("active_level"),
                 "valgt_niveau": d.get("level"),
+                "niveau_navne": LEVEL_NAMES,
+                "niveau_visning": level_name(d.get("active_level") or d.get("level"), d.get("level") == LEVEL_AUTO),
                 "lys_valg": d.get("light"),
                 "pris_nu": e.price_now(),
                 "dele": e.parts_list(),
@@ -138,7 +140,10 @@ class SpareSensor(SpareEntity, SensorEntity):
                 },
             }
         if k == "status":
-            return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level")}
+            return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),
+                    "niveau_visning": level_name(d.get("active_level") or d.get("level"), d.get("level") == LEVEL_AUTO)}
+        if k == "aktivt_niveau":
+            return {"visning": level_name(d.get("active_level"), d.get("level") == LEVEL_AUTO)}
         if k == "sparet_effekt":
             return {"kr_pr_time": e.kr_per_hour()}
         if k == "sparet_i_dag":

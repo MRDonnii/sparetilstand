@@ -4,7 +4,8 @@ A profile says which lamps in a room may turn on while Sparetilstand dims the li
 it is dark, and on which levels. A room marked "altid" (always dim, e.g. bathroom/toilet) turns on dimly even on
 Fuld, so one can find the way at night.
 
-Rules (the light choice follows the level matrix: Let = Normalt, Mellem = Svagt, Fuld = Slukket):
+Rules (the light choice follows the level matrix: Let = Normalt, Mellem = Svagt, Fuld/Høj = Slukket;
+in "Automatisk efter pris" one choice for all auto levels):
 - Normalt: profiles do nothing, rooms run as usual.
 - Svagt: rooms with a profile valid for the active level turn on only their chosen lamps, dimmed.
 - Slukket: only rooms marked "altid" turn on (dimmed); all others do not turn on by themselves.
@@ -45,6 +46,8 @@ def normalise(raw: Any) -> dict[str, dict[str, Any]]:
             "altid": bool(p.get("altid", False)),
             "niveauer": lv or list(PROFILE_LEVELS_DEFAULT),
             "lamper": lamper,
+            # 0.1.0b9: a Home Assistant scene with the room's preset (edited in HA's own scene editor).
+            "scene": p.get("scene") if isinstance(p.get("scene"), str) and p.get("scene", "").startswith("scene.") else None,
         }
     return out
 
@@ -88,8 +91,10 @@ def call_groups(profile: dict[str, Any], lamps: list[str], warm: set[str], kelvi
     return out
 
 
-def active_rooms(profiles: dict[str, dict[str, Any]], light: str, level: str | None) -> list[str]:
-    """Rooms whose lamps Sparetilstand turns on itself right now (instead of the room's own automation)."""
+def active_rooms(profiles: dict[str, dict[str, Any]], light: str, level: str | None, any_level: bool = False) -> list[str]:
+    """Rooms whose lamps Sparetilstand turns on itself right now (instead of the room's own automation).
+    any_level (0.1.0b9, "Automatisk efter pris"): the room's level list is not used, so the rooms stay the same when
+    the price moves the auto level."""
     if light == LIGHT_NORMAL:
         return []
     out = []
@@ -99,7 +104,7 @@ def active_rooms(profiles: dict[str, dict[str, Any]], light: str, level: str | N
         if light == LIGHT_OFF:
             if p.get("altid"):
                 out.append(area)
-        elif light == LIGHT_DIM and (p.get("altid") or level in p.get("niveauer", PROFILE_LEVELS_DEFAULT)):
+        elif light == LIGHT_DIM and (any_level or p.get("altid") or level in p.get("niveauer", PROFILE_LEVELS_DEFAULT)):
             out.append(area)
     return sorted(out)
 
