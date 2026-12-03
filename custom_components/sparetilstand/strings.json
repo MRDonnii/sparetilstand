@@ -134,6 +134,7 @@
         "description": "On 'Dim', lights that an automation turns on are capped at the dim percentage. Switches and the app work as always. For 'Off', add this condition to your own light automations (on the triggers that turn lights on): binary_sensor.sparetilstand_lys_blokeret is off. Examples are in the README.",
         "data": {
           "light_ambient": "Helpers to switch off while lights are dim or off",
+          "light_ambient_rooms": "Rooms where ambient helpers may be switched off",
           "dim_areas": "Rooms where automatic lights are dimmed",
           "dim_exclude": "Lights that are never dimmed",
           "dim_exclude_pattern": "Never dim lights whose id matches",
@@ -143,6 +144,7 @@
         },
         "data_description": {
           "light_ambient": "E.g. an 'ambient light' switch. Switched back on afterwards if it was on.",
+          "light_ambient_rooms": "Empty = the dim rooms and light profile rooms (the common rooms). Ambient helpers in other rooms, e.g. bedrooms and children's rooms, stay on. Helpers without a room count for the whole house.",
           "dim_areas": "Only lights an automation turns on are dimmed – never lights a person turns on.",
           "dim_exclude": "E.g. outdoor lights or night lights.",
           "dim_exclude_pattern": "Optional. A text pattern (regular expression), e.g. 'udendors|nat'.",
@@ -497,6 +499,7 @@
       "custom_domain": "This kind of device cannot be used here.",
       "custom_duplicate": "This device is already a part.",
       "levels_missing": "Choose at least one level.",
+      "levels_hidden": "This part is only used on levels that are no longer in use. Choose the levels it should save on.",
       "value_missing": "Choose a value.",
       "value_on_off": "Choose on or off.",
       "value_light": "Choose off, on or a percent from 1 to 100.",

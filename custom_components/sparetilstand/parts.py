@@ -9,6 +9,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
@@ -140,6 +141,14 @@ class Part:
         """0.1.0b10: put one entity of this group back now (it is removed from the list); the rest stays saving."""
         return saved
 
+    def saved_state(self, saved: dict[str, Any], entity: str) -> str | None:
+        """0.1.0b13: the state `entity` had when this group switched it ("on" = we switched it off), None if not ours."""
+        return None
+
+    def forget(self, saved: dict[str, Any], entity: str) -> dict[str, Any]:
+        """0.1.0b13: take `entity` out of the saved state without switching anything."""
+        return saved
+
     def sel(self, ctx: dict[str, Any]) -> set[str] | None:
         """0.1.0b10: the entities of this group to switch off at this level (None: all, as before)."""
         v = (ctx.get("sel") or {}).get(self.key)
@@ -166,7 +175,7 @@ class LightPart(Part):
         return list(self.opts.get(CONF_LIGHT_AMBIENT, [])) + list(self.opts.get(CONF_LIGHT_AUTOMATIONS, []))
 
     async def apply(self, ctx):
-        amb = {e: self.state(e) for e in self.opts.get(CONF_LIGHT_AMBIENT, [])}
+        amb = {e: self.state(e) for e in self.opts.get(CONF_LIGHT_AMBIENT, []) if self.engine.ambient_may_off(e)}
         aut = {}
         if ctx["light"] == "Slukket":
             aut = {e: self.state(e) for e in self.opts.get(CONF_LIGHT_AUTOMATIONS, [])}
@@ -257,6 +266,12 @@ class ScreenPart(Part):
         await self._off(idle)
         return saved
 
+    def saved_state(self, saved, entity):
+        return (saved.get("s") or {}).get(entity)
+
+    def forget(self, saved, entity):
+        return dict(saved, s={e: v for e, v in (saved.get("s") or {}).items() if e != entity})
+
     async def release(self, ctx, saved, entity):
         scr = dict(saved.get("s", {}))
         if entity in scr:
@@ -293,6 +308,12 @@ class DecorPart(Part):
         await self._off([e for e, s in ent.items() if s == STATE_ON])
         return {"ctl": ctl, "ent": ent, "w": round(w, 1)}
 
+    def saved_state(self, saved, entity):
+        return (saved.get("ent") or {}).get(entity)
+
+    def forget(self, saved, entity):
+        return dict(saved, ent={e: v for e, v in (saved.get("ent") or {}).items() if e != entity})
+
     async def release(self, ctx, saved, entity):
         ent = dict(saved.get("ent", {}))
         if entity in ent:
@@ -321,7 +342,10 @@ class DecorPart(Part):
         return dict(saved, ent=ent, w=round(w, 1))
 
     async def restore(self, ctx, saved):
-        await self._on([e for e, s in saved.get("ent", {}).items() if s == STATE_ON])
+        # 0.1.0b13: in daylight the lights stay off (the helpers that switch them come back on and do it at dusk).
+        day = self.state("sun.sun") == "above_horizon" and not ctx.get("now")
+        if not day:
+            await self._on([e for e, s in saved.get("ent", {}).items() if s == STATE_ON])
         await self._on([e for e, s in saved.get("ctl", {}).items() if s == STATE_ON])
 
     def watts(self, saved):
@@ -392,7 +416,32 @@ class HeatPart(Part):
         running = [r["id"] for r in rows if self.state(r["id"]) not in ("off", *BAD)]
         if running:
             await self.engine.call("climate", "set_hvac_mode", {"entity_id": running, "hvac_mode": "off"})
+        self._mark_off(rows)
         await self._cut_supply(rows)
+
+    def _mark_off(self, rows: list[dict[str, Any]]) -> None:
+        """0.1.0b13: remember that a unit was seen off after we switched it off ("so"); if it runs again later, a
+        person switched it on (see _manual)."""
+        if self.engine.simulating:
+            return
+        for r in rows:
+            if self.state(r["id"]) == "off":
+                r["so"] = True
+
+    def _manual(self, saved: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+        """0.1.0b13: a unit switched on by hand during the period (seen off after our switch-off, now running) is left
+        alone until the period ends: taken out of the saved rows (not cut again every minute, not put back after)."""
+        if self.engine.simulating or saved.get("rs"):
+            return saved
+        self._mark_off([r for r in rows if not r.get("so")])
+        man = [r for r in rows if r.get("so") and self.state(r["id"]) not in ("off", *BAD)]
+        if not man:
+            return saved
+        ids = {r["id"] for r in man}
+        for c in sorted(ids):
+            self.engine.log(f"Varmepumpe tændt i hånden: {c} får lov at køre resten af perioden")
+        return {**saved, "u": [r for r in rows if r["id"] not in ids],
+                "man": sorted(set(saved.get("man") or []) | ids)}
 
     def _settled(self, r: dict[str, Any]) -> bool:
         """0.1.0b12: the unit has stopped (mode off and drawing little), so its power may be cut without harm."""
@@ -434,6 +483,8 @@ class HeatPart(Part):
 
     async def keep(self, ctx, saved):
         rows = self._rows(saved)
+        saved = self._manual(saved, rows)
+        rows = self._rows(saved)
         if saved.get("rs"):
             # The period started again while the units were being switched back on: off again (nothing is
             # saved again – the saved state is still the one from before the mode).
@@ -461,6 +512,7 @@ class HeatPart(Part):
         back step by step (the same steps as at the end) while the others stay off."""
         new = dict(saved)
         have = {r["id"] for r in rows} | {r["id"] for r in (saved.get("ud") or {}).get("u", [])}
+        have |= set(saved.get("man") or [])  # 0.1.0b13: switched on by hand – not switched off again this period
         add, _w, _wd = self._snap([u for u in self.units() if add_new and u[HP_CLIMATE] in sel and u[HP_CLIMATE] not in have])
         if add:
             await self._switch_off(add)
@@ -874,6 +926,15 @@ class PlugsPart(Part):
                         w=round((_f(saved.get("w"), 0.0) or 0.0) + a["w"], 1))
         return dict(saved, wait_t=time.time())
 
+    def saved_state(self, saved, entity):
+        if entity in saved.get("off", []):
+            return STATE_ON
+        return "wait" if any(x.rstrip("*") == entity for x in saved.get("wait", [])) else None
+
+    def forget(self, saved, entity):
+        return dict(saved, off=[e for e in saved.get("off", []) if e != entity],
+                    wait=[x for x in saved.get("wait", []) if x.rstrip("*") != entity])
+
     async def release(self, ctx, saved, entity):
         if entity in saved.get("off", []):
             await self._on([entity])
@@ -1203,7 +1264,7 @@ class CustomPart(Part):
         if saved.get("paused"):
             return None
         prev = saved.get("prev") or {}
-        if self.cfg.get("only_if_unchanged") and not self.still_saving(saved.get("v")):
+        if self.only_if_unchanged() and not self.still_saving(saved.get("v")):
             return None  # changed by hand while saving: leave it as the user set it
         if self.cfg.get("restore_cheap") and not ctx.get("now") and self.snapshot() != prev:
             now = time.time()
@@ -1218,6 +1279,15 @@ class CustomPart(Part):
                 return saved
         await self._put_back(prev)
         return None
+
+    def only_if_unchanged(self) -> bool:
+        """Put back only when nobody changed it meanwhile. 0.1.0b13: Adaptive Lighting switches default to yes (other
+        automations switch them during the period, and putting back an old state would undo that)."""
+        v = self.cfg.get("only_if_unchanged")
+        if v is not None:
+            return bool(v)
+        ent = er.async_get(self.hass).async_get(self.entity)
+        return ent is not None and ent.platform == "adaptive_lighting"
 
     def restore_deadline(self, now: float) -> float:
         """Latest time to put it back: now + max hours, and not after the optional clock time (next occurrence)."""

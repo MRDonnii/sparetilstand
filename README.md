@@ -221,6 +221,32 @@ tilbage) bevares over genindlæsningen.
   der allerede var slukket, kommer tilbage. De kan ikke tilføjes som enheder og tælles ikke med som stik.
 - Tjenestekald til enheder afbrydes efter 30 sekunder (tæller som fejlet).
 
+### Rettelser fra kodegennemgangen (0.1.0b13)
+- **Prisudfald midt i en periode:** priserne huskes fra midnat i går, og en periode, planen kører, beholder sin start
+  og slut, mens prissensoren er væk. Den slukkes altså ikke og tændes igen. Gætte-priser (`forecast`) bruges kun
+  efter de rigtige priser, tæller ikke som "priser for i morgen" og starter aldrig en periode.
+- **Varmepumpe tændt i hånden** under en periode: den får lov at køre resten af perioden (strømmen afbrydes ikke igen,
+  og den "sættes ikke tilbage" bagefter).
+- **Egen del skifter enhed** midt i en periode: den gamle enhed sættes tilbage, den nye behandles som ny.
+- **Fjern enhed, der ikke svarer:** det gemte huskes, og enheden sættes tilbage (tændes igen), når den svarer.
+- **Nye niveauer 4/5** starter som en kopi af niveauet under (ikke "sluk alt"); lyset bliver aldrig "Slukket" ved
+  kopien (Svagt/rummets preset). Ved nye installationer er lyset på niveau 4/5 Svagt. Niveauer, du har sat op før,
+  kopieres ikke igen.
+- **Rediger egen del** efter færre niveauer: ingen niveauer er valgt på forhånd, og der vises en advarsel.
+- **Beskeder** (dagen før og dagsrapporten) tæller kun som sendt, når de faktisk blev sendt – ikke i prøvekørsel og
+  ikke ved fejl (så prøves igen).
+- **Svar fra telefonen** tjekkes (kun egne knapper med rigtig dato/række). "Sluk nu"/"Sluk når den er færdig" gælder
+  kun den periode, beskeden kom i.
+- **Hele dagen** fortsætter efter midnat, hvis en dyr periode den dag gør.
+- **Forvarmning** sættes tilbage, når termostaten svarer igen (op til 6 timer).
+- **Adaptive Lighting-dele** sættes som standard kun tilbage, hvis ingen har ændret dem imens.
+- **Pynt/udelys** tændes ikke igen ved periodens slut i dagslys (deres automation-hjælpere kommer tilbage).
+- **Stemningslys (ambient) pr. rum:** option *Rum hvor stemningslys-hjælpere må slukkes* (`light_ambient_rooms`).
+  Tom = rummene der dæmpes + rum med lysprofil (fællesrummene); hjælpere i soveværelse/børneværelser bliver tændt.
+  Hjælpere uden rum (en global kontakt) slukkes som før.
+- Sparet i alt-sensorerne bruger `state_class: total` (et fald læses ikke som en nulstilling). Ingen rum blokeres i
+  prøvekørsel. Ved genindlæsning stoppes alt arbejde, og der skrives ikke gamle data bagefter.
+
 ### Sluk med bekræft (0.1.0b11)
 Rækker med én enhed (stik, pynt, skærm, varmepumpe, udsugning og egne kontakter/lamper/blæsere/klimaanlæg) har ud over
 **Sluk** handlingen **Sluk med bekræft** (`sluk_bekraeft`). Ting der er i gang, slukkes så aldrig af sig selv:
@@ -506,6 +532,10 @@ anything; the rules are fixed.
 - **People decide:** a light a person switches on is never dimmed or switched off.
 - **Renamed entities** are followed automatically; **deleted** ones raise a repair issue that removes them with one click.
 - **Removing the integration** puts everything back first.
+- **0.1.0b13:** a gap in the price sensor never switches a running period off and on again (prices kept from midnight
+  yesterday, the running period keeps its start/end); forecast prices never override real ones; a heat pump switched
+  on by hand is left alone for the rest of the period; new levels 4/5 copy the level below (light never "Off");
+  ambient helpers are only switched off in the common rooms (option `light_ambient_rooms`).
 - One exception: a screen with a presence sensor is not switched back on when nobody is there at the end – its own
   automation switches it on when someone arrives.
 
