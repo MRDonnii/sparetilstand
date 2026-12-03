@@ -14,10 +14,13 @@ Den kan køre helt af sig selv efter elpriserne. Ingen AI styrer noget; reglerne
 > røre noget. Slå `switch.sparetilstand_provekorsel` fra, når du er tryg ved den.
 
 ## Det lover den (sikkerhed)
-- **Alt sættes tilbage, som det var.** Hver del gemmer tilstanden *før* den ændrer noget, og sætter den tilbage
-  bagefter. Det gemte ligger på disken, så en genstart (også et strømsvigt) midt i en periode ikke taber noget.
-- **Varmepumper** tændes først på strømmen igen; tilstand, temperatur og flag sættes tilbage, når enheden svarer
-  (og har haft 20 sekunder til at starte) – højst 10 minutter efter.
+- **Alt sættes tilbage, som det var før perioden – præcis.** Første gang Sparetilstand skal røre en enhed i en
+  periode, gemmes alt, hvad den skal tilbage til. Det gemte bliver ikke overskrevet, før perioden er slut – heller ikke
+  når niveauet skifter, når en enhed slippes og tages igen, eller ved en genstart. Det, der var slukket før, er slukket
+  bagefter. Se «Tilbage som før» nedenfor.
+- **Varmepumper** tændes først på strømmen igen (kun hvis strømmen var tændt før); tilstand, temperatur, blæser,
+  lameller, forvalg og flag sættes tilbage, når enheden svarer (og har haft 20 sekunder til at starte) – højst 10
+  minutter efter.
 - **Uden elpriser starter den ikke.** Forsvinder prissensoren midt i en periode, kører perioden færdig efter de
   priser, den allerede kendte (dagspriser ændrer sig ikke), og slutter til tiden. Efter 30 minutter uden priser
   kommer en besked under Indstillinger → Reparationer.
@@ -279,10 +282,12 @@ Rækker med én enhed (stik, pynt, skærm, varmepumpe, udsugning og egne kontakt
 
 - Slukket i forvejen → intet. Tændt men i hvile (under *Stik slukkes under* watt; en printer: printeren er fri) →
   slukkes som ved Sluk.
-- I brug → én besked på telefonen: "… er i gang. Skal den slukkes?" med **Sluk nu** / **Sluk når den er færdig** /
-  **Lad den køre i dag**, og – uden for stille tid (21–7) – en venlig besked i rækkens højttaler. Den får lov at køre
-  og slukkes, når den går i hvile, med det samme ved "Sluk nu", og slet ikke resten af dagen (til næste morgen) ved
-  "Lad den køre i dag" (sættes tilbage, hvis den var slukket).
+- I brug → én besked på telefonen: "… er i gang. Skal den slukkes?" med **Sluk nu** / **30 min mere** /
+  **Lad den køre** (0.1.0b21; samme knapper i kortet, så en kiosk/vægskærm kan svare), og – uden for stille tid
+  (21–7) – en venlig besked i rækkens højttaler. Den får lov at køre og slukkes, når den går i hvile, med det samme ved
+  "Sluk nu". "30 min mere" spørger igen efter 30 minutter. "Lad den køre" spørger ikke igen, før den har været slukket
+  og tændt (højst til næste morgen). Et svar fjerner spørgsmålet fra alle telefoner. Tjenesten
+  `sparetilstand.svar_spoergsmaal` (`del`, `svar`: SLUKNU/UDSAET/LADKOER) svarer på samme måde.
 - Tændt i hånden, efter at vi slukkede den → slukkes ikke igen i hvile; bruges den igen, spørges der igen.
 - En 3D-printer slukkes aldrig, mens den printer – heller ikke ved "Sluk"/"Sluk nu". Kan printerens effekt ikke læses,
   regnes den for at være i gang.
@@ -344,6 +349,32 @@ sammen. Det er kun visning – valgene på niveauerne står stadig på hver enhe
   (tjenesterne `ret_enhed` og `tilfoej_enhed`: `maaler`, `under_watt`, `hvile_min`, `max_slukket_min`, `taendt_min`).
 - ⓘ ved hver række forklarer, hvad hvert valg gør for netop den enhed (attributten `forklaring`/`info` i
   `del_matrix`), og "Sådan virker det" (`hjaelp`) samler de fælles regler.
+
+### Tilbage som før (0.1.0b21)
+- **Hvad der gemmes** (første gang en enhed røres i perioden):
+  - varmepumper og termostater: tilstand (varme/køl/slukket …), temperatur (eller laveste/højeste), blæser, lameller
+    (op/ned og til siden), forvalg, strømmen (stikket) og flagene;
+  - ventilation: trinene (normal/maks/min eller det faste trin);
+  - egne enheder: tænd/sluk (kontakter, hjælpere, automationer), valgt mulighed (select), tal (number), blæsere
+    (tændt, hastighed eller forvalg, svingning, retning), lys (tændt, lysstyrke, farvetemperatur/farve) og termostater
+    som ovenfor;
+  - stik, skærme, pynt, udsugning og lysets hjælpere/automationer: tændt eller slukket.
+- **Gemmes kun én gang pr. periode.** Skifter niveauet (Let → Høj → Mellem), slippes en enhed og tages igen, kommer en
+  ny enhed med på et højere niveau, eller genstarter HA, bruges stadig det, der blev gemt før Sparetilstand rørte
+  enheden. En enhed, der først kommer med midt i perioden, gemmes, som den er der – den er jo ikke rørt endnu.
+- **Slukket før = slukket bagefter.** En varmepumpe, hvis strøm var slukket før perioden, får ikke strøm bagefter.
+- **Rækkefølge for varmepumper:** strømmen først, så ventes der på, at enheden svarer (højst 10 minutter), så
+  tilstanden, så forvalg, blæser og lameller, og temperaturen til sidst. Hvert kald tjekkes bagefter (se «Tjek efter
+  hver handling»).
+- **En person bestemmer.** Ændrer en person en enhed i perioden (tænder den i hånden, eller ændrer den, efter den er sat
+  tilbage), bliver den, som personen satte den – den sættes ikke "tilbage" bagefter, og det tæller ikke som en fejl.
+- **Slutrapporten** sammenligner hver enhed felt for felt med tilstanden fra før (tilstand, temperatur, blæser,
+  lameller, forvalg, strøm, valg, tal, lysstyrke …) og skriver på almindeligt dansk, hvad der ikke passer, fx
+  «Stue varmepumpe: blæser skulle være «auto», men er «low»». «Prøv igen» sender alle felterne igen. Rapporten kommer
+  også, når sparetilstand slås fra i hånden.
+- Undtagelser (som før, og ikke fejl i rapporten): pynt-lys tændes ikke i dagslys (deres hjælpere gør det ved
+  mørkets frembrud), en skærm tændes ikke, hvis ingen er der, og en udsugning, der kører af sikkerhedsgrunde, lades
+  køre, når dens egen automation tager over.
 
 ### Spare-presets som scener (0.1.0b9)
 En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
@@ -504,9 +535,35 @@ af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvo
     spares, mod det sædvanlige i de samme timer – vises ved siden af summen af delene, erstatter den ikke.
   - Arten kan rettes pr. række med `data["spartype"]`/option `savings_kinds` (`spar`, `indhent`, `udskudt`).
 - Lys: ud fra en måler for alt lys (fx "Lys Total"); er det Powercalc, står der, at det er regnet ud fra lampernes styrke.
+- **Nye Powercalc-målere (0.1.0b21):** en Powercalc-måler, der lige er lavet, har ingen historik, så der var intet
+  sædvanligt forbrug og ingen besparelse. Nu regnes det baglæns ud fra lampernes/skærmens egen historik (tændt/slukket
+  og lysstyrke) med samme regel som Powercalc-måleren (tilstandene *fixed* og *linear*, med standby, kalibrering og
+  gange-faktor): det sædvanlige forbrug for de timer, måleren ikke har statistik for endnu, og den del af dagens
+  spare-periode, der gik, før besparelsen kunne tælles (før målerens første aflæsning regnes ud fra historikken,
+  derefter bruges måleren). I en Powercalc-gruppe behandles hver lampe for sig: en gammel lampe med egen statistik
+  beholder den, kun de nye regnes ud. Målerens egen statistik bruges, så snart den findes, og efter 14 dage regnes
+  intet længere baglæns. Andre Powercalc-tilstande (bibliotekets profiler/LUT, skabeloner, playbooks) regnes ikke ud –
+  den række venter på sin egen historik som før. Rækken viser fx "beregnet ud fra lampernes historik" (attributterne
+  `beregnet` og `beregnet_ud_fra` pr. række). Det sker af sig selv ved start og hver time;
+  `sparetilstand.genberegn_besparelse` regner det hele igen (uden at tælle noget to gange).
 - `sensor.sparetilstand_sparet_i_dag`/`_i_alt` er summen af delene. Attributten `besparelse` på `sensor.sparetilstand_dele`
   har `linjer` (korte tekster til kortet), `forklaring`, `ikke_maalt`, `trukket_fra_kr`, `flyttet_kr`, `hovedmaaler`.
   Pr. del findes `sensor.sparetilstand_sparet_<del>_kr`/`_kwh` til HA's statistik-grafer.
+
+## Pause, plan for i morgen (0.1.0b21)
+
+- **Pause**: "Pause i 1/2/3/4 timer / resten af dagen" i kortet, med tjenesten `sparetilstand.pause` (`timer` eller
+  `resten_af_dagen`) eller knapperne i beskeden "Sparetilstand er i gang", der kommer, når planen starter (kan slås fra:
+  *Besked når planen starter*; kommer ikke i stille tid, men når den er slut). Alt sættes tilbage med det samme, planen
+  starter ikke under pausen og fortsætter af sig selv bagefter. Pausen gemmes og gælder også efter en genstart.
+  `sparetilstand.genoptag` (eller "Fortsæt nu") stopper pausen. Slået til i hånden før pausen → slås til igen bagefter.
+  Pausen står i `sensor.sparetilstand_tekst`, i `pause_til` på hovedkontakten/status og i `pause` på dele-sensoren.
+- **Plan for i morgen**: `sensor.sparetilstand_plan` har `i_morgen` (perioder, niveauer med farve, hvad hvert niveau
+  slukker, forventet besparelse pr. periode og i alt efter den målte metode) og kortet viser den som en tidslinje.
+  Dagen-før-beskeden nævner, hvad hvert niveau slukker.
+- **Spring en periode over**: `sparetilstand.spring_periode` (`start` = periodens id, `spring: false` fortryder).
+- **Lås niveau for en dag**: `sparetilstand.laas_niveau` (`dato`, standard i morgen; `niveau`, tomt = fjern låsen).
+- Knapper i beskederne håndteres ét sted: også den gamle iOS-hændelse, og et tryk der kommer to gange, tæller én gang.
 
 ## Ekstra (alle slået fra som standard, undtagen dagsrapporten)
 - **Dagsrapport:** når dagens sidste spare-periode slutter: "Sparetilstand sparede ca. 23 kr i dag – mest på
@@ -596,10 +653,21 @@ anything; the rules are fixed.
 > Switch `switch.sparetilstand_provekorsel` off when you trust it.
 
 ### Guarantees
-- **Everything is put back as it was** – the state before the change is saved to disk first, so a restart (or a power
-  cut) in the middle of a period loses nothing.
-- **Heat pumps** get their power back first; mode, set point and flags are restored once the unit answers again (and
-  had 20 s to start), at the latest after 10 minutes.
+- **Everything is put back exactly as it was before the period** – the state before the change is saved to disk first,
+  so a restart (or a power cut) in the middle of a period loses nothing. 0.1.0b21: it is saved once per period, the
+  first time Sparetilstand is about to touch a device, and never overwritten while the period lasts (level changes,
+  a device released and taken again, a device joining on a higher level, restarts). What was off before stays off
+  (also a heat pump whose supply was off). Saved per type: thermostats/heat pumps – mode, set point (or low/high), fan,
+  swing (vertical and horizontal), preset, supply and flags; ventilation – the steps; own devices – on/off, select
+  option, number value, fan (on, speed or preset, oscillation, direction), light (on, brightness, colour temperature or
+  colour); plugs, screens, decoration, exhaust and light helpers – on/off.
+- **A person decides:** a device a person changes during the period (switched on by hand, or changed after it was put
+  back) is left as the person set it – it is not put "back", and the end report does not count it as an error.
+- **Heat pumps** get their power back first (only if it was on before); then Sparetilstand waits until the unit
+  answers (and had 20 s to start, at most 10 minutes), sets the mode, then preset, fan and swing, and the set point
+  last. Each call is read back and retried (the b20 check).
+- **The end report** compares every device field by field with the state from before the period and lists what does
+  not match in plain Danish; «Prøv igen» sends every field again. It also comes when the mode is switched off by hand.
 - **No prices, no start.** If the price sensor disappears during a period, the period finishes on the prices already
   known (day-ahead prices do not change) and ends on time. After 30 minutes without prices a repair issue appears.
 - **Safety before saving:** the exhaust runs again at once on high CO2 or while the 3D printer prints; ventilation
@@ -709,6 +777,15 @@ Screen: add `binary_sensor.sparetilstand_skaerm_blokeret` is `off` to the automa
 *Dim*, lights an automation or scene switched on in the chosen areas are capped at the dim percentage. Light profiles
 per room (Lights → Light per room) use the service `sparetilstand.taend_rum` – see the Danish example above. Both
 sensors are off in dry run.
+
+### Savings with new Powercalc meters (0.1.0b21)
+A Powercalc sensor created today has no history, so its row had no usual use and no saving. The usual use (for the
+hours before the meter's own statistics) and the part of today's period before the saving could be counted are now
+worked out backwards from the source entity's recorder history (on/off and brightness) with the sensor's own rule
+(modes *fixed* and *linear*, standby, calibrate, multiply factor). In a Powercalc group each member is handled on its
+own; members with their own statistics keep them. Other modes (library/LUT, templates, playbooks) are left alone. The
+row shows "beregnet ud fra lampernes historik" (`beregnet`, `beregnet_ud_fra`). It runs at start and every hour;
+`sparetilstand.genberegn_besparelse` works it out again without counting anything twice.
 
 ### FAQ
 - **HA restarts during a period?** Nothing is lost; the period continues and everything is restored on time.

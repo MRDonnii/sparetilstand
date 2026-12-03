@@ -19,6 +19,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from . import backfill as BF
 from . import estimate as E
 from . import lightprofiles as LP
 from . import plan as P
@@ -185,6 +186,12 @@ class ExtrasMixin:
         self.house_base: dict[str, float] = {}
         self._grid_ids: list[str] = []
         self._away_iv: list[list[float]] = []
+        # 0.1.0b21: rows whose meter is calculated (Powercalc) and still has no history are worked out backwards.
+        self.backfill = BF.Backfill(self)
+        try:
+            BF.ensure_service(self.hass)
+        except Exception:  # noqa: BLE001 - only the manual "work it out again" service
+            _LOGGER.debug("Sparetilstand: could not register the recalculation service", exc_info=True)
 
     # ------------------------------------------------------------------ 0.1.0b18: kind of saving per row
     def savings_kind(self, row: str, src: dict[str, Any] | None = None) -> str:
@@ -443,16 +450,38 @@ class ExtrasMixin:
             e.setdefault(k, v)
         return e
 
-    def _exclusions(self, row: str) -> list[list[float]]:
+    def _exclusions(self, row: str, since: float | None = None) -> list[list[float]]:
         """Hours left out of a row's normal use: when Sparetilstand had it (and its window after), and – 0.1.0b18 –
-        when the house was empty (the away entity)."""
+        when the house was empty (the away entity). 0.1.0b21: `since` = the row is saving now without a session (it
+        had no baseline yet), so the time since then is left out as well."""
         est = self.est()
         out = list(est["hist"].get(row, [])) + list(self._away_iv)
         acc = est["acc"].get(row) or {}
         for k in ("s", "p"):
             if acc.get(k):
                 out.append([float(acc[k].get("start", acc[k]["ts"])), time.time()])
+        if since is not None and not acc.get("s"):
+            out.append([since, time.time()])
         return out
+
+    def save_since(self, row: str, src: dict[str, Any]) -> float | None:
+        """0.1.0b21: since when the row has been saving (None when Sparetilstand is not on): when its part was
+        switched off/dimmed, else (lights) when the light choice was set, else when Sparetilstand was switched on."""
+        d = self.data
+        if not d.get("on") or self.dry_run:
+            return None
+        part = src.get("part")
+        saved = (d.get("saved") or {}).get(row if part == PART_CUSTOM else part) or {}
+        if saved.get("_t") and not saved.get("_dry"):
+            return float(saved["_t"])  # when the part was switched (kept while it stays switched)
+        if part == PART_LIGHT and d.get("light_since"):
+            return float(d["light_since"])
+        return float(d["session"]) if d.get("session") else None
+
+    async def async_recalc_savings(self) -> None:
+        """0.1.0b21 (service genberegn_besparelse): work the usual use and today's worked-out part out again."""
+        self.backfill.cache.clear()
+        await self.async_refresh_baselines(force=True, redo=True)
 
     async def _read_away(self) -> list[list[float]]:
         ent = self.options.get(CONF_AWAY_ENTITY)
@@ -499,7 +528,7 @@ class ExtrasMixin:
         st = self.hass.states.get(ids[0])
         return {"ids": ids, "kind": "power" if _is_power(st) else "energy", "how": "valgt" if chosen else "energi"}
 
-    async def async_refresh_baselines(self, force: bool = False) -> None:
+    async def async_refresh_baselines(self, force: bool = False, redo: bool = False) -> None:
         if self._base_busy:
             return
         srcs = self.row_sources(fresh=True)
@@ -532,11 +561,30 @@ class ExtrasMixin:
             same = bool(self.options.get(CONF_SAME_WEEKDAY))
             base: dict[str, dict[str, float]] = {}
             info: dict[str, int] = {}
+            # 0.1.0b21: calculated meters (Powercalc) without enough statistics: the missing hours from history.
+            w_end = dt_util.utcnow().replace(minute=0, second=0, microsecond=0).timestamp()
+            w_start = w_end - BASELINE_DAYS * 86400
+            try:
+                calc = await self.backfill.baseline_rows(srcs, stats, w_start, w_end)
+            except Exception:  # noqa: BLE001 - without it such a row simply waits for its own history
+                _LOGGER.exception("Sparetilstand: could not work out the history of calculated meters")
+                calc = {}
+            active = self.active_rows() if calc else set()
+            done_calc: dict[str, str] = {}
             for row, v in srcs.items():
                 if not v["ids"]:
                     continue
-                rows = E.hourly_rows({i: stats.get(i, []) for i in v["ids"]}, dict.fromkeys(v["ids"], v["kind"]),
-                                     self._exclusions(row))
+                if row in calc:
+                    acc = self.est()["acc"].get(row) or {}
+                    since = self.save_since(row, v) if row in active and not acc.get("s") else None
+                    hours = [w_start + i * BF.HOUR for i in range(BASELINE_DAYS * 24)]
+                    rows, n_calc = BF.combine_hours(calc[row], hours, self._exclusions(row, since))
+                    if n_calc:
+                        lvs = [lf for lv in self.backfill.leaves.get(row, {}).values() for lf in (lv or [])]
+                        done_calc[row] = BF.what_text(v["part"], lvs)
+                else:
+                    rows = E.hourly_rows({i: stats.get(i, []) for i in v["ids"]}, dict.fromkeys(v["ids"], v["kind"]),
+                                         self._exclusions(row))
                 # A machine runs on some days only: its typical hour is a trimmed mean (the median would be 0).
                 method = "trim" if self.savings_kind(row, v) == E.KIND_SHIFTED else "median"
                 base[row] = E.profile(rows, tz, same, method=method)
@@ -552,6 +600,11 @@ class ExtrasMixin:
             else:
                 self.house_base = {}
             self.baselines, self.base_info = base, info
+            self.backfill.rows = done_calc
+            try:
+                await self.backfill.fill_sessions(force=redo)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Sparetilstand: could not work out today's saving from history")
             self.compute_forecast()
             self.notify_entities()
         except Exception:  # noqa: BLE001 - savings are a nice-to-have; never break the engine
@@ -639,16 +692,14 @@ class ExtrasMixin:
     def planned_periods(self) -> list[dict[str, Any]]:
         """The next day with a planned period (running now or later): all its periods."""
         now = time.time()
-        pp = [p for p in self.plan["perioder"] if (p.get("kor") or self.runs(p)) and P.ts(p["slut"]) > now]
+        pp = [p for p in self.plan["perioder"] if (p.get("kor") or self.runs(p)) and P.ts(p["slut"]) > now
+              and not self.period_skipped(p)]
         if not pp:
             return []
         return [p for p in pp if p["dag"] == pp[0]["dag"]]
 
-    def compute_forecast(self) -> None:
-        pp = self.planned_periods()
-        if not pp:
-            self.forecast = {}
-            return
+    def expect_periods(self, pp: list[dict[str, Any]]) -> tuple[float, float, dict[str, tuple[float, float] | None]]:
+        """Expected (kWh, kr, per row) for the given periods (b18 rules; 0.1.0b21: also used per period for tomorrow)."""
         tz = dt_util.get_default_time_zone()
         cop, dh = self.heat_costs()
         rows: dict[str, tuple[float, float] | None] = {}
@@ -671,6 +722,14 @@ class ExtrasMixin:
             if got:
                 tk += got[0]
                 tkr += got[1]
+        return tk, tkr, rows
+
+    def compute_forecast(self) -> None:
+        pp = self.planned_periods()
+        if not pp:
+            self.forecast = {}
+            return
+        tk, tkr, rows = self.expect_periods(pp)
         self.forecast = {
             "dag": pp[0]["dag"],
             "periode": " og ".join(f"{P.hhmm(p['start'])}–{P.hhmm(p['slut'])}" for p in pp),
@@ -771,7 +830,20 @@ class ExtrasMixin:
             "sparetype": self.savings_kind(row, src),
             "venter": bool(acc and acc.get("p") and acc["p"].get("k") == E.KIND_SHIFTED),
             "indhenter": bool(acc and acc.get("p") and acc["p"].get("k") == E.KIND_REBOUND),
+            # 0.1.0b21: the meter is calculated (Powercalc); and the text when its numbers were worked out backwards
+            "beregnet": bool(src.get("ids")) and self.calculated(src),
+            "beregnet_ud_fra": self.calc_text(row),
         }
+
+    def calc_text(self, row: str) -> str | None:
+        """0.1.0b21: "beregnet ud fra lampernes historik" etc. when the row's usual use or today's saving was worked
+        out from the history of the lamps/screen, else None."""
+        if self.backfill.rows.get(row):
+            return self.backfill.rows[row]
+        bf = (self.est().get("bf") or {}).get(row) or {}
+        if bf.get("day") == dt_util.now().date().isoformat():
+            return bf.get("tekst")
+        return None
 
     def no_power(self, row: str) -> bool:
         """A custom part marked "uses no power itself" (e.g. an Adaptive Lighting switch): it needs no meter."""
@@ -795,7 +867,8 @@ class ExtrasMixin:
         extra = " – varmen fra den anden varmekilde er trukket fra" if self.heat_replaced(src) else ""
         if kind == E.KIND_REBOUND:
             extra += " – det den bruger ekstra bagefter, trækkes fra"
-        calc = " (lyset er beregnet ud fra lampernes styrke)" if self.calculated(src) else ""
+        worked = self.calc_text(row)
+        calc = f" ({worked})" if worked else (" (lyset er beregnet ud fra lampernes styrke)" if self.calculated(src) else "")
         return f"Ud fra {what}, samme timer de sidste {days} dage{extra}{calc}"
 
     def group_totals(self, today_only: bool = True) -> dict[str, tuple[float, float]]:

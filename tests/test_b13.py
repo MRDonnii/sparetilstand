@@ -17,7 +17,7 @@ from custom_components.sparetilstand import plan as P
 from custom_components.sparetilstand.const import DEFAULT_MATRIX, DOMAIN, LEVEL_4, LEVEL_5
 
 from .test_b10_devices import reloaded
-from .test_b11_confirm import CONSOLE, start
+from .test_b11_confirm import asks, CONSOLE, start
 from .test_config_flow import go, make_entry
 from .test_engine import OPTIONS, PRICE, calls, price_list, set_world, setup  # noqa: F401
 
@@ -331,7 +331,7 @@ async def test_day_report_counts_only_when_sent(hass, calls, monkeypatch):  # no
     assert eng.est()["report_day"] == ""
     await eng.set_dry_run(False)
     await eng.send_report("2026-12-03")
-    assert eng.est()["report_day"] == "2026-12-03" and len(calls["notify.mobile_app_example"]) == 1
+    assert eng.est()["report_day"] == "2026-12-03" and len(asks(calls)) == 1
 
 
 # ------------------------------------------------------------------------------------------------ LOW items
@@ -353,9 +353,9 @@ async def test_sluk_nu_is_bound_to_its_period(hass, calls, monkeypatch):  # noqa
     _, eng = await start(hass, monkeypatch, calls, states={"sensor.console_power": "120"})
     await eng.async_run(periodic=True)
     await hass.async_block_till_done()
-    actions = [a["action"] for a in calls["notify.mobile_app_example"][-1].data["data"]["actions"]]
+    actions = [a["action"] for a in asks(calls)[-1].data["data"]["actions"]]
     pid = eng.adv_period_id()
-    assert actions[0] == f"SPAREADV_SLUKNU:{CONSOLE}@{pid}" and actions[2] == f"SPAREADV_IKKEIDAG:{CONSOLE}"
+    assert actions[0] == f"SPAREADV_SLUKNU:{CONSOLE}@{pid}" and actions[2] == f"SPAREADV_LADKOER:{CONSOLE}"
     hass.bus.async_fire("mobile_app_notification_action", {"action": f"SPAREADV_SLUKNU:{CONSOLE}@123"})
     await hass.async_block_till_done()
     assert not eng.data["adv_run"][CONSOLE].get("now")  # from an older period: ignored

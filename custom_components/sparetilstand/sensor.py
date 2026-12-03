@@ -112,7 +112,8 @@ class SpareSensor(SpareEntity, SensorEntity):
             f = e.forecast
             return {"perioder": e.plan["perioder"], "dyre": e.plan["dyre"], "blocks": e.blocks(),
                     "forventet_kr": f.get("kr"), "forventet_kwh": f.get("kwh"), "forventet_dag": f.get("dag"),
-                    "forventet_periode": f.get("periode")}
+                    "forventet_periode": f.get("periode"),
+                    "i_morgen": e.tomorrow, "laast_niveau": d.get("lock_level") or None}
         if k == "dele":
             lv = e.levels()
             names = e.level_names()
@@ -156,12 +157,17 @@ class SpareSensor(SpareEntity, SensorEntity):
                 },
                 # 0.1.0b20: what did not follow after the read-back, and the last end report
                 "tjek": e.verify.view(),
+                # 0.1.0b21: the pause and the open questions (the card answers them on a kiosk/wall tablet)
+                "pause": e.pause_view(),
+                "spoergsmaal": e.adv_questions(),
+                "startbesked": bool(d.get("start_msg", True)),
             }
         if k == "status":
             return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),
                     "niveau_visning": e.level_name(d.get("active_level") or d.get("level"), d.get("level") == LEVEL_AUTO),
                     "niveau_antal": e.level_count(),
-                    "niveau_navn": e.level_names().get(d.get("active_level") or "", "")}
+                    "niveau_navn": e.level_names().get(d.get("active_level") or "", ""),
+                    "pause_til": (e.pause_view() or {}).get("til"), "pause_fra": (e.pause_view() or {}).get("fra")}
         if k == "aktivt_niveau":
             return {"visning": e.level_name(d.get("active_level"), d.get("level") == LEVEL_AUTO),
                     "navn": e.level_names().get(d.get("active_level") or "", "")}

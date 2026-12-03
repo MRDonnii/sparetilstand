@@ -16,6 +16,11 @@ from .test_engine import calls, set_world, setup  # noqa: F401
 CONSOLE = "stik:switch.console"
 
 
+def asks(calls):  # noqa: F811
+    """The questions sent (0.1.0b21: an answer also sends clear_notification to take the question away)."""
+    return [c for c in calls["notify.mobile_app_example"] if c.data.get("message") != "clear_notification"]
+
+
 def offs(calls):  # noqa: F811
     out = []
     for c in calls["homeassistant.turn_off"]:
@@ -64,9 +69,9 @@ async def test_in_use_asks_once_and_waits_then_standby_cuts(hass, calls, monkeyp
     _, eng = await start(hass, monkeypatch, calls, states={"sensor.console_power": "120"})
     await run(hass, eng)
     assert "switch.console" not in offs(calls)
-    n = calls["notify.mobile_app_example"]
+    n = asks(calls)
     assert len(n) == 1 and n[0].data["title"].endswith("er i gang")
-    assert [a["title"] for a in n[0].data["data"]["actions"]] == ["Sluk nu", "Sluk når den er færdig", "Lad den køre i dag"]
+    assert [a["title"] for a in n[0].data["data"]["actions"]] == ["Sluk nu", "30 min mere", "Lad den køre"]
     assert "højttaleren" in n[0].data["message"]
     play = calls["media_player.play_media"]
     assert len(play) == 1 and play[0].data["announce"] is True and play[0].data["entity_id"] == "media_player.room"
@@ -75,7 +80,7 @@ async def test_in_use_asks_once_and_waits_then_standby_cuts(hass, calls, monkeyp
     assert "switch.console" not in stik["off"] and all(not w.startswith("switch.console") for w in stik["wait"])
     # Asked once only.
     await run(hass, eng)
-    assert len(calls["notify.mobile_app_example"]) == 1 and len(calls["media_player.play_media"]) == 1
+    assert len(asks(calls)) == 1 and len(calls["media_player.play_media"]) == 1
     # Done playing: standby -> switched off as a plug (after the usual standby check).
     hass.states.async_set("sensor.console_power", "3")
     await run(hass, eng)
@@ -116,7 +121,7 @@ async def test_sluk_nu_then_not_today(hass, calls, monkeypatch):  # noqa: F811
     await run(hass, eng)
     eng.data["saved"]["stik"]["wait_t"] -= 120
     await run(hass, eng)
-    assert len(offs(calls)) == n_off and len(calls["notify.mobile_app_example"]) == 1
+    assert len(offs(calls)) == n_off and len(asks(calls)) == 1
     assert eng.data["adv_run"][CONSOLE].get("skip") == dt_util.now().date().isoformat()
     # The skip outlives the end of the period (a later period the same day).
     await eng.set_on(False)
@@ -127,7 +132,7 @@ async def test_sluk_nu_then_not_today(hass, calls, monkeypatch):  # noqa: F811
 async def test_quiet_hours_phone_only(hass, calls, monkeypatch):  # noqa: F811
     _, eng = await start(hass, monkeypatch, calls, quiet=True, states={"sensor.console_power": "120"})
     await run(hass, eng)
-    n = calls["notify.mobile_app_example"]
+    n = asks(calls)
     assert len(n) == 1 and "højttaleren" not in n[0].data["message"]
     assert not calls["media_player.play_media"] and not calls["music_assistant.play_announcement"]
     assert "switch.console" not in offs(calls)
@@ -136,14 +141,14 @@ async def test_quiet_hours_phone_only(hass, calls, monkeypatch):  # noqa: F811
 async def test_restart_keeps_the_state(hass, calls, monkeypatch):  # noqa: F811
     entry, eng = await start(hass, monkeypatch, calls, states={"sensor.console_power": "120"})
     await run(hass, eng)
-    assert len(calls["notify.mobile_app_example"]) == 1
+    assert len(asks(calls)) == 1
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     eng2 = entry.runtime_data
     eng2._started = True  # noqa: SLF001
     assert eng2.data["adv_run"][CONSOLE].get("asked") and eng2.data["on"] is True
     await run(hass, eng2)
-    assert len(calls["notify.mobile_app_example"]) == 1  # not asked again
+    assert len(asks(calls)) == 1  # not asked again
     assert "switch.console" not in offs(calls)
 
 
@@ -152,7 +157,7 @@ async def test_standby_cut_directly_and_manual_on_respected(hass, calls, monkeyp
     _, eng = await start(hass, monkeypatch, calls, row=row, speaker=False, states={"sensor.outdoor_spot_power": "2"})
     await run(hass, eng)
     assert "light.outdoor_spot" in offs(calls)  # standby: no question, off at once
-    assert not calls["notify.mobile_app_example"]
+    assert not asks(calls)
     hass.states.async_set("light.outdoor_spot", "off")
     await run(hass, eng)
     assert eng.data["adv_run"][row].get("cut")
@@ -165,15 +170,15 @@ async def test_standby_cut_directly_and_manual_on_respected(hass, calls, monkeyp
     # ... but used again -> the question comes again.
     hass.states.async_set("sensor.outdoor_spot_power", "40")
     await run(hass, eng)
-    assert len(calls["notify.mobile_app_example"]) == 1 and len(offs(calls)) == n_off
+    assert len(asks(calls)) == 1 and len(offs(calls)) == n_off
 
 
 async def test_printer_never_switched_off_while_printing(hass, calls, monkeypatch):  # noqa: F811
     row = "stik:switch.printer"
     _, eng = await start(hass, monkeypatch, calls, row=row, speaker=False, states={"sensor.printer_status": "printing"})
     await run(hass, eng)
-    n = calls["notify.mobile_app_example"]
-    assert len(n) == 1 and [a["title"] for a in n[0].data["data"]["actions"]] == ["Sluk når den er færdig", "Lad den køre i dag"]
+    n = asks(calls)
+    assert len(n) == 1 and [a["title"] for a in n[0].data["data"]["actions"]] == ["Sluk når den er færdig", "Lad den køre"]
     await eng.adv_answer(row, "SLUKNU")
     await run(hass, eng)
     assert "switch.printer" not in offs(calls)
@@ -225,7 +230,7 @@ async def test_matrix_settings_and_try(hass, calls, monkeypatch):  # noqa: F811
     res = await hass.services.async_call(DOMAIN, "proev_advarsel", {"del": CONSOLE, "kun_vis": True},
                                          blocking=True, return_response=True)
     assert res["titel"].endswith("er i gang") and res["lydfil"].endswith(".mp3")
-    assert not calls["notify.mobile_app_example"] and not calls["media_player.play_media"]
+    assert not asks(calls) and not calls["media_player.play_media"]
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, "set_advarsel", {"del": "ventilation", "hoejttaler": "media_player.room"},
                                        blocking=True)
@@ -234,6 +239,6 @@ async def test_matrix_settings_and_try(hass, calls, monkeypatch):  # noqa: F811
     # The test button sends for real (no answer buttons) and speaks.
     await hass.services.async_call(DOMAIN, "proev_advarsel", {"del": CONSOLE}, blocking=True, return_response=True)
     await hass.async_block_till_done()
-    n = calls["notify.mobile_app_example"]
+    n = asks(calls)
     assert len(n) == 1 and n[0].data["title"].startswith("Prøve:") and "actions" not in n[0].data["data"]
     assert len(calls["media_player.play_media"]) == 1
