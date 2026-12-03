@@ -53,18 +53,18 @@ def shelly_1pm_g3(hass, obj: str, mac: str, *, energy_obj: str | None = None, da
 
 HEAT = {**OPTIONS, "heat_pumps": [
     {"climate": "climate.kokken_varmepumpe", "name": "Køkken", "power": "sensor.varmepumper_varmepumpe_kokken_effekt"},
-    {"climate": "climate.1_sal_varmepumpe", "name": "1. sal", "power": "sensor.shelly1pmg3_cc8da25f5b88_effekt"},
+    {"climate": "climate.1_sal_varmepumpe", "name": "1. sal", "power": "sensor.shelly1pmg3_aabbcc000004_effekt"},
 ]}
 
 
 async def test_brother_shelly_gen3_picks_channel_energy_not_device_energy(hass, calls, monkeypatch):  # noqa: F811
     set_world(hass)
-    shelly_1pm_g3(hass, "varmepumper_varmepumpe_kokken", "CC8DA263FCE4", powercalc="varmepumpe_kokken")
-    shelly_1pm_g3(hass, "shelly1pmg3_cc8da25f5b88", "CC8DA25F5B88", powercalc="varmepumpe_1_sal")
+    shelly_1pm_g3(hass, "varmepumper_varmepumpe_kokken", "AABBCC000003", powercalc="varmepumpe_kokken")
+    shelly_1pm_g3(hass, "shelly1pmg3_aabbcc000004", "AABBCC000004", powercalc="varmepumpe_1_sal")
     _, eng = await setup(hass, monkeypatch, calls=calls, options=HEAT)
     src = eng.row_sources(fresh=True)
     assert src["varme0"]["ids"] == ["sensor.varmepumper_varmepumpe_kokken_energi"] and src["varme0"]["how"] == "auto"
-    assert src["varme1"]["ids"] == ["sensor.shelly1pmg3_cc8da25f5b88_energi"] and src["varme1"]["kind"] == "energy"
+    assert src["varme1"]["ids"] == ["sensor.shelly1pmg3_aabbcc000004_energi"] and src["varme1"]["kind"] == "energy"
     # From the switch, and from the relay's own sensors (if someone picked those as the part's meter).
     assert eng.find_meter("switch.varmepumper_varmepumpe_kokken") == [
         ("sensor.varmepumper_varmepumpe_kokken_energi", "energy")]
@@ -87,7 +87,7 @@ async def test_gen3_english_energy_and_device_energy(hass, calls, monkeypatch): 
 
 async def test_override_always_wins(hass, calls, monkeypatch):  # noqa: F811
     set_world(hass)
-    shelly_1pm_g3(hass, "varmepumper_varmepumpe_kokken", "CC8DA263FCE4", powercalc="varmepumpe_kokken")
+    shelly_1pm_g3(hass, "varmepumper_varmepumpe_kokken", "AABBCC000003", powercalc="varmepumpe_kokken")
     opts = {**HEAT, "energy_sources": {"varme0": "sensor.varmepumpe_kokken_device_energy"}}
     _, eng = await setup(hass, monkeypatch, calls=calls, options=opts)
     src = eng.row_sources(fresh=True)
@@ -120,26 +120,26 @@ async def test_tie_settled_by_recent_use(hass, calls, monkeypatch):  # noqa: F81
 
 
 async def test_user_parts_unchanged(hass, calls, monkeypatch):  # noqa: F811
-    """The user's own meters (names as on hyacintvej) resolve exactly as before 0.1.0b5."""
+    """The user's own meters (names as on a real install) resolve exactly as before 0.1.0b5."""
     set_world(hass)
-    g = _device(hass, "28372F390804")  # shelly1pmg3 Qlima garagen
-    _ent(hass, g, "switch.qlima_garagen", "28372F390804-switch:0", state="on")
-    _ent(hass, g, "sensor.qlima_garagen_power", "28372F390804-switch:0-power", POWER, name="Power")
-    _ent(hass, g, "sensor.qlima_garagen_energy", "28372F390804-switch:0-energy", ENERGY, name="Energy")
-    _ent(hass, g, "sensor.garagen_qlima_garagen_energy_returned", "28372F390804-switch:0-ret_energy", ENERGY,
+    g = _device(hass, "AABBCC000001")  # shelly1pmg3 Qlima garagen
+    _ent(hass, g, "switch.qlima_garagen", "AABBCC000001-switch:0", state="on")
+    _ent(hass, g, "sensor.qlima_garagen_power", "AABBCC000001-switch:0-power", POWER, name="Power")
+    _ent(hass, g, "sensor.qlima_garagen_energy", "AABBCC000001-switch:0-energy", ENERGY, name="Energy")
+    _ent(hass, g, "sensor.garagen_qlima_garagen_energy_returned", "AABBCC000001-switch:0-ret_energy", ENERGY,
          tk="energy_returned")
     for i, n in enumerate(("qlima_garagen_daily_energy", "qlima_garagen_monthly_energy",
                            "qlima_garagen_hourly_energy", "garagen_qlima_garagen_daglig_forbrug")):
         _ent(hass, g, f"sensor.{n}", f"um_g{i}", ENERGY, platform="utility_meter")
     for out, room in ((0, "stuen"), (1, "kokken")):
-        d = _device(hass, f"pro4pm_{out}")  # shellypro4pm-2805a5ca10e0 Output n
-        ch = f"2805A5CA10E0-switch:{out}"
+        d = _device(hass, f"pro4pm_{out}")  # shellypro4pm-aabbcc000002 Output n
+        ch = f"AABBCC000002-switch:{out}"
         _ent(hass, d, f"switch.teknikrum_qlima_{room}", ch, state="on")
         _ent(hass, d, f"sensor.teknikrum_qlima_{room}_power", f"{ch}-power", POWER, name="Power")
         _ent(hass, d, f"sensor.teknikrum_qlima_{room}_energy", f"{ch}-energy", ENERGY, name="Energy")
         _ent(hass, d, f"sensor.teknikrum_qlima_{room}_energy_returned", f"{ch}-ret_energy", ENERGY,
              tk="energy_returned")
-        _ent(hass, d, f"sensor.shellypro4pm_2805a5ca10e0_output_{out}_energy_consumed",
+        _ent(hass, d, f"sensor.shellypro4pm_aabbcc000002_output_{out}_energy_consumed",
              f"{ch}-consumed_energy_switch", ENERGY, tk="energy_consumed", name="Energy consumed")
         for i, n in enumerate(("daglig_forbrug", "hourly_energy", "monthly_energy")):
             _ent(hass, d, f"sensor.varmepumpe_{room}_{n}", f"um_{room}{i}", ENERGY, platform="utility_meter")
@@ -149,8 +149,8 @@ async def test_user_parts_unchanged(hass, calls, monkeypatch):  # noqa: F811
     _ent(hass, q, "sensor.varmepumpe_stuen_energy_this_month", "qlima-stuen-energy-month", ENERGY,
          platform="qlima_control")
     k = _device(hass, "kiosk")
-    _ent(hass, k, "sensor.teknikrum_th_kiosk_energy", "DCB4D9DE57B0-switch:0-energy", ENERGY, name="Energy")
-    _ent(hass, k, "sensor.shelly1pmminig3_dcb4d9de57b0_energy_consumed", "DCB4D9DE57B0-switch:0-consumed_energy_switch",
+    _ent(hass, k, "sensor.teknikrum_th_kiosk_energy", "AABBCC000005-switch:0-energy", ENERGY, name="Energy")
+    _ent(hass, k, "sensor.shelly1pmminig3_aabbcc000005_energy_consumed", "AABBCC000005-switch:0-consumed_energy_switch",
          ENERGY, tk="energy_consumed")
     hass.states.async_set("sensor.lys_total_energy", "321.0", ENERGY)
 

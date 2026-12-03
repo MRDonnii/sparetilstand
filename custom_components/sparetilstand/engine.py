@@ -1328,7 +1328,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
 
     def entity_area(self, entity_id: str) -> str | None:
         """The room of an entity: its own area, its device's area, else a room whose id or name is part of the
-        entity id/name (helpers seldom have an area, e.g. input_boolean.ambient_mads -> mads)."""
+        entity id/name (helpers seldom have an area, e.g. input_boolean.ambient_kid1 -> kid1)."""
         ent = er.async_get(self.hass).async_get(entity_id)
         if ent is not None and ent.area_id:
             return ent.area_id
