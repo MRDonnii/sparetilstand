@@ -85,6 +85,8 @@ RESTORABLE_HVAC = [*RUNNING_HVAC, "off"]
 HEAT_START_S = 20.0  # a heat pump gets this long to start up after it is reachable again
 HEAT_RESTORE_MAX_S = 600.0  # after this, try to put the settings back even if the unit does not look reachable
 HEAT_SETTLE_S = 120.0  # 0.1.0b12: the longest wait for a unit to stop before its supply is cut
+RESTORE_RETRY_MAX_S = 6 * 3600.0  # 0.1.0b18: a failed put-back is tried again this long
+HEAT_GIVE_UP_S = 900.0  # 0.1.0b18: a unit that does not stop in this time keeps its supply this period
 HEAT_IDLE_W = 30.0  # 0.1.0b12: under this (or the standby limit) a unit counts as stopped
 BAD = (STATE_UNAVAILABLE, STATE_UNKNOWN, None)
 
@@ -154,13 +156,30 @@ class Part:
         v = (ctx.get("sel") or {}).get(self.key)
         return None if v is None else set(v)
 
-    async def _on(self, ids: list[str]) -> None:
+    async def _on(self, ids: list[str]) -> bool:
+        """True when nothing had to be done or the call went through (0.1.0b18: the result is passed on)."""
         if ids:
-            await self.engine.call("homeassistant", "turn_on", {"entity_id": ids})
+            return await self.engine.call("homeassistant", "turn_on", {"entity_id": ids})
+        return True
 
-    async def _off(self, ids: list[str]) -> None:
+    async def _off(self, ids: list[str]) -> bool:
         if ids:
-            await self.engine.call("homeassistant", "turn_off", {"entity_id": ids})
+            return await self.engine.call("homeassistant", "turn_off", {"entity_id": ids})
+        return True
+
+    def _retry(self, saved: dict[str, Any], **left: Any) -> dict[str, Any] | None:
+        """0.1.0b18: a put-back that failed is kept and tried again on the next run (only what is still not back),
+        for at most RESTORE_RETRY_MAX_S; then it is given up with a warning in the log."""
+        now = time.time()
+        t0 = float(saved.get("rf_t0") or now)
+        if now - t0 >= RESTORE_RETRY_MAX_S:
+            _LOGGER.warning("Sparetilstand: could not put %s back for %s h; gave up", self.key,
+                            round(RESTORE_RETRY_MAX_S / 3600))
+            self.engine.log(f"Kunne ikke sætte {self.key} tilbage i {round(RESTORE_RETRY_MAX_S / 3600)} timer – opgivet")
+            return None
+        if "rf_t0" not in saved:
+            self.engine.log(f"Kunne ikke sætte {self.key} tilbage – prøver igen")
+        return {**saved, **left, "rf_t0": t0}
 
 
 # ---------------------------------------------------------------------------------------------- lights
@@ -196,7 +215,9 @@ class LightPart(Part):
 
     async def restore(self, ctx, saved):
         back = {**saved.get("amb", {}), **saved.get("aut", {})}
-        await self._on([e for e, s in back.items() if s == STATE_ON and self.state(e) != STATE_ON])
+        if not await self._on([e for e, s in back.items() if s == STATE_ON and self.state(e) != STATE_ON]):
+            return self._retry(saved)
+        return None
 
 
 # ---------------------------------------------------------------------------------------------- screen
@@ -281,10 +302,12 @@ class ScreenPart(Part):
         return saved
 
     async def restore(self, ctx, saved):
-        await self._on([e for e, s in saved.get("aut", {}).items() if s == STATE_ON])
+        ok = await self._on([e for e, s in saved.get("aut", {}).items() if s == STATE_ON])
         present = self._present()
         if present is not False:
-            await self._on([e for e, s in saved.get("s", {}).items() if s == STATE_ON and self.state(e) != STATE_ON])
+            ok = await self._on([e for e, s in saved.get("s", {}).items()
+                                 if s == STATE_ON and self.state(e) != STATE_ON]) and ok
+        return None if ok else self._retry(saved)
 
 
 # ---------------------------------------------------------------------------------------------- decor
@@ -344,9 +367,11 @@ class DecorPart(Part):
     async def restore(self, ctx, saved):
         # 0.1.0b13: in daylight the lights stay off (the helpers that switch them come back on and do it at dusk).
         day = self.state("sun.sun") == "above_horizon" and not ctx.get("now")
+        ok = True
         if not day:
-            await self._on([e for e, s in saved.get("ent", {}).items() if s == STATE_ON])
-        await self._on([e for e, s in saved.get("ctl", {}).items() if s == STATE_ON])
+            ok = await self._on([e for e, s in saved.get("ent", {}).items() if s == STATE_ON])
+        ok = await self._on([e for e, s in saved.get("ctl", {}).items() if s == STATE_ON]) and ok
+        return None if ok else self._retry(saved)
 
     def watts(self, saved):
         w = _f(saved.get("w"), 0.0) or 0.0
@@ -444,27 +469,36 @@ class HeatPart(Part):
                 "man": sorted(set(saved.get("man") or []) | ids)}
 
     def _settled(self, r: dict[str, Any]) -> bool:
-        """0.1.0b12: the unit has stopped (mode off and drawing little), so its power may be cut without harm."""
+        """0.1.0b12: the unit has stopped (mode off and drawing little), so its power may be cut without harm.
+        0.1.0b18: with a power meter, a missing or unreadable reading does not count as low."""
         if self.state(r["id"]) != "off":
             return False
         unit = next((u for u in self.units() if u[HP_CLIMATE] == r["id"]), {})
-        p = self.num(unit.get(HP_POWER), None) if unit.get(HP_POWER) else None
-        return p is None or p < max(self.engine.number("standby_watt"), HEAT_IDLE_W)
+        if not unit.get(HP_POWER):
+            return True
+        p = self.num(unit[HP_POWER], None)
+        return p is not None and p < max(self.engine.number("standby_watt"), HEAT_IDLE_W)
 
     async def _cut_supply(self, rows: list[dict[str, Any]]) -> None:
-        """Cut the supply of units whose supply we switch off – only once the unit has stopped, or after
-        HEAT_SETTLE_S at the latest (never in the middle of a defrost or a running compressor). Non-blocking: rows
-        still waiting keep the time ("ps") and the engine looks again shortly."""
+        """Cut the supply of units whose supply we switch off – only once the unit has really stopped (never in the
+        middle of a defrost or a running compressor). 0.1.0b18: no forced cut after a wait any more; a unit that has
+        not stopped after HEAT_GIVE_UP_S keeps its supply for the rest of the period ("nc") and the log says so.
+        Non-blocking: rows still waiting keep the time ("ps") and the engine looks again shortly."""
         now = time.time()
         cut = []
         for r in rows:
             sup = r.get("sup")
-            if not sup or r.get("q") != STATE_ON or self.state(sup) != STATE_ON:
+            if not sup or r.get("q") != STATE_ON or self.state(sup) != STATE_ON or r.get("nc"):
                 r.pop("ps", None)
                 continue
-            if self.engine.simulating or self._settled(r) or now - float(r.setdefault("ps", now)) >= HEAT_SETTLE_S:
+            if self.engine.simulating or self._settled(r):
                 cut.append(sup)
                 r.pop("ps", None)
+            elif now - float(r.setdefault("ps", now)) >= HEAT_GIVE_UP_S:
+                r.pop("ps", None)
+                r["nc"] = True
+                self.engine.log(f"{r['id']} stoppede ikke – strømmen til den bliver ved (afbrydes ikke under drift)")
+                _LOGGER.warning("Sparetilstand: %s did not stop; its supply %s is kept on", r["id"], sup)
         await self._off(cut)
         if any(r.get("ps") for r in rows):
             self.engine.run_later(20)
@@ -794,19 +828,33 @@ class VentPart(Part):
         await self._write(saved, t)
         return saved
 
+    async def _write_kept(self, saved: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
+        """0.1.0b18: write and remember a failed write ("pw"), so it is tried again on the next run (a safety raise
+        for high CO2/humidity must not be lost when the controller missed it once)."""
+        ok = await self._write(saved, t)
+        if ok:
+            return {k: v for k, v in saved.items() if k != "pw"}
+        if not saved.get("pw"):
+            self.engine.log("Ventilationen svarede ikke – prøver igen")
+        return {**saved, "pw": True}
+
     async def keep(self, ctx, saved):
         if saved.get("rs"):
             saved = {k: v for k, v in saved.items() if k != "rs"}  # saving again while it waited to be put back
             esc = int(saved.get("esc", ESC_SAVE))
             t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
-            await self._write(saved, t)
+            saved = await self._write_kept(saved, t)
+        elif saved.get("pw"):
+            esc = int(saved.get("esc", ESC_SAVE))
+            t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
+            saved = await self._write_kept(saved, t)
         if (self.mode_override is not None or "lm" in saved) and bool(
             saved.get("lm", self.opts.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST)) != self.lowest_mode:
             # 0.1.0b10: another level with another ventilation choice (one step down / lowest).
             esc = int(saved.get("esc", ESC_SAVE))
             t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
             saved = dict(saved, nn=t["n"], nx=t["x"], nl=t["l"], lm=self.lowest_mode)
-            await self._write(saved, t)
+            saved = await self._write_kept(saved, t)
         esc, why, fresh = self.safety(saved)
         if esc == saved.get("esc", ESC_SAVE) and why == saved.get("why", "") and not (fresh and esc):
             return saved
@@ -816,7 +864,7 @@ class VentPart(Part):
         if esc != saved.get("esc", ESC_SAVE):
             t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
             new.update(nn=t["n"], nx=t["x"], nl=t["l"])
-            await self._write(new, t)
+            new = await self._write_kept(new, t)
         return new
 
     async def restore(self, ctx, saved):
@@ -902,8 +950,11 @@ class PlugsPart(Part):
     async def apply(self, ctx):
         sel = self.sel(ctx)
         a = self._assess(None if sel is None else list(sel), [], ctx.get("force") or ())
+        out = {"off": a["off"], "wait": a["wait"], "w": a["w"], "wait_t": time.time()}
+        if a["off"]:
+            await self.engine.pre_save(self.key, out)  # 0.1.0b18: on disk before anything is switched
         await self._off(a["off"])
-        return {"off": a["off"], "wait": a["wait"], "w": a["w"], "wait_t": time.time()}
+        return out
 
     async def keep(self, ctx, saved):
         ov = self.engine.overridden() - set(ctx.get("force") or ())
@@ -920,9 +971,11 @@ class PlugsPart(Part):
             if gone or new or any(x.rstrip("*") not in sel for x in saved.get("wait", [])):
                 await self._on(gone)
                 a = self._assess(new, [], ctx.get("force") or ()) if new else {"off": [], "wait": [], "w": 0.0}
-                await self._off(a["off"])
                 saved = dict(saved, off=[e for e in saved.get("off", []) if e in sel] + a["off"],
                              wait=[x for x in saved.get("wait", []) if x.rstrip("*") in sel] + a["wait"])
+                if a["off"]:
+                    await self.engine.pre_save(self.key, saved)
+                await self._off(a["off"])
                 if a["wait"]:
                     # 0.1.0b15: a plug that just joined (e.g. switched on by hand to start a PC) gets its second
                     # check a minute later like at the start, not in this same run with an old timestamp.
@@ -933,9 +986,12 @@ class PlugsPart(Part):
             return saved
         a = self._assess(waiting, saved.get("wait", []), ctx.get("force") or ())
         if a["off"] or a["wait"] != saved.get("wait"):
+            new = dict(saved, off=saved.get("off", []) + a["off"], wait=a["wait"], wait_t=time.time(),
+                       w=round((_f(saved.get("w"), 0.0) or 0.0) + a["w"], 1))
+            if a["off"]:
+                await self.engine.pre_save(self.key, new)
             await self._off(a["off"])
-            return dict(saved, off=saved.get("off", []) + a["off"], wait=a["wait"], wait_t=time.time(),
-                        w=round((_f(saved.get("w"), 0.0) or 0.0) + a["w"], 1))
+            return new
         return dict(saved, wait_t=time.time())
 
     def saved_state(self, saved, entity):
@@ -954,7 +1010,10 @@ class PlugsPart(Part):
                     wait=[x for x in saved.get("wait", []) if x.rstrip("*") != entity])
 
     async def restore(self, ctx, saved):
-        await self._on(list(saved.get("off", [])))
+        ids = list(saved.get("off", []))
+        if await self._on(ids):
+            return None
+        return self._retry(saved, off=[e for e in ids if self.state(e) != STATE_ON])
 
     def watts(self, saved):
         return _f(saved.get("w"), 0.0) or 0.0, 0.0
@@ -1181,11 +1240,17 @@ class CustomPart(Part):
             return {"s": st.state, "t": st.attributes.get("temperature")}
         return {"s": st.state}
 
-    async def _set(self, value: Any) -> None:
+    async def _set(self, value: Any) -> bool:
+        """0.1.0b18: True when every call went through (or nothing had to be done)."""
         e, dom, v = self.entity, self.domain, str(value)
         cur = self.hass.states.get(e)
         num = _f(v, None)
-        call = self.engine.call
+        results: list[bool] = []
+
+        async def call(*args: Any) -> bool:
+            r = await self.engine.call(*args)
+            results.append(r)
+            return r
         if dom in SWITCH_LIKE:
             if self.state(e) != v:
                 await call("homeassistant", f"turn_{v}", {"entity_id": e})
@@ -1216,12 +1281,18 @@ class CustomPart(Part):
                     await call("climate", "set_temperature", {"entity_id": e, "temperature": num})
             elif self.state(e) != v:
                 await call("climate", "set_hvac_mode", {"entity_id": e, "hvac_mode": v})
+        return all(results)
 
-    async def _put_back(self, prev: dict[str, Any]) -> None:
+    async def _put_back(self, prev: dict[str, Any]) -> bool:
         e, dom = self.entity, self.domain
         st = self.hass.states.get(e)
         s = prev.get("s")
-        call = self.engine.call
+        results: list[bool] = []
+
+        async def call(*args: Any) -> bool:
+            r = await self.engine.call(*args)
+            results.append(r)
+            return r
         if dom == "light":
             if s == "off":
                 if self.state(e) != "off":
@@ -1249,7 +1320,8 @@ class CustomPart(Part):
             if s in RESTORABLE_HVAC and self.state(e) != s:
                 await call("climate", "set_hvac_mode", {"entity_id": e, "hvac_mode": s})
         elif s is not None:
-            await self._set(s)
+            results.append(await self._set(s))
+        return all(results)
 
     def _forced(self, ctx: dict[str, Any]) -> bool:
         """0.1.0b11: switched off on "Sluk nu" (Sluk med bekræft): the in-use guard does not apply."""
@@ -1263,10 +1335,11 @@ class CustomPart(Part):
         prev = self.snapshot()
         if prev is None:
             return None  # unavailable now – try again on the next run
-        await self._set(self.value())
         out = {"cfg": dict(self.cfg), "prev": prev, "ot": time.time()}
         if self.target is not None:
             out["v"] = self.value()
+        await self.engine.pre_save(self.key, out)  # 0.1.0b18: the original state is on disk before it is changed
+        await self._set(self.value())
         return out
 
     def max_off_s(self) -> float:
@@ -1348,7 +1421,8 @@ class CustomPart(Part):
                 saved = {**saved, "rt": at}
             if now < at:
                 return saved
-        await self._put_back(prev)
+        if not await self._put_back(prev):
+            return self._retry(saved)  # 0.1.0b18: the call failed – try again next run
         return None
 
     def only_if_unchanged(self) -> bool:

@@ -63,6 +63,8 @@ from .const import (
     CONF_PRINTER_STATUS,
     CONF_RESOLUTION,
     CONF_RESOLUTION_ENTITY,
+    CONF_HEAT_REPLACED,
+    CONF_MAIN_METER,
     CONF_SAME_WEEKDAY,
     CONF_SCREEN_AUTOMATIONS,
     CONF_SCREEN_BUSY,
@@ -399,6 +401,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
         schema = vol.Schema(
             {
                 _opt(CONF_LIGHT_AMBIENT, o): _ent(HELPERS, True),
+                _opt("light_day_entity", o): _ent(["binary_sensor"]),
                 _opt(CONF_LIGHT_AMBIENT_ROOMS, o): sel.AreaSelector(sel.AreaSelectorConfig(multiple=True)),
                 _opt(CONF_DIM_AREAS, o): sel.AreaSelector(sel.AreaSelectorConfig(multiple=True)),
                 _opt(CONF_DIM_EXCLUDE, o): _ent(["light"], True),
@@ -586,6 +589,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
         fields: dict[Any, Any] = {
             _opt(CONF_LIGHT_ENERGY, o): _ent(["sensor"]),
             vol.Optional(CONF_SAME_WEEKDAY, default=bool(o.get(CONF_SAME_WEEKDAY, False))): sel.BooleanSelector(),
+            _opt(CONF_MAIN_METER, o): _ent(["sensor"]),
         }
         for label, rid in rows.items():
             key = vol.Optional(label, description={"suggested_value": over[rid]}) if over.get(rid) else vol.Optional(label)
@@ -597,6 +601,10 @@ class SparetilstandOptionsFlow(OptionsFlow):
             else:
                 o.pop(CONF_LIGHT_ENERGY, None)
             o[CONF_SAME_WEEKDAY] = bool(user_input.get(CONF_SAME_WEEKDAY))
+            if user_input.get(CONF_MAIN_METER):
+                o[CONF_MAIN_METER] = user_input[CONF_MAIN_METER]
+            else:
+                o.pop(CONF_MAIN_METER, None)
             new = {rid: user_input[label] for label, rid in rows.items() if user_input.get(label)}
             # Keep overrides for parts that are not listed right now (e.g. a plug that is unavailable).
             keep = {k: v for k, v in over.items() if k not in rows.values()}
@@ -694,6 +702,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 _opt(CONF_DH_PRICE_VALUE, o, 0.6): _num(0, 10, 0.01, "kr/kWh"),
                 _opt(CONF_COP, o): _ent(["sensor", "input_number", "number"]),
                 _opt(CONF_COP_VALUE, o, 3.0): _num(1, 8, 0.1),
+                vol.Optional(CONF_HEAT_REPLACED, default=bool(o.get(CONF_HEAT_REPLACED, False))): sel.BooleanSelector(),
             }
         )
         return await self._page("savings", schema, user_input, back="savings_menu")

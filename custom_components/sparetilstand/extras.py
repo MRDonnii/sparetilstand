@@ -45,7 +45,10 @@ from .const import (
     CONF_PREHEAT_DEGREES,
     CONF_PREHEAT_HOURS,
     CONF_PREHEAT_MAX,
+    CONF_HEAT_REPLACED,
+    CONF_MAIN_METER,
     CONF_SAME_WEEKDAY,
+    CONF_SAVINGS_KINDS,
     CONF_SCREEN_ENTITIES,
     CONF_SOURCES,
     CONF_VENT_POWER,
@@ -91,7 +94,27 @@ GROUP_NAMES = {
     PART_VENT: "ventilationen", PART_EXHAUST: "udsugningen", PART_PLUGS: "standby-stikkene",
     PART_CUSTOM: "egne dele",
 }
-METHOD = "Skøn ud fra hvad hver enhed plejer at bruge i de samme timer (de sidste 14 dage)"
+METHOD = "Det enhederne plejer at bruge i de samme timer minus det, deres målere viste"
+# 0.1.0b18: the longer text for "Sådan regnes besparelsen" (plain Danish, no formulas).
+EXPLAIN = (
+    "Vi sammenligner med jeres almindelige hverdag. For hver enhed med en måler ser vi, hvad den plejer at bruge i "
+    "de samme timer (det typiske forbrug de sidste 14 dage – dage hvor I var væk og timer hvor sparetilstanden "
+    "kørte, tæller ikke med). Sparet er det, den plejer at bruge, minus det måleren faktisk viste, gange elprisen "
+    "lige da. Køleskabe og lignende, der indhenter bagefter: det ekstra strøm, de bruger efter perioden, trækkes "
+    "fra. Maskiner, der bare venter (opvask, vask, tørretumbler): kun forskellen mellem den dyre og den billigere "
+    "pris tæller, når de har kørt. Varmepumper tæller fuldt, fordi varmen ikke bliver erstattet af noget andet. "
+    "Enheder uden måler bliver ikke gættet med."
+)
+KIND_WORDS = {E.KIND_PLAIN: "sparet", E.KIND_REBOUND: "indhenter bagefter", E.KIND_SHIFTED: "flyttes kun"}
+
+
+def _kwh(v: float) -> str:
+    return f"{v:.2f}".replace(".", ",")
+
+
+def _join(items: Any) -> str:
+    items = [str(x) for x in items]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " og " + items[-1] if items else ""
 
 
 def default_est() -> dict[str, Any]:
@@ -159,6 +182,50 @@ class ExtrasMixin:
         self._meter_use: dict[str, float] = {}
         self._use_wanted: set[str] = set()
         self._use_t = 0.0
+        self.house_base: dict[str, float] = {}
+        self._grid_ids: list[str] = []
+        self._away_iv: list[list[float]] = []
+
+    # ------------------------------------------------------------------ 0.1.0b18: kind of saving per row
+    def savings_kind(self, row: str, src: dict[str, Any] | None = None) -> str:
+        """spar (what is not used is saved), indhent (catches up afterwards) or udskudt (only moved in time)."""
+        src = src if src is not None else (self.row_sources().get(row) or {})
+        over = {**(self.options.get(CONF_SAVINGS_KINDS) or {}), **(self.data.get("spartype") or {})}
+        if over.get(row) in E.KINDS:
+            return over[row]
+        part = src.get("part")
+        if part == PART_VENT:
+            return E.KIND_REBOUND
+        if part in (PART_CUSTOM, PART_PLUGS):
+            cp = self.parts.get(row) if part == PART_CUSTOM else None
+            ent = getattr(cp, "entity", None) or row
+            st = self.hass.states.get(ent)
+            name = (getattr(cp, "cfg", {}) or {}).get("name") or ""
+            kind = E.kind_from_text(name, ent, st.name if st else "")
+            if kind:
+                return kind
+            if cp is not None and hasattr(cp, "max_off_s") and cp.max_off_s():
+                return E.KIND_REBOUND
+        return E.KIND_PLAIN
+
+    def heat_replaced(self, src: dict[str, Any]) -> bool:
+        """0.1.0b18: heat pumps count in full (comfort that is not replaced) unless the option says otherwise."""
+        return bool(src.get("heat")) and bool(self.options.get(CONF_HEAT_REPLACED))
+
+    def calculated(self, src: dict[str, Any]) -> bool:
+        """The row's meter is calculated from the lamps' brightness (Powercalc), not a real meter."""
+        reg = er.async_get(self.hass)
+        for m in src.get("ids") or []:
+            ent = reg.async_get(m)
+            if ent is not None and ent.platform == "powercalc":
+                return True
+            st = self.hass.states.get(m)
+            members = st.attributes.get("entity_id") if st is not None else None
+            if isinstance(members, (list, tuple)) and members:
+                regs = [reg.async_get(x) for x in members if isinstance(x, str)]
+                if regs and all(r is not None and r.platform == "powercalc" for r in regs):
+                    return True
+        return False
 
     # ------------------------------------------------------------------ names
     def place_name(self, entity_id: str) -> str:
@@ -377,12 +444,60 @@ class ExtrasMixin:
         return e
 
     def _exclusions(self, row: str) -> list[list[float]]:
+        """Hours left out of a row's normal use: when Sparetilstand had it (and its window after), and – 0.1.0b18 –
+        when the house was empty (the away entity)."""
         est = self.est()
-        out = list(est["hist"].get(row, []))
-        s = (est["acc"].get(row) or {}).get("s")
-        if s:
-            out.append([float(s.get("start", s["ts"])), time.time()])
+        out = list(est["hist"].get(row, [])) + list(self._away_iv)
+        acc = est["acc"].get(row) or {}
+        for k in ("s", "p"):
+            if acc.get(k):
+                out.append([float(acc[k].get("start", acc[k]["ts"])), time.time()])
         return out
+
+    async def _read_away(self) -> list[list[float]]:
+        ent = self.options.get(CONF_AWAY_ENTITY)
+        if not ent:
+            return []
+        from homeassistant.components.recorder import get_instance, history  # noqa: PLC0415
+
+        end = dt_util.utcnow()
+        start = end - timedelta(days=BASELINE_DAYS + 1)
+
+        def _read() -> dict[str, list[Any]]:
+            return history.state_changes_during_period(self.hass, start, end, ent, include_start_time_state=True)
+
+        res = await get_instance(self.hass).async_add_executor_job(_read)
+        changes = [(s.last_changed.timestamp(), s.state) for s in res.get(ent, [])]
+        return E.on_intervals(changes, start.timestamp(), end.timestamp())
+
+    async def _read_grid(self) -> list[str]:
+        """The grid import meter(s) from the Energy dashboard (entities only)."""
+        try:
+            from homeassistant.components.energy.data import async_get_manager  # noqa: PLC0415
+
+            mgr = await async_get_manager(self.hass)
+            out: list[str] = []
+            for src in (mgr.data or {}).get("energy_sources", []):
+                if src.get("type") != "grid":
+                    continue
+                for f in src.get("flow_from") or []:
+                    if f.get("stat_energy_from"):
+                        out.append(f["stat_energy_from"])
+                if src.get("stat_energy_from"):
+                    out.append(src["stat_energy_from"])
+            return [i for i in dict.fromkeys(out) if self.hass.states.get(i) is not None]
+        except Exception:  # noqa: BLE001 - only a cross-check
+            _LOGGER.debug("Sparetilstand: no Energy dashboard grid meter", exc_info=True)
+            return []
+
+    def house_source(self) -> dict[str, Any] | None:
+        """0.1.0b18: the house meter for the cross-check (the option, else the Energy dashboard's grid import)."""
+        chosen = self.options.get(CONF_MAIN_METER)
+        ids = [chosen] if chosen else list(self._grid_ids)
+        if not ids:
+            return None
+        st = self.hass.states.get(ids[0])
+        return {"ids": ids, "kind": "power" if _is_power(st) else "energy", "how": "valgt" if chosen else "energi"}
 
     async def async_refresh_baselines(self, force: bool = False) -> None:
         if self._base_busy:
@@ -404,6 +519,14 @@ class ExtrasMixin:
             return
         self._base_busy = True
         try:
+            try:
+                self._away_iv = await self._read_away()
+            except Exception:  # noqa: BLE001 - without it the away days simply count
+                _LOGGER.debug("Sparetilstand: could not read the away history", exc_info=True)
+            self._grid_ids = await self._read_grid()
+            house = self.house_source()
+            if house:
+                ids |= set(house["ids"])
             stats = await self._stats(ids, timedelta(days=BASELINE_DAYS), "hour", {"change", "mean"})
             tz = dt_util.get_default_time_zone()
             same = bool(self.options.get(CONF_SAME_WEEKDAY))
@@ -414,8 +537,20 @@ class ExtrasMixin:
                     continue
                 rows = E.hourly_rows({i: stats.get(i, []) for i in v["ids"]}, dict.fromkeys(v["ids"], v["kind"]),
                                      self._exclusions(row))
-                base[row] = E.profile(rows, tz, same)
+                # A machine runs on some days only: its typical hour is a trimmed mean (the median would be 0).
+                method = "trim" if self.savings_kind(row, v) == E.KIND_SHIFTED else "median"
+                base[row] = E.profile(rows, tz, same, method=method)
                 info[row] = len({datetime.fromtimestamp(t, tz).date() for t in rows})
+            if house:
+                hx = list(self.est().get("house_hist") or []) + list(self._away_iv)
+                h = self.est().get("house") or {}
+                if h.get("start"):
+                    hx.append([float(h["start"]), time.time()])
+                rows = E.hourly_rows({i: stats.get(i, []) for i in house["ids"]}, dict.fromkeys(house["ids"],
+                                     house["kind"]), hx)
+                self.house_base = E.profile(rows, tz, same)
+            else:
+                self.house_base = {}
             self.baselines, self.base_info = base, info
             self.compute_forecast()
             self.notify_entities()
@@ -521,11 +656,14 @@ class ExtrasMixin:
         for row, src in self.row_sources().items():
             prof = self.baselines.get(row)
             got: tuple[float, float] | None = None
+            if self.savings_kind(row, src) == E.KIND_SHIFTED:
+                rows[row] = None  # 0.1.0b18: a moved machine saves only a price difference, known when it has run
+                continue
             for p in pp:
                 r = E.expected(
                     prof, self.slots, P.ts(p["start"]), P.ts(p["slut"]), tz,
                     lambda t, row=row, src=src, p=p: self._factor_at(row, src["part"], p, t),
-                    lambda price, src=src: E.effective_price(price, src["heat"], cop, dh),
+                    lambda price, src=src: E.effective_price(price, self.heat_replaced(src), cop, dh),
                 )
                 if r is not None:
                     got = (got[0] + r[0], got[1] + r[1]) if got else r
@@ -563,16 +701,19 @@ class ExtrasMixin:
             base = E.kwh_per_hour(self.baselines.get(row), now, tz)
             closed = E.tick(
                 acc, now, day, row in active, base, self.meter_reading(src) if src["ids"] else None,
-                src["kind"] == "energy", E.effective_price(price, src["heat"], cop, dh),
+                src["kind"] == "energy", E.effective_price(price, self.heat_replaced(src), cop, dh),
+                kind=self.savings_kind(row, src),
             )
-            if acc.get("s") or closed:
+            if acc.get("s") or acc.get("p") or closed:
                 changed = True
             if closed:
                 hist = est["hist"].setdefault(row, [])
                 hist.append([round(float(closed.get("start", closed["ts"]))), round(now)])
                 est["hist"][row] = [h for h in hist if h[1] > now - (BASELINE_DAYS + 1) * 86400][-200:]
-                lk = f"{row}:{d['light']}" if src["part"] == PART_LIGHT else row
-                est["learn"][lk] = E.learn(est["learn"].get(lk), closed)
+                if not closed.get("post"):
+                    lk = f"{row}:{d['light']}" if src["part"] == PART_LIGHT else row
+                    est["learn"][lk] = E.learn(est["learn"].get(lk), closed)
+        changed |= self._count_house(now, day, bool(active), price, tz)
         # Totals: the sum of the parts (replaces the old "W x price" count from 0.1.0b2).
         if est["legacy_total"] is None:
             est["legacy_total"] = float(d.get("saved_total") or 0)
@@ -580,10 +721,38 @@ class ExtrasMixin:
         kr_total = float(est["legacy_total"]) + sum(E.total(a)[1] for a in est["acc"].values())
         d["saved_today"] = round(kr_today, 3)
         d["saved_today_date"] = day
-        d["saved_total"] = round(max(kr_total, float(d.get("saved_total") or 0)), 3)
+        # 0.1.0b18: the total may also go down (what a fridge catches up afterwards is subtracted).
+        d["saved_total"] = round(kr_total, 3)
         if changed:
             self.save()
         self._maybe_report(day)
+
+    def _count_house(self, now: float, day: str, active: bool, price: float, tz: Any) -> bool:
+        """0.1.0b18: the house meter while Sparetilstand saves – usual use vs measured, for the cross-check only."""
+        est = self.est()
+        src = self.house_source()
+        h = est.setdefault("house", {"day": day, "b": 0.0, "a": 0.0})
+        if h.get("day") != day:
+            h.update(day=day, b=0.0, a=0.0)
+        base = E.kwh_per_hour(self.house_base, now, tz) if src else None
+        if not active or base is None or not src:
+            if h.get("start"):
+                hist = est.setdefault("house_hist", [])
+                hist.append([round(float(h["start"])), round(now)])
+                est["house_hist"] = [x for x in hist if x[1] > now - (BASELINE_DAYS + 1) * 86400][-200:]
+                for k in ("start", "ts", "r"):
+                    h.pop(k, None)
+                return True
+            return False
+        reading = self.meter_reading(src)
+        if not h.get("start"):
+            h.update(start=now, ts=now, r=reading)
+            return True
+        step = E._measure(h, now, base, reading, src["kind"] == "energy", 300.0)  # noqa: SLF001
+        if step:
+            h["b"] = round(h["b"] + step[0], 5)
+            h["a"] = round(h["a"] + step[1], 5)
+        return True
 
     def row_numbers(self, row: str) -> dict[str, Any]:
         day = dt_util.now().date().isoformat()
@@ -599,6 +768,9 @@ class ExtrasMixin:
             "aktiv": bool(acc and acc.get("s")),
             "kilde": ", ".join(src.get("ids") or []) or None,
             "metode": self.method_text(row, src),
+            "sparetype": self.savings_kind(row, src),
+            "venter": bool(acc and acc.get("p") and acc["p"].get("k") == E.KIND_SHIFTED),
+            "indhenter": bool(acc and acc.get("p") and acc["p"].get("k") == E.KIND_REBOUND),
         }
 
     def no_power(self, row: str) -> bool:
@@ -616,10 +788,15 @@ class ExtrasMixin:
         days = self.base_info.get(row, 0)
         if not self.baselines.get(row):
             return "Ingen historik endnu – kommer, når måleren har samlet et par dage"
+        kind = self.savings_kind(row, src)
+        if kind == E.KIND_SHIFTED:
+            return "Venter bare til senere – kun forskellen mellem den dyre og den billigere pris tæller, når den har kørt"
         what = "lys i alt" if row == "lys" else ("målt effekt" if src["kind"] == "power" else "målt forbrug")
-        extra = " – varmen fra den anden varmekilde er trukket fra" if src.get("heat") else ""
-        skon = " (skøn)" if row == "lys" else ""
-        return f"Ud fra {what}, samme timer de sidste {days} dage{extra}{skon}"
+        extra = " – varmen fra den anden varmekilde er trukket fra" if self.heat_replaced(src) else ""
+        if kind == E.KIND_REBOUND:
+            extra += " – det den bruger ekstra bagefter, trækkes fra"
+        calc = " (lyset er beregnet ud fra lampernes styrke)" if self.calculated(src) else ""
+        return f"Ud fra {what}, samme timer de sidste {days} dage{extra}{calc}"
 
     def group_totals(self, today_only: bool = True) -> dict[str, tuple[float, float]]:
         day = dt_util.now().date().isoformat()
@@ -644,7 +821,71 @@ class ExtrasMixin:
             "sparet_kwh": round(tk, 3), "sparet_kr": round(float(self.data.get("saved_today") or 0), 2),
             "sparet_i_alt_kr": round(float(self.data.get("saved_total") or 0), 2),
             "metode": METHOD,
+            "forklaring": EXPLAIN,
+            **self.savings_check(day),
         }
+
+    def savings_check(self, day: str) -> dict[str, Any]:
+        """0.1.0b18: what is measured, what is not counted, what was subtracted, what waits, and the house meter –
+        as numbers and as short plain lines for the card."""
+        names = {r["id"]: str(r.get("navn") or r["id"]) for r in self.parts_list(estimates=False)}
+        est = self.est()
+        srcs = self.row_sources()
+        measured = [r for r, v in srcs.items() if v["ids"]]
+        not_measured = [names.get(r, r) for r, v in srcs.items()
+                        if not v["ids"] and not self.no_power(r) and (r in names or r == "lys")]
+        calc_kr = sum(E.today(est["acc"].get(r), day)[1] for r in measured if self.calculated(srcs[r]))
+        sub_kr = 0.0
+        sub_names: list[str] = []
+        moved_kr = 0.0
+        waiting: list[str] = []
+        for r in measured:
+            acc = est["acc"].get(r) or {}
+            p = acc.get("p")
+            lp = acc.get("last_post") or {}
+            if p and p.get("day") == day:
+                x = E.post_extra(p)[1]
+                if p.get("k") == E.KIND_REBOUND and x > 0.005:
+                    sub_kr += x
+                    sub_names.append(names.get(r, r))
+                if p.get("k") == E.KIND_SHIFTED:
+                    waiting.append(names.get(r, r))
+            if lp.get("day") == day:
+                if lp.get("k") == E.KIND_REBOUND and lp.get("extra_kr", 0) > 0.005:
+                    sub_kr += min(float(lp["extra_kr"]), float(lp.get("dkr", 0)))
+                    sub_names.append(names.get(r, r))
+                if lp.get("k") == E.KIND_SHIFTED:
+                    moved_kr += float(lp.get("kr") or 0)
+        h = est.get("house") or {}
+        house = None
+        if self.house_source() and h.get("day") == day and float(h.get("b") or 0) >= 0.05:
+            house = {"plejer_kwh": round(float(h["b"]), 2), "brugte_kwh": round(float(h["a"]), 2),
+                     "forskel_kwh": round(float(h["b"]) - float(h["a"]), 2)}
+        kr = float(self.data.get("saved_today") or 0)
+        kwh = sum(E.today(a, day)[0] for a in est["acc"].values())
+        lines: list[str] = []
+        if kr >= 0.005 or kwh >= 0.005:
+            lines.append(f"Målt på {len(measured)} enheder i dag: {P.kr(kr)} kr ({_kwh(kwh)} kWh).")
+        if calc_kr >= 0.5:
+            lines.append(f"Heraf {P.kr(calc_kr)} kr fra lyset, som er regnet ud fra hvor kraftigt lamperne lyser.")
+        if sub_kr >= 0.005:
+            lines.append(f"Trukket fra: {P.kr(sub_kr)} kr, fordi {_join(dict.fromkeys(sub_names))} brugte ekstra "
+                         "strøm bagefter for at indhente.")
+        if moved_kr:
+            word = "sparet" if moved_kr > 0 else "dyrere"
+            lines.append(f"Maskiner, der kørte senere: {P.kr(abs(moved_kr))} kr {word} på prisforskellen.")
+        if waiting:
+            lines.append(f"Venter på at {_join(waiting)} kører – kun prisforskellen tæller bagefter.")
+        if not_measured:
+            lines.append(f"Ikke talt med (ingen måler): {_join(not_measured)}.")
+        if house:
+            diff = house["forskel_kwh"]
+            lines.append(f"Hele huset ifølge hovedmåleren, mens der blev sparet: plejer {_kwh(house['plejer_kwh'])} kWh, "
+                         f"brugte {_kwh(house['brugte_kwh'])} kWh – {_kwh(abs(diff))} kWh "
+                         f"{'mindre' if diff >= 0 else 'mere'}. Enhederne ovenfor: {_kwh(kwh)} kWh.")
+        return {"maalt_antal": len(measured), "ikke_maalt": not_measured, "beregnet_kr": round(calc_kr, 2),
+                "trukket_fra_kr": round(sub_kr, 2), "flyttet_kr": round(moved_kr, 2), "venter": waiting,
+                "hovedmaaler": house, "linjer": lines}
 
     # ------------------------------------------------------------------ day report
     def _maybe_report(self, day: str) -> None:
@@ -903,6 +1144,16 @@ class ExtrasMixin:
                 lux = None
         sun = self.hass.states.get("sun.sun")
         dark = LP.is_dark(p, sun.state if sun else None, lux)
+        if lux is None and p.get("mork", True) and not p.get("altid"):
+            # Indoor daylight is independent of the outdoor dusk boundary.
+            day_entity = self.options.get("light_day_entity")
+            day = self.hass.states.get(day_entity) if day_entity else None
+            if day is not None and day.state in ("on", "off"):
+                dark = day.state == "off"
+            elif sun is not None:
+                elevation = sun.attributes.get("elevation")
+                if isinstance(elevation, (int, float)):
+                    dark = elevation < 3
         pct = int(p["pct"])
         res = {"rum": area, "handled": True, "lys": lights if dark else [], "procent": pct,
                "grund": "" if dark else "lyst nok – tænder ikke", "test": test}
@@ -915,7 +1166,11 @@ class ExtrasMixin:
             # off (a flapping presence sensor must not re-send it).
             st = self.hass.states.get(scene)
             members = [e for e in (st.attributes.get("entity_id") or []) if str(e).startswith("light.")] if st else []
-            off = [e for e in members if (x := self.hass.states.get(e)) is not None and x.state != STATE_ON]
+            # Inspect leaves, not a group's any-on state. Explicitly off scene
+            # members must not make every presence update replay the preset.
+            desired = self.light_guard.scene_targets(scene)
+            on_members = list(desired) if desired is not None else members
+            off = [e for e in on_members if (x := self.hass.states.get(e)) is not None and x.state != STATE_ON]
             if off:
                 await self._al_manual(members, True)
                 await self.call("scene", "turn_on", {"entity_id": scene, "transition": 0})
