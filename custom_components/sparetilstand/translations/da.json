@@ -43,7 +43,8 @@
           "savings_menu": "Besparelse og målere",
           "extras": "Ekstra",
           "preview": "Se hvad hvert niveau gør",
-          "save": "Gem og luk"
+          "save": "Gem og luk",
+          "page": "Opret/genskab Sparetilstand-side"
         }
       },
       "lights_menu": {
@@ -467,6 +468,13 @@
       "preview": {
         "title": "Hvad hvert niveau gør",
         "description": "Med de gemte indstillinger (gem først for at se nye ændringer). Ventilationen går kun ned i de dyreste timer.\n\n{preview}"
+      },
+      "page": {
+        "title": "Sparetilstand-side",
+        "description": "Opretter dashboardet Sparetilstand (i sidepanelet) med sparekortet sat op til denne integration. Kortet kræver Smart Home Cards fra HACS. En side, der findes, laves kun forfra, når du sætter flueben (den gamle gemmes).",
+        "data": {
+          "genskab": "Lav en eksisterende side forfra"
+        }
       }
     },
     "error": {
@@ -491,7 +499,9 @@
       "value_mode": "Termostaten har ikke den tilstand.",
       "value_domain": "Den slags enhed kan ikke bruges her.",
       "busy_needs_rule": "Skriv også de tilstande, der betyder 'i brug', eller en grænse.",
-      "limits_not_rising": "Prisgrænserne skal stige: et niveau kan ikke starte ved en lavere pris end niveauet under det."
+      "limits_not_rising": "Prisgrænserne skal stige: et niveau kan ikke starte ved en lavere pris end niveauet under det.",
+      "page_exists": "Siden findes allerede. Sæt flueben for at lave den forfra.",
+      "page_failed": "Siden kunne ikke oprettes (se loggen)."
     }
   },
   "entity": {
@@ -845,7 +855,7 @@
         },
         "handling": {
           "name": "Handling",
-          "description": "ror_ikke, sluk, taend, vaerdi, trin_ned, laveste, normalt, svagt, preset eller slukket; standard fjerner cellens eget valg."
+          "description": "ror_ikke, sluk, sluk_bekraeft, taend, vaerdi, trin_ned, laveste, normalt, svagt, preset eller slukket; standard fjerner cellens eget valg."
         }
       }
     },
@@ -878,6 +888,68 @@
         "del": {
           "name": "Del",
           "description": "Række-id fra attributten del_matrix (kan_fjernes skal være sand)."
+        }
+      }
+    },
+    "set_advarsel": {
+      "name": "Indstillinger for Sluk med bekræft",
+      "description": "Højttaler, reservehøjttaler, egen tekst, lydstyrke og telefon for én række med Sluk med bekræft; stille tid for alle rækker. En tom værdi fjerner indstillingen.",
+      "fields": {
+        "del": {
+          "name": "Række",
+          "description": "Række-id fra attributten del_matrix, fx stik:switch.playstation. Udelad for kun at ændre stille tid."
+        },
+        "hoejttaler": {
+          "name": "Højttaler",
+          "description": "Afspiller til den venlige besked (Music Assistant-afspillere får en meddelelse). Tom = ingen højttaler."
+        },
+        "reserve": {
+          "name": "Reservehøjttaler",
+          "description": "Bruges, når højttaleren ikke svarer."
+        },
+        "tekst": {
+          "name": "Tekst i højttaleren",
+          "description": "Egen tekst. Tom = standardteksten."
+        },
+        "lydstyrke": {
+          "name": "Lydstyrke",
+          "description": "Lydstyrke for meddelelsen i procent (Music Assistant)."
+        },
+        "notify": {
+          "name": "Telefon",
+          "description": "Notify-tjeneste(r) til spørgsmålet. Tom = integrationens beskedmodtager."
+        },
+        "stille_fra": {
+          "name": "Stille fra",
+          "description": "Time hvor stille tid starter (ingen højttaler). Standard 21."
+        },
+        "stille_til": {
+          "name": "Stille til",
+          "description": "Time hvor stille tid slutter. Standard 7."
+        }
+      }
+    },
+    "proev_advarsel": {
+      "name": "Prøv beskeden",
+      "description": "Sender én rækkes spørgsmål som prøve nu (telefon uden svarknapper, og højttaleren), eller viser det kun.",
+      "fields": {
+        "del": {
+          "name": "Række",
+          "description": "Række-id fra attributten del_matrix."
+        },
+        "kun_vis": {
+          "name": "Kun vis",
+          "description": "Send ingenting; svar kun med det, der ville blive sendt."
+        }
+      }
+    },
+    "opret_side": {
+      "name": "Opret side",
+      "description": "Opretter dashboardet Sparetilstand med sparekortet til integrationens entiteter.",
+      "fields": {
+        "genskab": {
+          "name": "Genskab",
+          "description": "Erstat en side, der findes (den gamle config gemmes)."
         }
       }
     }

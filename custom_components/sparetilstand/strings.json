@@ -43,7 +43,8 @@
           "savings_menu": "Savings and meters",
           "extras": "Extras",
           "preview": "See what each level does",
-          "save": "Save and close"
+          "save": "Save and close",
+          "page": "Create the Sparetilstand page"
         }
       },
       "lights_menu": {
@@ -467,6 +468,13 @@
       "preview": {
         "title": "What each level does",
         "description": "With the saved settings (save first to see new changes). Ventilation only goes down in the most expensive hours.\n\n{preview}"
+      },
+      "page": {
+        "title": "Sparetilstand page",
+        "description": "Creates the dashboard Sparetilstand (in the sidebar) with the power save card set up for this integration. It needs Smart Home Cards from HACS to show the card. An existing page is only made again when you tick the box (the old one is kept).",
+        "data": {
+          "genskab": "Make an existing page again"
+        }
       }
     },
     "error": {
@@ -491,7 +499,9 @@
       "value_mode": "The thermostat does not have that mode.",
       "value_domain": "This kind of device cannot be used here.",
       "busy_needs_rule": "Also write the states that mean 'in use', or a limit.",
-      "limits_not_rising": "The price limits must rise: a level cannot start at a lower price than the level below it."
+      "limits_not_rising": "The price limits must rise: a level cannot start at a lower price than the level below it.",
+      "page_exists": "The page exists already. Tick the box to make it again.",
+      "page_failed": "The page could not be made (see the log)."
     }
   },
   "entity": {
@@ -845,7 +855,7 @@
         },
         "handling": {
           "name": "Action",
-          "description": "ror_ikke, sluk, taend, vaerdi, trin_ned, laveste, normalt, svagt, preset or slukket; standard removes the cell's own choice."
+          "description": "ror_ikke, sluk, sluk_bekraeft, taend, vaerdi, trin_ned, laveste, normalt, svagt, preset or slukket; standard removes the cell's own choice."
         }
       }
     },
@@ -878,6 +888,68 @@
         "del": {
           "name": "Part",
           "description": "Row id from the attribute del_matrix (kan_fjernes must be true)."
+        }
+      }
+    },
+    "set_advarsel": {
+      "name": "Settings for Sluk med bekræft",
+      "description": "Speaker, reserve speaker, own spoken text, volume and phone for one row set to Sluk med bekræft; the quiet hours for all rows. An empty value removes the setting.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "Row id from the attribute del_matrix, e.g. stik:switch.playstation. Leave out to change only the quiet hours."
+        },
+        "hoejttaler": {
+          "name": "Speaker",
+          "description": "Media player for the friendly message (Music Assistant players get an announcement). Empty = no speaker."
+        },
+        "reserve": {
+          "name": "Reserve speaker",
+          "description": "Used when the speaker cannot be reached."
+        },
+        "tekst": {
+          "name": "Spoken text",
+          "description": "Own text for the speaker. Empty = the standard text."
+        },
+        "lydstyrke": {
+          "name": "Volume",
+          "description": "Announcement volume in percent (Music Assistant)."
+        },
+        "notify": {
+          "name": "Phone",
+          "description": "Notify service(s) for the question. Empty = the integration's notification target."
+        },
+        "stille_fra": {
+          "name": "Quiet from",
+          "description": "Hour when the quiet hours start (no speaker). Standard 21."
+        },
+        "stille_til": {
+          "name": "Quiet until",
+          "description": "Hour when the quiet hours end. Standard 7."
+        }
+      }
+    },
+    "proev_advarsel": {
+      "name": "Try the message",
+      "description": "Sends the question of one row as a test now (phone without answer buttons, and the speaker), or only shows it.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "Row id from the attribute del_matrix."
+        },
+        "kun_vis": {
+          "name": "Only show",
+          "description": "Do not send anything; only answer with what would be sent."
+        }
+      }
+    },
+    "opret_side": {
+      "name": "Create the page",
+      "description": "Creates the dashboard Sparetilstand with the power save card for this integration's entities.",
+      "fields": {
+        "genskab": {
+          "name": "Make again",
+          "description": "Replace an existing page (its old config is kept)."
         }
       }
     }

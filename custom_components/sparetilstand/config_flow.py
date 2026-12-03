@@ -279,7 +279,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
         return self.async_show_menu(
             step_id="init",
             menu_options=["price", "levels", "lights_menu", "devices", "climate_menu", "custom", "notify",
-                          "savings_menu", "extras", "preview", "save"],
+                          "savings_menu", "extras", "page", "preview", "save"],
         )
 
     # Groups (each ends with "back")
@@ -859,6 +859,28 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 blocks.append(f"**{names[lvl]}**\n{body}")
             text = "\n\n".join(blocks)
         return self.async_show_form(step_id="preview", data_schema=vol.Schema({}), description_placeholders={"preview": text})
+
+    async def async_step_page(self, user_input=None) -> ConfigFlowResult:
+        """0.1.0b11: make the page "Sparetilstand" (genskab: make an existing one again, the old one is kept)."""
+        from .page import async_create_page  # noqa: PLC0415
+
+        schema = vol.Schema({vol.Optional("genskab", default=False): bool})
+        if user_input is not None:
+            eng = self._engine()
+            errors: dict[str, str] = {}
+            if eng is None:
+                errors["base"] = "page_failed"
+            else:
+                try:
+                    await async_create_page(self.hass, eng, bool(user_input.get("genskab")))
+                except ValueError:
+                    errors["base"] = "page_exists"
+                except Exception:  # noqa: BLE001
+                    errors["base"] = "page_failed"
+            if errors:
+                return self.async_show_form(step_id="page", data_schema=schema, errors=errors)
+            return await self.async_step_init()
+        return self.async_show_form(step_id="page", data_schema=schema)
 
     async def async_step_save(self, user_input=None) -> ConfigFlowResult:
         return self.async_create_entry(title="", data=self.o)

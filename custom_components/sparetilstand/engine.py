@@ -33,6 +33,7 @@ from .const import (
     ACT_DIM,
     ACT_LEAVE,
     ACT_LOWEST,
+    ACT_CONFIRM,
     ACT_OFF,
     ACT_ON,
     ACTION_PREFIX,
@@ -118,6 +119,7 @@ from .const import (
 )
 from .extras import ExtrasMixin, default_est, is_self_use
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text
+from .warn import WarnMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,6 +164,10 @@ def default_data() -> dict[str, Any]:
         "machines_on": False,
         "preheat_on": False,
         "preheat": {},
+        # 0.1.0b11: Sluk med bekræft – settings per row, state per row, quiet hours (no speaker)
+        "advarsel": {},
+        "adv_run": {},
+        "adv_quiet": {"fra": 21, "til": 7},
         # 0.1.0b7: the last prices seen (day-ahead prices do not change), so a price sensor that is briefly
         # unavailable (or loads late after a restart) does not end or restart a running period.
         "price_cache": [],
@@ -189,7 +195,7 @@ def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) ->
     return out
 
 
-class Engine(CellsMixin, ExtrasMixin):
+class Engine(CellsMixin, ExtrasMixin, WarnMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -224,10 +230,12 @@ class Engine(CellsMixin, ExtrasMixin):
         self._start_t = time.time()
         self._debouncer: Debouncer | None = None
         self._extras_init()
+        self._warn_init()
 
     # ------------------------------------------------------------------ persistence
     async def async_load(self) -> None:
         stored = await self.store.async_load()
+        self.fresh_install = stored is None  # 0.1.0b11: only a new install makes its own page by itself
         if isinstance(stored, dict):
             base = default_data()
             base.update(stored)
@@ -253,6 +261,9 @@ class Engine(CellsMixin, ExtrasMixin):
             await self.async_run(reason="start", periodic=True)
             await self.async_refresh_baselines(force=True)
             await self.async_refresh_machines()
+            self.hass.async_create_background_task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
+            if self.fresh_install and not self.data.get("page_made"):
+                self.hass.async_create_background_task(self._first_page(), "sparetilstand_page")
 
         if hass.state is CoreState.running:
             self._unsubs.append(async_call_later(hass, 30, _go))
@@ -291,11 +302,23 @@ class Engine(CellsMixin, ExtrasMixin):
         self._unsubs.append(async_track_time_interval(hass, _tick, timedelta(minutes=1)))
         self._unsubs.append(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry))
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_action))
+        self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._adv_on_action))
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call))
         self._unsubs.append(hass.bus.async_listen("automation_triggered", self._on_automation))
         watch = [e for e in self.watch_entities() if e]
         if watch:
             self._unsubs.append(async_track_state_change_event(hass, watch, self._on_watched))
+
+    async def _first_page(self) -> None:
+        from .page import async_create_page  # noqa: PLC0415
+
+        try:
+            await async_create_page(self.hass, self)
+        except ValueError as err:  # a page at the url already (made by the user): leave it
+            self.data["page_made"] = True
+            self.log(f"Siden blev ikke oprettet: {err}")
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: making the page failed")
 
     async def async_stop(self) -> None:
         self._stopping = True
@@ -478,7 +501,9 @@ class Engine(CellsMixin, ExtrasMixin):
                 if float(st.state) >= float(o.get(CONF_PRINTER_POWER_MAX, 30)):
                     return False
             except (TypeError, ValueError, AttributeError):
-                pass
+                # 0.1.0b11: no reading of the printer's power -> it may be printing (the status sensors may be down
+                # too, and "unavailable" counts as idle there). Never switch it off blind.
+                return False
         return True
 
     def _value(self, ent_key: str, val_key: str, default: float) -> float:
@@ -865,7 +890,7 @@ class Engine(CellsMixin, ExtrasMixin):
     # ------------------------------------------------------------------ main run
     def _ctx(self, periodic: bool = False) -> dict[str, Any]:
         return {"light": self.data["light"], "periodic": periodic, "level": self.data.get("active_level"),
-                "now": self._restore_now, "sel": self._sel}
+                "now": self._restore_now, "sel": self._sel, "force": self._force}
 
     async def async_run(self, reason: str = "", periodic: bool = False) -> None:
         if self._lock.locked():
@@ -938,8 +963,15 @@ class Engine(CellsMixin, ExtrasMixin):
         wanted[PART_VENT] = on and vact != ACT_LEAVE and self.expensive_now()
         for cp in self.custom_parts():
             act = self.cell(cp.key, level)
-            cp.target = {ACT_OFF: "off", ACT_ON: "on"}.get(act)
+            cp.target = {ACT_OFF: "off", ACT_CONFIRM: "off", ACT_ON: "on"}.get(act)
             wanted[cp.key] = on and act != ACT_LEAVE
+
+        # 3b. 0.1.0b11: "Sluk med bekræft" – devices in use are held (left out) until they are free or confirmed.
+        try:
+            self._force = await self.adv_filter(level, on, wanted)
+        except Exception:  # noqa: BLE001 - never stop the run; hold nothing new
+            _LOGGER.exception("Sparetilstand: Sluk med bekræft failed")
+            self._force = set()
 
         # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
         ctx = self._ctx(periodic)

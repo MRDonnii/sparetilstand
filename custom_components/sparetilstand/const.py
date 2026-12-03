@@ -88,6 +88,8 @@ def level_colours(n: int | None) -> list[str]:
 # before (the grouped level table, own parts' levels/auto_all, the light choice and the light profiles).
 ACT_LEAVE = "ror_ikke"  # leave it as it is
 ACT_OFF = "sluk"
+ACT_CONFIRM = "sluk_bekraeft"  # 0.1.0b11: switch off, but ask first when the device is in use (never cut while in use)
+OFF_ACTS = ("sluk", "sluk_bekraeft")
 ACT_ON = "taend"
 ACT_VALUE = "vaerdi"  # own parts: the value set in the part's settings
 ACT_STEP = "trin_ned"  # ventilation one step down
@@ -99,7 +101,7 @@ ACT_BLOCK = "slukket"  # light: does not turn on by itself
 ACT_MOTION = "bevaegelse"  # outdoor light: no base light, full only on a person when dark
 ACT_DEFAULT = "standard"  # service only: remove the cell's own choice (back to the worked-out one)
 ACTION_NAMES = {
-    ACT_LEAVE: "Rør ikke", ACT_OFF: "Sluk", ACT_ON: "Tænd", ACT_VALUE: "Sæt værdi", ACT_STEP: "Ét trin ned",
+    ACT_LEAVE: "Rør ikke", ACT_OFF: "Sluk", ACT_CONFIRM: "Sluk med bekræft", ACT_ON: "Tænd", ACT_VALUE: "Sæt værdi", ACT_STEP: "Ét trin ned",
     ACT_LOWEST: "Laveste trin", ACT_NORMAL: "Normalt", ACT_DIM: "Svagt", ACT_PRESET: "Spare-preset",
     ACT_BLOCK: "Tænder ikke selv", ACT_MOTION: "Kun ved bevægelse",
 }
