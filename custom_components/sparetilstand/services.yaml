@@ -519,3 +519,22 @@ maanedsrapport:
     send:
       selector:
         boolean: null
+analyser_forslag:
+tilfoej_forslag:
+  fields:
+    entity_id:
+      required: true
+      example: switch.example_plug
+      selector:
+        entity: null
+afvis_forslag:
+  fields:
+    entity_id:
+      required: true
+      example: switch.example_plug
+      selector:
+        text: null
+    fortryd:
+      selector:
+        boolean: null
+brug_graenseforslag:

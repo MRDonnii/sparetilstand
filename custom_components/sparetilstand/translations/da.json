@@ -1308,6 +1308,38 @@
           "description": "Send rapporten nu."
         }
       }
+    },
+    "analyser_forslag": {
+      "name": "Find forslag nu",
+      "description": "Læser måler og priser fra de sidste uger og laver nye forslag: enheder der er værd at tilføje og prisgrænser til niveauerne. Kører af sig selv én gang om ugen. Ændrer intet."
+    },
+    "tilfoej_forslag": {
+      "name": "Tilføj en foreslået enhed",
+      "description": "Tilføjer en foreslået enhed med den anbefalede handling (vaskemaskine og opvaskemaskine kommer under forslag til starttid).",
+      "fields": {
+        "entity_id": {
+          "name": "Enhed",
+          "description": "Den foreslåede enhed."
+        }
+      }
+    },
+    "afvis_forslag": {
+      "name": "Afvis et forslag",
+      "description": "Enheden bliver ikke foreslået igen.",
+      "fields": {
+        "entity_id": {
+          "name": "Enhed",
+          "description": "Den foreslåede enhed (* med Fortryd: alle afviste kommer igen)."
+        },
+        "fortryd": {
+          "name": "Fortryd",
+          "description": "Foreslå enheden igen."
+        }
+      }
+    },
+    "brug_graenseforslag": {
+      "name": "Brug de foreslåede grænser",
+      "description": "Sætter niveauernes prisgrænser til forslaget ud fra de sidste måneders priser."
     }
   },
   "selector": {

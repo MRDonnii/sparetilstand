@@ -1308,6 +1308,38 @@
           "description": "Send the report now."
         }
       }
+    },
+    "analyser_forslag": {
+      "name": "Look for suggestions now",
+      "description": "Reads the energy and power meters and the prices of the last weeks and makes new suggestions: devices worth adding and price limits for the levels. Runs by itself once a week. Changes nothing."
+    },
+    "tilfoej_forslag": {
+      "name": "Add a suggested device",
+      "description": "Adds a suggested device with the recommended action (washing machines and dishwashers go to the start-time tips).",
+      "fields": {
+        "entity_id": {
+          "name": "Device",
+          "description": "The suggested device."
+        }
+      }
+    },
+    "afvis_forslag": {
+      "name": "Dismiss a suggestion",
+      "description": "The device is not suggested again.",
+      "fields": {
+        "entity_id": {
+          "name": "Device",
+          "description": "The suggested device (* with Undo: all dismissed come back)."
+        },
+        "fortryd": {
+          "name": "Undo",
+          "description": "Suggest the device again."
+        }
+      }
+    },
+    "brug_graenseforslag": {
+      "name": "Use the suggested limits",
+      "description": "Sets the price limits of the levels to the suggestion from the last months' prices."
     }
   },
   "selector": {
