@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from datetime import datetime, timedelta
@@ -28,6 +29,8 @@ from .const import (
     CONF_DECOR_ENTITIES,
     CONF_DH_PRICE,
     CONF_DH_PRICE_VALUE,
+    CONF_DIM_EXCLUDE,
+    CONF_DIM_EXCLUDE_PATTERN,
     CONF_EXHAUST_SWITCH,
     CONF_HEAT_PUMPS,
     CONF_LIGHT_ENERGY,
@@ -853,26 +856,51 @@ class ExtrasMixin:
             return res
         # Only lamps that are off or clearly brighter: a flapping presence sensor must not re-send commands
         # (some LED strips flicker when they get the same command again).
+        saved = p.get("lamper") or {}
         todo = []
         for e in lights if dark else []:
             st = self.hass.states.get(e)
             b = st.attributes.get("brightness") if st else None
-            if st is None or st.state != STATE_ON or not isinstance(b, (int, float)) or abs(b - pct * 2.55) > 8:
+            want = int(saved[e]["pct"]) if e in saved else pct
+            if st is None or st.state != STATE_ON or not isinstance(b, (int, float)) or abs(b - want * 2.55) > 8:
                 todo.append(e)
         if todo:
             # Adaptive Lighting forgets "manual control" when a lamp turns off, so it is set again every time;
             # otherwise its turn_on intercept rewrites the call to its own (full) brightness.
             await self._al_manual(todo, True)
-            # One call per kind, straight to the preset: warm white where the lamp can, no fade.
-            warm = [e for e in todo if "color_temp" in (self._modes(e))]
-            plain = [e for e in todo if e not in warm]
-            if warm:
-                await self.call("light", "turn_on", {"entity_id": warm, "brightness_pct": pct,
-                                                      "color_temp_kelvin": PROFILE_KELVIN, "transition": 0})
-            if plain:
-                await self.call("light", "turn_on", {"entity_id": plain, "brightness_pct": pct, "transition": 0})
+            # Straight to the preset in as few calls as possible: warm white where the lamp can, no fade.
+            warm = {e for e in todo if "color_temp" in self._modes(e)}
+            for data in LP.call_groups(p, todo, warm, PROFILE_KELVIN):
+                await self.call("light", "turn_on", data)
         res["sendt"] = todo
         return res
+
+    async def save_room_preset(self, area: str) -> dict[str, Any]:
+        """sparetilstand.gem_rum_preset: the lamps that are on in the room now (single lamps, not groups), with their
+        brightness and colour temperature, become the room's light profile."""
+        exclude = set(self.options.get(CONF_DIM_EXCLUDE, []))
+        pat = self.options.get(CONF_DIM_EXCLUDE_PATTERN) or ""
+        try:
+            rx = re.compile(pat) if pat else None
+        except re.error:
+            rx = None
+        lamps: dict[str, dict[str, int | None]] = {}
+        for e, a in sorted(self.lights_in_areas({area}).items()):
+            st = self.hass.states.get(e)
+            if st is None or st.state != STATE_ON or e in exclude or (rx and rx.search(e)):
+                continue
+            if isinstance(st.attributes.get("entity_id"), (list, tuple, set)):
+                continue  # groups/zones: their lamps are saved one by one
+            b = st.attributes.get("brightness")
+            if not isinstance(b, (int, float)) or b <= 0:
+                continue
+            k = st.attributes.get("color_temp_kelvin") if st.attributes.get("color_mode") == "color_temp" else None
+            lamps[e] = {"pct": max(1, math.ceil(b / 2.55)), "k": int(k) if isinstance(k, (int, float)) else None}
+        if not lamps:
+            return {"rum": area, "gemt": False, "grund": "ingen lamper tændt i rummet"}
+        await self.set_profile(area, {"lys": list(lamps), "pct": max(v["pct"] for v in lamps.values()), "lamper": lamps})
+        self.log(f"Lysprofil gemt fra rummet: {area} {json.dumps(lamps, ensure_ascii=False)}")
+        return {"rum": area, "gemt": True, "lamper": lamps}
 
     def _modes(self, entity_id: str) -> list[str]:
         st = self.hass.states.get(entity_id)
@@ -902,7 +930,9 @@ class ExtrasMixin:
 
     async def set_profile(self, area: str, values: dict[str, Any]) -> None:
         prof = dict(self.data.get("profiles") or {})
-        cur = prof.get(area, {})
+        cur = dict(prof.get(area, {}))
+        if ("pct" in values or "lys" in values) and "lamper" not in values:
+            cur.pop("lamper", None)  # edited by hand: one level for the room again
         prof[area] = {**cur, **{k: v for k, v in values.items() if v is not None}}
         self.data["profiles"] = LP.normalise(prof)
         self.save()
