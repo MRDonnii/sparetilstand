@@ -933,7 +933,7 @@ class Engine(ExtrasMixin):
                 elif not isinstance(st.attributes.get("entity_id"), (list, tuple)) and not (self._expand([e]) & allowed):
                     off.append(e)  # a single lamp outside the profile (groups are never switched off)
         for pct, ids in caps.items():
-            await self.call("light", "turn_on", {"entity_id": sorted(set(ids)), "brightness_pct": pct, "transition": 1})
+            await self.call("light", "turn_on", {"entity_id": sorted(set(ids)), "brightness_pct": pct, "transition": 0})
         if off:
             await self.call("light", "turn_off", {"entity_id": sorted(set(off)), "transition": 1})
 
