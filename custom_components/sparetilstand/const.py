@@ -12,6 +12,20 @@ LEVEL_FULD = "Fuld"
 LEVEL_AUTO = "Automatisk efter pris"
 LEVELS = [LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD]
 LEVEL_OPTIONS = [*LEVELS, LEVEL_AUTO]
+# 0.1.0b9: names shown to people. The stored values (and the select's states) stay the same, so automations,
+# the card and saved data keep working; only texts say "Høj" instead of "Fuld".
+LEVEL_NAMES = {LEVEL_LET: "Let", LEVEL_MELLEM: "Mellem", LEVEL_FULD: "Høj", LEVEL_AUTO: "Automatisk"}
+# The light choice "Automatisk efter pris" uses on every auto level (from this row of the level table), so the
+# light does not change when the price moves the level up or down.
+AUTO_LIGHT_ROW = LEVEL_MELLEM
+
+
+def level_name(level: str | None, auto: bool = False) -> str:
+    """"Høj" for Fuld; with auto=True "Automatisk høj" etc. Unknown values are returned as they are."""
+    name = LEVEL_NAMES.get(level or "", level or "")
+    if auto and level in LEVELS:
+        return f"Automatisk {name.lower()}"
+    return name
 
 LIGHT_NORMAL = "Normalt"
 LIGHT_DIM = "Svagt"
@@ -56,8 +70,8 @@ NUMBERS: dict[str, tuple[float, float, float, float, str | None, str]] = {
     "pris_graense": (5.0, 0.0, 30.0, 0.25, "kr/kWh", "mdi:cash-lock"),
     "mindste_timer": (4.0, 0.0, 24.0, 0.5, "h", "mdi:timer-sand"),
     "altid_over": (8.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:alert-octagon"),
-    "auto_mellem": (7.5, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge"),
-    "auto_fuld": (10.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge-full"),
+    "auto_mellem": (6.5, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge"),
+    "auto_fuld": (8.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge-full"),
     "auto_hold_min": (30.0, 0.0, 240.0, 5.0, "min", "mdi:timer-lock-outline"),
     "hul_minutter": (60.0, 0.0, 240.0, 15.0, "min", "mdi:arrow-collapse-horizontal"),
     "standby_watt": (15.0, 1.0, 200.0, 1.0, "W", "mdi:power-plug-off"),
@@ -77,6 +91,9 @@ RES_ENTITY = "entity"
 CONF_LIGHT_AMBIENT = "light_ambient"
 CONF_DIM_AREAS = "dim_areas"
 CONF_DIM_EXCLUDE = "dim_exclude"
+# 0.1.0b9: automations that are a person's switch (e.g. a wall switch handled in HA): what they turn on counts as
+# turned on by hand, so it is never dimmed or capped.
+CONF_MANUAL_AUTOMATIONS = "manual_automations"
 CONF_DIM_EXCLUDE_PATTERN = "dim_exclude_pattern"
 CONF_LIGHT_AUTOMATIONS = "light_automations"
 

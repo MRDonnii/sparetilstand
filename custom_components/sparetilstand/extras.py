@@ -457,8 +457,7 @@ class ExtrasMixin:
         return self.data.get("active_level") or self.data["level"]
 
     def _light_for(self, level: str) -> str:
-        if self.data["level"] == LEVEL_AUTO:
-            return str(self.matrix_row(level).get("l", self.data["light"]))
+        # 0.1.0b9: the light choice no longer changes with the auto level (one choice for the whole period).
         return self.data["light"]
 
     def _factor_at(self, row: str, part: str, p: dict[str, Any], ts: float) -> float:
@@ -468,7 +467,8 @@ class ExtrasMixin:
             return 0.0 if light == LIGHT_NORMAL else self.default_factor(row, part, light)
         if part == PART_CUSTOM:
             cp = self.parts.get(row)
-            if cp is None or level not in cp.levels():
+            auto_all = cp is not None and self.data["level"] == LEVEL_AUTO and bool(cp.cfg.get("auto_all"))
+            if cp is None or (level not in cp.levels() and not auto_all):
                 return 0.0
         elif not self.matrix_row(level).get(PART_TO_KEY[part]):
             return 0.0
@@ -576,7 +576,14 @@ class ExtrasMixin:
             "metode": self.method_text(row, src),
         }
 
+    def no_power(self, row: str) -> bool:
+        """A custom part marked "uses no power itself" (e.g. an Adaptive Lighting switch): it needs no meter."""
+        cp = self.parts.get(row) if row.startswith("custom_") else None
+        return cp is not None and bool(getattr(cp, "cfg", {}).get("no_power"))
+
     def method_text(self, row: str, src: dict[str, Any]) -> str:
+        if self.no_power(row) and not src.get("ids"):
+            return "Bruger ingen strøm selv – tælles ikke med"
         if not src.get("ids"):
             if row == "lys":
                 return "Ingen måler for lyset valgt (Indstillinger → Besparelse)"
@@ -680,9 +687,13 @@ class ExtrasMixin:
             out.append("Findes ikke: " + ", ".join(missing[:5]) + (f" og {len(missing) - 5} mere" if len(missing) > 5 else ""))
         if not self.slots:
             out.append("Ingen elpriser fundet – tjek prissensoren")
-        no_meter = [r for r, v in self.row_sources().items() if not v["ids"] and r != "lys"]
+        no_meter = [r for r, v in self.row_sources().items() if not v["ids"] and r != "lys" and not self.no_power(r)]
         if no_meter:
             out.append(f"{len(no_meter)} del(e) uden måler – ingen besparelse vises for dem")
+        mellem, fuld = self.number("auto_mellem"), self.number("auto_fuld")
+        if self.data.get("level") == LEVEL_AUTO and mellem > fuld:
+            out.append(f"Grænserne for automatisk skal stige: Mellem fra {P.kr(mellem)} kr er over Høj fra "
+                       f"{P.kr(fuld)} kr – Høj bruges så allerede fra {P.kr(fuld)} kr")
         if self.dry_run:
             out.append("Prøvekørsel er slået til – intet bliver slukket")
         return out
@@ -792,7 +803,8 @@ class ExtrasMixin:
         d = self.data
         if not d.get("on") or not d.get("profiles_on") or (self.dry_run and not ignore_dry):
             return []
-        return LP.active_rooms(self.profiles(), d["light"], d.get("active_level"))
+        # 0.1.0b9: in "Automatisk efter pris" the rooms do not depend on the auto level (no change when it moves).
+        return LP.active_rooms(self.profiles(), d["light"], d.get("active_level"), any_level=d["level"] == LEVEL_AUTO)
 
     def _expand(self, ids: list[str]) -> set[str]:
         out: set[str] = set()
@@ -854,6 +866,18 @@ class ExtrasMixin:
         if test:
             self.log(f"(test) taend_rum {area}: {json.dumps(res, ensure_ascii=False)}")
             return res
+        scene = self._room_scene(area, p)
+        if scene and dark:
+            # 0.1.0b9: the room's preset is a Home Assistant scene: one call, no fade, only when one of its lamps is
+            # off (a flapping presence sensor must not re-send it).
+            st = self.hass.states.get(scene)
+            members = [e for e in (st.attributes.get("entity_id") or []) if str(e).startswith("light.")] if st else []
+            off = [e for e in members if (x := self.hass.states.get(e)) is not None and x.state != STATE_ON]
+            if off:
+                await self._al_manual(members, True)
+                await self.call("scene", "turn_on", {"entity_id": scene, "transition": 0})
+            res.update({"scene": scene, "lys": members, "sendt": off})
+            return res
         # Only lamps that are off or clearly brighter: a flapping presence sensor must not re-send commands
         # (some LED strips flicker when they get the same command again).
         saved = p.get("lamper") or {}
@@ -898,9 +922,78 @@ class ExtrasMixin:
             lamps[e] = {"pct": max(1, math.ceil(b / 2.55)), "k": int(k) if isinstance(k, (int, float)) else None}
         if not lamps:
             return {"rum": area, "gemt": False, "grund": "ingen lamper tændt i rummet"}
-        await self.set_profile(area, {"lys": list(lamps), "pct": max(v["pct"] for v in lamps.values()), "lamper": lamps})
+        values = {"lys": list(lamps), "pct": max(v["pct"] for v in lamps.values()), "lamper": lamps}
+        # 0.1.0b9: the preset is also saved as a normal Home Assistant scene (scenes.yaml), so it survives restarts
+        # and can be edited in HA's scene editor.
+        try:
+            scene = await self._save_scene(area, self.profiles().get(area) or {}, list(lamps))
+        except Exception:  # the profile is still saved
+            _LOGGER.exception("Sparetilstand: could not save the scene for %s", area)
+            scene = None
+        if scene:
+            values["scene"] = scene
+        await self.set_profile(area, values)
         self.log(f"Lysprofil gemt fra rummet: {area} {json.dumps(lamps, ensure_ascii=False)}")
-        return {"rum": area, "gemt": True, "lamper": lamps}
+        return {"rum": area, "gemt": True, "lamper": lamps, "scene": scene}
+
+    def _room_scene(self, area: str, p: dict[str, Any]) -> str | None:
+        """The room's preset scene: the profile's own, else scene.sparetilstand_<area> when it exists."""
+        for sc in (p.get("scene"), f"scene.sparetilstand_{area}"):
+            if sc and self.hass.states.get(sc) is not None:
+                return sc
+        return None
+
+    async def _save_scene(self, area: str, p: dict[str, Any], lamps: list[str]) -> str | None:
+        """Write the lamps' current states into the room's scene in scenes.yaml (as HA's scene editor does) and
+        reload scenes. A missing scene is created ("Sparetilstand – <room>")."""
+        states: dict[str, dict[str, Any]] = {}
+        for e in lamps:
+            st = self.hass.states.get(e)
+            if st is None:
+                continue
+            a = st.attributes
+            v: dict[str, Any] = {"state": "on", "brightness": max(1, int(a.get("brightness") or 1))}
+            if a.get("color_mode") == "color_temp" and a.get("color_temp_kelvin"):
+                v["color_temp_kelvin"] = int(a["color_temp_kelvin"])
+            elif a.get("color_mode") in ("xy", "hs") and a.get("xy_color"):
+                v["xy_color"] = [round(float(x), 4) for x in a["xy_color"]]
+            states[e] = v
+        if not states:
+            return None
+        sc = self._room_scene(area, p)
+        scene_id = None
+        if sc:
+            scene_id = (self.hass.states.get(sc).attributes or {}).get("id")
+            if not scene_id:
+                return None  # a scene not made in the editor (YAML/integration): leave it alone
+        area_entry = ar.async_get(self.hass).async_get_area(area)
+        name = f"Sparetilstand – {area_entry.name if area_entry else area}"
+        scene_id = scene_id or f"sparetilstand_{area}"
+        path = self.hass.config.path("scenes.yaml")
+
+        def _write() -> None:
+            from homeassistant.util.file import write_utf8_file_atomic
+            from homeassistant.util.yaml import dump, load_yaml
+
+            try:
+                data = load_yaml(path) or []
+            except FileNotFoundError:
+                data = []
+            if not isinstance(data, list):
+                raise TypeError("scenes.yaml is not a list")
+            for item in data:
+                if isinstance(item, dict) and str(item.get("id")) == str(scene_id):
+                    item["entities"] = states
+                    break
+            else:
+                data.append({"id": scene_id, "name": name, "icon": "mdi:leaf", "entities": states})
+            write_utf8_file_atomic(path, dump(data))
+
+        await self.hass.async_add_executor_job(_write)
+        await self.hass.services.async_call("scene", "reload", blocking=True)
+        if sc:
+            return sc
+        return er.async_get(self.hass).async_get_entity_id("scene", "homeassistant", scene_id)
 
     def _modes(self, entity_id: str) -> list[str]:
         st = self.hass.states.get(entity_id)

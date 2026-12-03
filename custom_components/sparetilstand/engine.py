@@ -29,6 +29,7 @@ from homeassistant.util import dt as dt_util
 from . import plan as P
 from .const import (
     ACTION_PREFIX,
+    AUTO_LIGHT_ROW,
     CONF_COP,
     CONF_COP_VALUE,
     CONF_CUSTOM_PARTS,
@@ -39,6 +40,7 @@ from .const import (
     CONF_DIM_EXCLUDE_PATTERN,
     CONF_EXHAUST_CO2,
     CONF_HEAT_PUMPS,
+    CONF_MANUAL_AUTOMATIONS,
     CONF_NOTIFY,
     CONF_NOTIFY_AFTER,
     CONF_NOTIFY_URL,
@@ -100,6 +102,7 @@ from .const import (
     WHEN_OPTIONS,
     WHEN_OVER,
     WHEN_TOP,
+    level_name,
 )
 from .extras import ExtrasMixin, default_est, is_self_use
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text
@@ -186,6 +189,8 @@ class Engine(ExtrasMixin):
         self.dry_log: deque[str] = deque(maxlen=60)
         self._lock = asyncio.Lock()
         self._dirty = False
+        self._level_now = False
+        self._manual_ctx: dict[str, float] = {}
         self._unsubs: list[Any] = []
         self._dim_timer: Any = None
         self._started = False
@@ -265,6 +270,7 @@ class Engine(ExtrasMixin):
         self._unsubs.append(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry))
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_action))
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call))
+        self._unsubs.append(hass.bus.async_listen("automation_triggered", self._on_automation))
         watch = [e for e in self.watch_entities() if e]
         if watch:
             self._unsubs.append(async_track_state_change_event(hass, watch, self._on_watched))
@@ -611,9 +617,12 @@ class Engine(ExtrasMixin):
         if key == "level" and value in LEVEL_OPTIONS:
             d["level"] = value
             # The level sets the default light choice (it can be changed afterwards).
-            lvl = value if value in LEVELS else self.target_level()
+            # 0.1.0b9: "Automatisk efter pris" has one light choice on all its levels (the AUTO_LIGHT_ROW row), so
+            # the light never jumps between normal lighting and the presets when the price moves the level.
+            lvl = value if value in LEVELS else AUTO_LIGHT_ROW
             d["light"] = self.matrix_row(lvl).get("l", LIGHT_NORMAL)
             d["light_since"] = time.time()
+            self._level_now = True  # a new choice is applied at once, never held back by the hold time
         elif key == "light" and value in LIGHT_OPTIONS:
             d["light"] = value
             d["light_since"] = time.time()
@@ -631,6 +640,8 @@ class Engine(ExtrasMixin):
 
     async def set_number(self, key: str, value: float) -> None:
         self.data["numbers"][key] = float(value)
+        if key.startswith("auto_"):
+            self._level_now = True  # new limits: work the level out again at once
         self.save()
         self.request_run(key)
 
@@ -748,20 +759,20 @@ class Engine(ExtrasMixin):
             d["on"] = False
             self.log("Planen slog sparetilstand fra")
 
-        # 2. Active level (Automatisk: by the price, held at least hold minutes, except a jump up to Fuld).
+        # 2. Active level (Automatisk: by the price). 0.1.0b9: the hold time only delays a step DOWN; a step up, a
+        # new choice and new limits apply at once. The light choice stays the same on every auto level.
         target = self.target_level()
         cur = d.get("active_level")
         held = (time.time() - float(d.get("active_since") or 0)) / 60
+        now_flag, self._level_now = self._level_now, False
         if target != cur and (
-            d["level"] != LEVEL_AUTO or not d["on"] or target == LEVEL_FULD or cur not in LEVELS
-            or held >= self.number("auto_hold_min")
+            d["level"] != LEVEL_AUTO or not d["on"] or cur not in LEVELS or now_flag
+            or P.level_up(cur, target) or held >= self.number("auto_hold_min")
         ):
             d["active_level"] = target
             d["active_since"] = time.time()
             if d["level"] == LEVEL_AUTO and cur in LEVELS:
-                d["light"] = self.matrix_row(target).get("l", d["light"])
-                d["light_since"] = time.time()
-                self.log(f"Niveau skiftet automatisk til {target}")
+                self.log(f"Niveau skiftet automatisk til {level_name(target)}")
         level = d["active_level"]
         row = self.matrix_row(level)
 
@@ -771,8 +782,9 @@ class Engine(ExtrasMixin):
         for k, part in MATRIX_KEYS.items():
             wanted[part] = on and bool(row.get(k))
         wanted[PART_VENT] = wanted[PART_VENT] and self.expensive_now()
+        auto = d["level"] == LEVEL_AUTO
         for cp in self.custom_parts():
-            wanted[cp.key] = on and level in cp.levels()
+            wanted[cp.key] = on and (level in cp.levels() or (auto and bool(cp.cfg.get("auto_all"))))
 
         # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
         ctx = self._ctx(periodic)
@@ -843,6 +855,18 @@ class Engine(ExtrasMixin):
 
     # ------------------------------------------------------------------ dimming (lights "Svagt")
     @callback
+    @callback
+    def _on_automation(self, event: Event) -> None:
+        """Remember the runs of the "manual" automations (wall switches in HA): their lights count as by hand."""
+        if event.data.get("entity_id") not in (self.options.get(CONF_MANUAL_AUTOMATIONS) or []):
+            return
+        now = time.time()
+        self._manual_ctx = {k: t for k, t in self._manual_ctx.items() if now - t < 900}
+        self._manual_ctx[event.context.id] = now
+
+    def manual_context(self, ctx: Any) -> bool:
+        return bool(self._manual_ctx) and (ctx.id in self._manual_ctx or (ctx.parent_id or "") in self._manual_ctx)
+
     def _on_service_call(self, event: Event) -> None:
         dom, srv = event.data.get("domain"), event.data.get("service")
         if (dom, srv) not in (("light", "turn_on"), ("scene", "turn_on"), ("adaptive_lighting", "apply")):
@@ -899,7 +923,8 @@ class Engine(ExtrasMixin):
         off: list[str] = []
 
         def _auto(st: Any) -> bool:
-            return st.context.parent_id is not None and st.context.user_id is None and st.last_updated.timestamp() > since
+            return (st.context.parent_id is not None and st.context.user_id is None
+                    and st.last_updated.timestamp() > since and not self.manual_context(st.context))
 
         if d["light"] == LIGHT_DIM:
             pct = int(self.number("svagt_procent"))
@@ -987,11 +1012,11 @@ class Engine(ExtrasMixin):
         texts = {
             "Let": "Let (pynt, skærm og standby-stik slukkes)",
             "Mellem": "Mellem (også varmepumper og ventilation ned; lyset tænder svagt)",
-            "Fuld": "Fuld (også varmepumper og ventilation ned; lyset tænder ikke selv)",
+            "Fuld": "Høj (også varmepumper og ventilation ned; lyset tænder ikke selv)",
         }
         if lvl == LEVEL_AUTO:
             parts = " · ".join(P.level_text(p["niveauer"]) for p in kor or pp)
-            niveau = f"automatisk efter prisen ({parts})"
+            niveau = f"automatisk efter prisen ({parts}; lyset bruger spare-presets hele vejen)"
         else:
             niveau = texts.get(lvl, lvl)
         m = pp[0]["dag_min"]
@@ -1153,9 +1178,8 @@ class Engine(ExtrasMixin):
             return "i morgen " if datetime.fromisoformat(p["start"]).astimezone(tz).date() != today else ""
 
         if d["on"]:
-            auto = " (automatisk)" if d["level"] == LEVEL_AUTO else ""
             what = f"sparer {P.time_span(cur['start'], cur['slut'])}" if cur else "slået til"
-            text = f"{d.get('active_level') or d['level']}{auto} · {what}{sparet}"
+            text = f"{level_name(d.get('active_level') or d['level'], d['level'] == LEVEL_AUTO)} · {what}{sparet}"
         elif nxt:
             text = f"Næste sparing {_tomorrow(nxt)}{P.time_span(nxt['start'], nxt['slut'])}{sparet}"
         else:
@@ -1304,10 +1328,15 @@ class Engine(ExtrasMixin):
                 info += ". Kun hvis ingen har ændret den imens"
             if cp.cfg.get("busy_entity"):
                 info += ". Venter, mens den er i brug"
+            if cp.cfg.get("auto_all"):
+                info += ". I Automatisk på alle niveauer"
+            if cp.cfg.get("no_power"):
+                info += ". Bruger ingen strøm selv"
             out.append({
+                "ingen_maaler_noedvendig": bool(cp.cfg.get("no_power")),
                 "id": cp.key, "navn": cp.cfg.get("name") or (st_obj.name if st_obj else cp.entity),
                 "ikon": cp.cfg.get("icon") or (st_obj.attributes.get("icon") if st_obj else None) or "mdi:tune-variant",
-                "del": "c", "med": {lv: lv in cp.levels() for lv in LEVELS},
+                "del": "c", "med": {lv: lv in cp.levels() for lv in LEVELS}, "auto_alle": bool(cp.cfg.get("auto_all")),
                 "entity_id": cp.entity, "vaerdi": cp.cfg.get("value"),
                 "gor": custom_value_text(cp.domain, cp.cfg.get("value"), unit), "info": info,
                 "status": status, "tone": tone,
@@ -1334,6 +1363,12 @@ class Engine(ExtrasMixin):
                 if inc:
                     extra = " (kun i de dyreste timer)" if r["del"] == "e" else ""
                     lines.append(f"{r['navn']}: {str(r.get('gor') or 'Slukkes').lower()}{extra}")
+            if self.data.get("level") == LEVEL_AUTO and lvl != AUTO_LIGHT_ROW:
+                # 0.1.0b9: in Automatisk the light is the same on every level.
+                lines = [x for x in lines if not x.startswith("Lys:")]
+                auto_light = self.matrix_row(AUTO_LIGHT_ROW).get("l", LIGHT_NORMAL)
+                if auto_light == LIGHT_DIM:
+                    lines.insert(0, f"Lys: tænder højst {pct} % (samme i hele Automatisk)")
             out[lvl] = lines
         return out
 
