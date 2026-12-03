@@ -28,6 +28,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
+from .control import ControlMixin
 from .categories import CategoriesMixin
 from .cells import CellsMixin
 from .const import (
@@ -192,6 +193,13 @@ def default_data() -> dict[str, Any]:
         "check_on": True,
         "end_report": True,
         "alive_t": 0.0,
+        # 0.1.0b21: pause (survives a restart), skipped periods (start timestamps), level locked for a day, the
+        # start message with pause buttons (on) and the period it was sent for
+        "pause": None,
+        "skip_periods": [],
+        "lock_level": {},
+        "start_msg": True,
+        "start_msg_for": 0,
     }
 
 
@@ -215,7 +223,7 @@ def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) ->
     return out
 
 
-class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
+class Engine(ControlMixin, CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -259,6 +267,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         self.down_s = 0.0  # 0.1.0b20: how long HA was down before this start (from the last heartbeat)
         self._extras_init()
         self._warn_init()
+        self._control_init()
         self._printer_low_since: float | None = None
 
     # ------------------------------------------------------------------ persistence
@@ -352,13 +361,15 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         self._debouncer = Debouncer(hass, _LOGGER, cooldown=STATE_DEBOUNCE_S, immediate=True, function=_state_run)
         self._unsubs.append(async_track_time_interval(hass, _tick, timedelta(minutes=1)))
         self._unsubs.append(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry))
-        self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_action))
-        self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._adv_on_action))
+        # 0.1.0b21: one handler for every button in our messages (plan answers, Sluk med bekræft, pause, Prøv igen),
+        # also the old iOS event, and a tap that arrives twice is only acted on once.
+        self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self.on_notify_action))
+        self._unsubs.append(hass.bus.async_listen("ios.notification_action_fired", self.on_notify_action))
+        self._arm_pause_timer()
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call))
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self.light_guard.on_service))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self.light_guard.on_state))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self.verify.on_state))
-        self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self.verify.on_action))
         self._unsubs.append(hass.bus.async_listen("automation_triggered", self._on_automation))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_override,
                                                   event_filter=self._override_filter))
@@ -386,6 +397,9 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         if self._debouncer:
             self._debouncer.async_cancel()
         self.cancel_timers()
+        if self._pause_timer:
+            self._pause_timer()
+            self._pause_timer = None
         for u in self._unsubs:
             try:
                 u()
@@ -753,6 +767,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             # ended before today are left out (as before).
             today = dt_util.start_of_local_day().timestamp()
             self.plan = {k: [p for p in v if P.ts(p["slut"]) > today] for k, v in plan.items()}
+            self.mark_plan()  # 0.1.0b21: ids, skipped periods, a locked level
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Sparetilstand: could not compute the plan")
             self.plan = {"perioder": [], "dyre": []}
@@ -771,6 +786,8 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         return round(p, 3)
 
     def runs(self, p: dict[str, Any]) -> bool:
+        if self.period_skipped(p):
+            return False  # 0.1.0b21: the user skipped this period
         return P.runs(p, bool(self.data["auto"]), self.data["skip_day"], self.data["force_day"])
 
     def blocks(self) -> list[dict[str, str]]:
@@ -874,6 +891,10 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     def target_level(self) -> str:
         if self.away_full():
             return self.top_level()
+        blk = self.current_block()
+        locked = self.locked_level(blk.get("dag")) if blk else None
+        if locked:
+            return locked  # 0.1.0b21: the level was locked for this day
         lvl = self.selected_level()
         if lvl in LEVELS:
             return lvl
@@ -884,6 +905,10 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         d = self.data
         if bool(d["on"]) == on:
             return
+        if source == SOURCE_MANUAL and on and isinstance(d.get("pause"), dict):
+            d["pause"] = None  # 0.1.0b21: switched on by hand: the pause is over
+            d["pause_until"] = 0.0
+            self.log("Slået til i hånden – pausen er stoppet")
         if source == SOURCE_MANUAL:
             if on and self.current_block() is not None:
                 # Switched on again inside a planned period (after pausing it): it follows the plan again, so it
@@ -927,7 +952,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         elif key == "when" and value in WHEN_OPTIONS:
             d["when"] = value
         elif key in ("auto", "varsel", "profiles_on", "report", "away_full", "machines_on", "preheat_on", "check_on",
-                     "end_report"):
+                     "end_report", "start_msg"):
             d[key] = bool(value)
         elif key == "dry_run":
             await self.set_dry_run(bool(value))
@@ -1154,8 +1179,10 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
 
     async def _run(self, periodic: bool) -> None:
         d = self.data
+        self.pause_tick()  # 0.1.0b21: a pause that is over ends here (also after a restart)
         self.compute_plan()
         self.compute_forecast()
+        self.compute_tomorrow()
         was_on = bool(d["on"])
 
         # 1. Plan control (manual has priority: a manual off inside a period pauses the rest of it).
@@ -1273,6 +1300,10 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         if was_on and not d["on"]:
             self.est()["report_due"] = True
         await self._maybe_notify()
+        try:
+            await self.maybe_start_message()  # 0.1.0b21: "Sparetilstand er i gang" with pause buttons
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: start message failed")
         try:
             await self.verify.check_report()
         except Exception:  # noqa: BLE001
@@ -1662,7 +1693,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     def message_colour(self, day: str) -> str:
         """0.1.0b10: the colour of the highest level planned that day (the chosen level when picked by hand)."""
         colours = self.level_colours()
-        lv = self.selected_level()
+        lv = self.locked_level(day) or self.selected_level()
         if lv == LEVEL_AUTO:
             planned = [x["niveau"] for p in self.plan["perioder"] if p["dag"] == day for x in p.get("niveauer") or []]
             planned = [x for x in planned if x in colours]
@@ -1684,18 +1715,20 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             times.append(span if span.startswith("hele dagen") else f"fra kl. {P.hhmm(p['start'])} til {P.hhmm(p['slut'])}")
         tider = " og ".join(times)
         dyr_tid = " og ".join(f"kl. {P.hhmm(p['start'])}–{P.hhmm(p['slut'])}" for p in dyre)
-        lvl = self.selected_level()
+        lvl = self.locked_level(day) or self.selected_level()
         names = self.level_names()
-        texts = {
-            "Let": f"{names['Let']} (pynt, skærm og standby-stik slukkes)",
-            "Mellem": f"{names['Mellem']} (også varmepumper og ventilation ned; lyset tænder svagt)",
-            "Fuld": f"{names['Fuld']} (også varmepumper og ventilation ned; lyset tænder ikke selv)",
-        }
+        # 0.1.0b21: what each level does comes from the level table (the devices really chosen), not fixed words.
+        dev = self.level_devices([x for x in self.levels()])
         if lvl == LEVEL_AUTO:
             parts = " · ".join(P.level_text(p["niveauer"], names) for p in kor or pp)
-            niveau = f"automatisk efter prisen ({parts}; lyset bruger spare-presets hele vejen)"
+            used = [lv for lv in self.levels() if any(x["niveau"] == lv for p in (kor or pp) for x in p["niveauer"])]
+            what = self.levels_diff_text(used, dev)
+            niveau = f"automatisk efter prisen ({parts}){f'. {what}' if what else ''}"
         else:
-            niveau = texts.get(lvl, names.get(lvl, lvl))
+            short = self._short_names(dev.get(lvl) or [])
+            niveau = f"{names.get(lvl, lvl)}{f' ({short})' if short else ''}"
+            if self.locked_level(day):
+                niveau += " – låst for dagen"
         m = pp[0]["dag_min"]
         timer = (f"{m // 60} timer" + (f" og {m % 60} min" if m % 60 else "")) if m >= 60 else f"{m} min"
         head = f"I morgen bliver strømmen dyr: over {limit} kr {dyr_tid} (op til {maks} kr)."
@@ -1878,6 +1911,9 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
                 text = f"Dyrt {_tomorrow(p)}{P.time_span(p['start'], p['slut'])} · {state}{sparet}"
             else:
                 text = f"Ingen dyre perioder{sparet}"
+        pause = self.pause_text()
+        if pause and not d["on"]:
+            text = f"{pause}{sparet}"  # 0.1.0b21
         if self.dry_run:
             text = f"Prøvekørsel · {text}"
         return text[:255]

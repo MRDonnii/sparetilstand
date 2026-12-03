@@ -572,6 +572,9 @@
       },
       "slutrapport": {
         "name": "Message if something did not come back"
+      },
+      "startbesked": {
+        "name": "Message when the plan starts (with pause)"
       }
     },
     "select": {
@@ -1140,6 +1143,66 @@
     "proev_igen": {
       "name": "Try again",
       "description": "Sends what did not follow (after the check or at the end of a period) again, and checks it again."
+    },
+    "pause": {
+      "name": "Pause",
+      "description": "Puts everything back now and pauses for 1-4 hours or the rest of the day. The plan goes on by itself afterwards; the pause survives a restart. Without hours and rest of day: ends the pause.",
+      "fields": {
+        "timer": {
+          "name": "Hours",
+          "description": "1-4 hours (0 = end the pause)."
+        },
+        "resten_af_dagen": {
+          "name": "Rest of the day",
+          "description": "Pause until midnight."
+        }
+      }
+    },
+    "genoptag": {
+      "name": "End the pause",
+      "description": "The plan goes on at once."
+    },
+    "spring_periode": {
+      "name": "Skip a period",
+      "description": "The plan leaves out one period (or runs it again).",
+      "fields": {
+        "start": {
+          "name": "Period",
+          "description": "The start of the period (the id in the plan)."
+        },
+        "spring": {
+          "name": "Skip",
+          "description": "Off = run the period after all."
+        }
+      }
+    },
+    "laas_niveau": {
+      "name": "Lock the level for a day",
+      "description": "That day's periods use this level. Empty level = remove the lock.",
+      "fields": {
+        "dato": {
+          "name": "Date",
+          "description": "Default tomorrow."
+        },
+        "niveau": {
+          "name": "Level",
+          "description": "Level id, or empty to remove the lock."
+        }
+      }
+    },
+    "svar_spoergsmaal": {
+      "name": "Answer a question",
+      "description": "Same as the buttons in the 'Sluk med bekræft' message: SLUKNU, UDSAET (30 min more), LADKOER (let it run).",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "The row id, e.g. stik:switch.example."
+        },
+        "svar": {
+          "name": "Answer",
+          "description": "SLUKNU, UDSAET, LADKOER or FAERDIG."
+        }
+      }
     }
   },
   "selector": {

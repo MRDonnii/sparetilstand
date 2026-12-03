@@ -279,10 +279,12 @@ Rækker med én enhed (stik, pynt, skærm, varmepumpe, udsugning og egne kontakt
 
 - Slukket i forvejen → intet. Tændt men i hvile (under *Stik slukkes under* watt; en printer: printeren er fri) →
   slukkes som ved Sluk.
-- I brug → én besked på telefonen: "… er i gang. Skal den slukkes?" med **Sluk nu** / **Sluk når den er færdig** /
-  **Lad den køre i dag**, og – uden for stille tid (21–7) – en venlig besked i rækkens højttaler. Den får lov at køre
-  og slukkes, når den går i hvile, med det samme ved "Sluk nu", og slet ikke resten af dagen (til næste morgen) ved
-  "Lad den køre i dag" (sættes tilbage, hvis den var slukket).
+- I brug → én besked på telefonen: "… er i gang. Skal den slukkes?" med **Sluk nu** / **30 min mere** /
+  **Lad den køre** (0.1.0b21; samme knapper i kortet, så en kiosk/vægskærm kan svare), og – uden for stille tid
+  (21–7) – en venlig besked i rækkens højttaler. Den får lov at køre og slukkes, når den går i hvile, med det samme ved
+  "Sluk nu". "30 min mere" spørger igen efter 30 minutter. "Lad den køre" spørger ikke igen, før den har været slukket
+  og tændt (højst til næste morgen). Et svar fjerner spørgsmålet fra alle telefoner. Tjenesten
+  `sparetilstand.svar_spoergsmaal` (`del`, `svar`: SLUKNU/UDSAET/LADKOER) svarer på samme måde.
 - Tændt i hånden, efter at vi slukkede den → slukkes ikke igen i hvile; bruges den igen, spørges der igen.
 - En 3D-printer slukkes aldrig, mens den printer – heller ikke ved "Sluk"/"Sluk nu". Kan printerens effekt ikke læses,
   regnes den for at være i gang.
@@ -507,6 +509,21 @@ af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvo
 - `sensor.sparetilstand_sparet_i_dag`/`_i_alt` er summen af delene. Attributten `besparelse` på `sensor.sparetilstand_dele`
   har `linjer` (korte tekster til kortet), `forklaring`, `ikke_maalt`, `trukket_fra_kr`, `flyttet_kr`, `hovedmaaler`.
   Pr. del findes `sensor.sparetilstand_sparet_<del>_kr`/`_kwh` til HA's statistik-grafer.
+
+## Pause, plan for i morgen (0.1.0b21)
+
+- **Pause**: "Pause i 1/2/3/4 timer / resten af dagen" i kortet, med tjenesten `sparetilstand.pause` (`timer` eller
+  `resten_af_dagen`) eller knapperne i beskeden "Sparetilstand er i gang", der kommer, når planen starter (kan slås fra:
+  *Besked når planen starter*; kommer ikke i stille tid, men når den er slut). Alt sættes tilbage med det samme, planen
+  starter ikke under pausen og fortsætter af sig selv bagefter. Pausen gemmes og gælder også efter en genstart.
+  `sparetilstand.genoptag` (eller "Fortsæt nu") stopper pausen. Slået til i hånden før pausen → slås til igen bagefter.
+  Pausen står i `sensor.sparetilstand_tekst`, i `pause_til` på hovedkontakten/status og i `pause` på dele-sensoren.
+- **Plan for i morgen**: `sensor.sparetilstand_plan` har `i_morgen` (perioder, niveauer med farve, hvad hvert niveau
+  slukker, forventet besparelse pr. periode og i alt efter den målte metode) og kortet viser den som en tidslinje.
+  Dagen-før-beskeden nævner, hvad hvert niveau slukker.
+- **Spring en periode over**: `sparetilstand.spring_periode` (`start` = periodens id, `spring: false` fortryder).
+- **Lås niveau for en dag**: `sparetilstand.laas_niveau` (`dato`, standard i morgen; `niveau`, tomt = fjern låsen).
+- Knapper i beskederne håndteres ét sted: også den gamle iOS-hændelse, og et tryk der kommer to gange, tæller én gang.
 
 ## Ekstra (alle slået fra som standard, undtagen dagsrapporten)
 - **Dagsrapport:** når dagens sidste spare-periode slutter: "Sparetilstand sparede ca. 23 kr i dag – mest på

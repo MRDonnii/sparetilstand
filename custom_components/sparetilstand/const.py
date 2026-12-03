@@ -161,6 +161,7 @@ SOURCE_PLAN = "plan"
 SOURCE_PLAN_END = "plan_slut"
 SOURCE_MANUAL_OFF = "manuel_fra"
 SOURCE_DOWNTIME = "nedetid"  # 0.1.0b20: switched off by the downtime brake (HA was down too long)
+SOURCE_PAUSE = "pause"  # 0.1.0b21: paused for 1-4 hours or the rest of the day
 
 # Domains that may never be touched. The selectors never offer them, and validation refuses them.
 FORBIDDEN_DOMAINS = {"lock", "alarm_control_panel", "camera", "siren", "lawn_mower", "vacuum", "valve", "water_heater"}

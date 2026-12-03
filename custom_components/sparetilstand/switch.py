@@ -16,6 +16,7 @@ ICONS = {
     "lysprofiler": "mdi:lightbulb-group-outline", "dagsrapport": "mdi:message-text-clock-outline",
     "tomt_hus_fuld": "mdi:home-export-outline", "maskineforslag": "mdi:dishwasher", "forvarmning": "mdi:radiator",
     "tjek": "mdi:check-decagram-outline", "slutrapport": "mdi:clipboard-check-outline",
+    "startbesked": "mdi:message-badge-outline",
 }
 KEYS = {
     "main": "on", "auto": "auto", "varsel": "varsel", "provekorsel": "dry_run",
@@ -24,6 +25,8 @@ KEYS = {
     "maskineforslag": "machines_on", "forvarmning": "preheat_on",
     # 0.1.0b20 – safety, both on: read back after every action, message when something did not come back
     "tjek": "check_on", "slutrapport": "end_report",
+    # 0.1.0b21 – a message when the plan starts, with pause buttons (on)
+    "startbesked": "start_msg",
 }
 
 
@@ -49,7 +52,9 @@ class SpareSwitch(SpareEntity, SwitchEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         if self._key == "main":
             d = self.engine.data
-            return {"kilde": d.get("source"), "aktivt_niveau": d.get("active_level"), "provekorsel": d.get("dry_run")}
+            pv = self.engine.pause_view() or {}
+            return {"kilde": d.get("source"), "aktivt_niveau": d.get("active_level"), "provekorsel": d.get("dry_run"),
+                    "pause_til": pv.get("til"), "pause_fra": pv.get("fra")}
         if self._key == "provekorsel":
             return {"log": list(self.engine.dry_log)[:30]}
         return None
