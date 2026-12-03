@@ -35,6 +35,7 @@ def normalise(raw: Any) -> dict[str, dict[str, Any]]:
         except (TypeError, ValueError):
             lux_max = CONF_LUX_MAX_DEFAULT
         lv = [x for x in (p.get("niveauer") or PROFILE_LEVELS_DEFAULT) if x in LEVELS]
+        lamper = _lamps(p.get("lamper"), lys)
         out[area] = {
             "lys": list(dict.fromkeys(lys)),
             "pct": min(max(pct, 1), 100),
@@ -43,7 +44,47 @@ def normalise(raw: Any) -> dict[str, dict[str, Any]]:
             "lux_max": lux_max,
             "altid": bool(p.get("altid", False)),
             "niveauer": lv or list(PROFILE_LEVELS_DEFAULT),
+            "lamper": lamper,
         }
+    return out
+
+
+def _lamps(raw: Any, lys: list[str]) -> dict[str, dict[str, int | None]]:
+    """Per-lamp level saved with "Gem det lys der er tændt nu": {entity: {"pct": 1-100, "k": Kelvin or None}}."""
+    out: dict[str, dict[str, int | None]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for e, v in raw.items():
+        if e not in lys or not isinstance(v, dict):
+            continue
+        try:
+            pct = min(max(int(round(float(v.get("pct")))), 1), 100)
+        except (TypeError, ValueError):
+            continue
+        try:
+            k = int(round(float(v["k"]))) if v.get("k") else None
+        except (TypeError, ValueError):
+            k = None
+        out[e] = {"pct": pct, "k": k}
+    return out
+
+
+def call_groups(profile: dict[str, Any], lamps: list[str], warm: set[str], kelvin: int) -> list[dict[str, Any]]:
+    """light.turn_on calls that put `lamps` straight at the profile (no fade): one per brightness/colour."""
+    saved = profile.get("lamper") or {}
+    groups: dict[tuple[int, int | None], list[str]] = {}
+    for e in lamps:
+        s = saved.get(e)
+        pct = int(s["pct"]) if s else int(profile.get("pct", 25))
+        k = (s.get("k") if s else None) or (kelvin if e in warm else None)
+        groups.setdefault((pct, k if e in warm else None), []).append(e)
+    out = []
+    for (pct, k), ids in sorted(groups.items(), key=lambda x: (x[0][0], x[0][1] or 0)):
+        data: dict[str, Any] = {"entity_id": ids, "brightness_pct": pct}
+        if k:
+            data["color_temp_kelvin"] = k
+        data["transition"] = 0
+        out.append(data)
     return out
 
 

@@ -71,6 +71,12 @@ slet_lysprofil:
       required: true
       selector:
         area:
+gem_rum_preset:
+  fields:
+    area_id:
+      required: true
+      selector:
+        area:
 foreslaa_lysprofiler:
   fields:
     save:
