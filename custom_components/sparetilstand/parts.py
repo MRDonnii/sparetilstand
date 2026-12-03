@@ -761,7 +761,7 @@ class PlugsPart(Part):
     def entities(self) -> list[str]:
         return list(self.opts.get("plugs", [])) + list(self.opts.get(CONF_PRINTER_PLUGS, []))
 
-    def _assess(self, only: list[str] | None, prev_waiting: list[str]) -> dict[str, Any]:
+    def _assess(self, only: list[str] | None, prev_waiting: list[str], force: Any = ()) -> dict[str, Any]:
         standby = self.engine.number("standby_watt")
         printer_free = self.engine.printer_free()
         printers = set(self.opts.get(CONF_PRINTER_PLUGS, []))
@@ -771,7 +771,9 @@ class PlugsPart(Part):
                 continue
             p_ent = self.engine.power_entity(e)
             if e in printers:
-                rest = stable = printer_free
+                rest = stable = printer_free  # a printer that prints is never switched off, not even when forced
+            elif e in force:
+                rest = stable = True  # 0.1.0b11: "Sluk nu" on the question of "Sluk med bekræft"
             else:
                 pw = self.num(p_ent, -1.0) if p_ent else -1.0
                 rest = pw is not None and 0 <= pw < standby
@@ -786,7 +788,7 @@ class PlugsPart(Part):
 
     async def apply(self, ctx):
         sel = self.sel(ctx)
-        a = self._assess(None if sel is None else list(sel), [])
+        a = self._assess(None if sel is None else list(sel), [], ctx.get("force") or ())
         await self._off(a["off"])
         return {"off": a["off"], "wait": a["wait"], "w": a["w"], "wait_t": time.time()}
 
@@ -799,7 +801,7 @@ class PlugsPart(Part):
             new = [e for e in sel if e not in known]
             if gone or new or any(x.rstrip("*") not in sel for x in saved.get("wait", [])):
                 await self._on(gone)
-                a = self._assess(new, []) if new else {"off": [], "wait": [], "w": 0.0}
+                a = self._assess(new, [], ctx.get("force") or ()) if new else {"off": [], "wait": [], "w": 0.0}
                 await self._off(a["off"])
                 saved = dict(saved, off=[e for e in saved.get("off", []) if e in sel] + a["off"],
                              wait=[x for x in saved.get("wait", []) if x.rstrip("*") in sel] + a["wait"])
@@ -807,7 +809,7 @@ class PlugsPart(Part):
         # "Two checks in a row" means checks at least a minute apart.
         if not waiting or time.time() - float(saved.get("wait_t") or 0) < 60:
             return saved
-        a = self._assess(waiting, saved.get("wait", []))
+        a = self._assess(waiting, saved.get("wait", []), ctx.get("force") or ())
         if a["off"] or a["wait"] != saved.get("wait"):
             await self._off(a["off"])
             return dict(saved, off=saved.get("off", []) + a["off"], wait=a["wait"], wait_t=time.time(),
@@ -1089,8 +1091,12 @@ class CustomPart(Part):
         elif s is not None:
             await self._set(s)
 
+    def _forced(self, ctx: dict[str, Any]) -> bool:
+        """0.1.0b11: switched off on "Sluk nu" (Sluk med bekræft): the in-use guard does not apply."""
+        return self.entity in (ctx.get("force") or ())
+
     async def apply(self, ctx):
-        if self.busy():
+        if self.busy() and not self._forced(ctx):
             self.waiting = True
             return None
         self.waiting = False
@@ -1116,7 +1122,7 @@ class CustomPart(Part):
                 await self._set(self.value())
                 return {k: v for k, v in saved.items() if k not in ("paused", "pt")}
             return saved
-        if self.busy():
+        if self.busy() and not self._forced(ctx):
             await self._put_back(saved.get("prev") or {})
             return dict(saved, paused=True, pt=now)
         if str(saved.get("v", self.cfg.get("value", "off"))) != str(self.value()):

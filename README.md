@@ -205,6 +205,40 @@ tilbage) bevares over genindlæsningen.
 `sensor.sparetilstand_status` har også `niveau_antal` og `niveau_navn`; `sensor.sparetilstand_aktivt_niveau` har
 `visning` og `navn`.
 
+### Sluk med bekræft (0.1.0b11)
+Rækker med én enhed (stik, pynt, skærm, varmepumpe, udsugning og egne kontakter/lamper/blæsere/klimaanlæg) har ud over
+**Sluk** handlingen **Sluk med bekræft** (`sluk_bekraeft`). Ting der er i gang, slukkes så aldrig af sig selv:
+
+- Slukket i forvejen → intet. Tændt men i hvile (under *Stik slukkes under* watt; en printer: printeren er fri) →
+  slukkes som ved Sluk.
+- I brug → én besked på telefonen: "… er i gang. Skal den slukkes?" med **Sluk nu** / **Sluk når den er færdig** /
+  **Lad den køre i dag**, og – uden for stille tid (21–7) – en venlig besked i rækkens højttaler. Den får lov at køre
+  og slukkes, når den går i hvile, med det samme ved "Sluk nu", og slet ikke resten af dagen (til næste morgen) ved
+  "Lad den køre i dag" (sættes tilbage, hvis den var slukket).
+- Tændt i hånden, efter at vi slukkede den → slukkes ikke igen i hvile; bruges den igen, spørges der igen.
+- En 3D-printer slukkes aldrig, mens den printer – heller ikke ved "Sluk"/"Sluk nu". Kan printerens effekt ikke læses,
+  regnes den for at være i gang.
+- Uden effektmåler regnes en tændt enhed for at være i brug. Tilstanden gemmes og overlever en genstart.
+
+Tale: teksten laves én gang til en lydfil (Home Assistant Cloud-TTS, ellers den første TTS-entitet) i
+`/config/www/tale/sparetilstand_*.mp3`, så højttaleren virker uden internet. Music Assistant-afspillere får
+`music_assistant.play_announcement` (musikken fortsætter bagefter), andre `media_player.play_media` som meddelelse;
+uden fil `tts.speak`; svarer højttaleren ikke, bruges reservehøjttaleren.
+
+Tjenester: **`sparetilstand.set_advarsel`** (`del`, `hoejttaler`, `reserve`, `tekst`, `lydstyrke`, `notify`;
+`stille_fra`/`stille_til` for alle; tom værdi fjerner) og **`sparetilstand.proev_advarsel`** (`del`, `kun_vis`) –
+sender beskeden som prøve (telefon uden svarknapper + højttaler), eller svarer kun med det, der ville blive sendt.
+I `del_matrix` har rækker med Sluk med bekræft `advarsel` = `{hoejttaler, reserve, tekst, lydstyrke, notify, status}`
+(status: `spurgt`, `slukket`, `slukkes_nu`, `koerer_i_dag`, `taendt_i_haanden` eller `null`), og øverst
+`advarsel_stille` = `{fra, til}`. Svarknapperne sender `SPAREADV_<SLUKNU|FAERDIG|IKKEIDAG>:<række-id>`.
+
+### Egen side (0.1.0b11)
+En ny installation opretter dashboardet **Sparetilstand** (`/sparetilstand`, i sidepanelet) med sparekortet sat op til
+integrationens egne entiteter (fundet i entity registry). Kortet kræver **Smart Home Cards** (MRDonnii/ha-smart-home-cards)
+fra HACS – mangler det, oprettes siden alligevel, og en besked siger, at kortene skal installeres. Siden kan oprettes
+eller laves forfra under *Konfigurer → Opret/genskab Sparetilstand-side* eller med `sparetilstand.opret_side`
+(`genskab: true` erstatter en eksisterende side; den gamle config gemmes). En opgradering opretter ingen side.
+
 ### Spare-presets som scener (0.1.0b9)
 En lysprofil kan pege på en almindelig Home Assistant-**scene** (fx "Sparetilstand – Stue"), som rettes i HA's
 scene-editor. `sparetilstand.taend_rum` tænder scenen i ét kald uden overgang (kun hvis en af dens lamper er slukket),
@@ -509,6 +543,13 @@ helpers/automations/Adaptive Lighting use no power, forbidden domains are refuse
 `sparetilstand.fjern_enhed` (`del`; put back first when saving). Both save, then reload the entry; the saved state is
 kept. Safety rules (wait while in use,
 exact restore, cheapest hour, only if unchanged, one light choice in Automatisk) still apply.
+
+### Switch off with confirmation (0.1.0b11)
+Rows with one device also offer `sluk_bekraeft`: a device in use is never switched off by itself. The phone asks
+(Switch off now / when it is done / let it run today) and a speaker can say a friendly message (not in the quiet
+hours, default 21–7); it is switched off when it goes to standby. A printing 3D printer is never switched off.
+Services `sparetilstand.set_advarsel` and `sparetilstand.proev_advarsel`; see the Danish section. A new install also
+creates its own dashboard `/sparetilstand` (service `sparetilstand.opret_side`, `genskab: true` to make it again).
 
 ### Your own parts
 Configure → **Your own parts** turns any switch, helper, automation, light, fan, select, number or thermostat into a

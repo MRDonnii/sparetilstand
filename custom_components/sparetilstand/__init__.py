@@ -149,6 +149,33 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             except ValueError as err:
                 raise ServiceValidationError(str(err)) from err
 
+    async def _set_warning(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            try:
+                await eng.set_advarsel(call.data.get("del") or "", {k: v for k, v in call.data.items() if k != "del"})
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def _test_warning(call: ServiceCall) -> ServiceResponse:
+        out: dict = {}
+        for eng in _engines(hass):
+            try:
+                out = await eng.adv_test(call.data["del"], call.data.get("kun_vis", False))
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+        return out
+
+    async def _make_page(call: ServiceCall) -> ServiceResponse:
+        from .page import async_create_page  # noqa: PLC0415
+
+        out: dict = {}
+        for eng in _engines(hass):
+            try:
+                out = await async_create_page(hass, eng, call.data.get("genskab", False))
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+        return out
+
     async def _report(call: ServiceCall) -> ServiceResponse:
         out = ""
         for eng in _engines(hass):
@@ -223,6 +250,31 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(DOMAIN, "fjern_enhed", _remove_device, schema=vol.Schema({vol.Required("del"): cv.string}))
+    maybe_entity = vol.Any(None, "", cv.entity_id)
+    hass.services.async_register(
+        DOMAIN, "set_advarsel", _set_warning,
+        schema=vol.Schema(
+            {
+                vol.Optional("del"): cv.string,
+                vol.Optional("hoejttaler"): maybe_entity,
+                vol.Optional("reserve"): maybe_entity,
+                vol.Optional("tekst"): vol.Any(None, cv.string),
+                vol.Optional("lydstyrke"): vol.Any(None, "", vol.All(vol.Coerce(int), vol.Range(min=1, max=100))),
+                vol.Optional("notify"): vol.Any(None, "", cv.string, [cv.string]),
+                vol.Optional("stille_fra"): vol.All(vol.Coerce(int), vol.Range(min=0, max=23)),
+                vol.Optional("stille_til"): vol.All(vol.Coerce(int), vol.Range(min=0, max=23)),
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN, "proev_advarsel", _test_warning,
+        schema=vol.Schema({vol.Required("del"): cv.string, vol.Optional("kun_vis", default=False): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, "opret_side", _make_page, schema=vol.Schema({vol.Optional("genskab", default=False): cv.boolean}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(
         DOMAIN, "dagsrapport", _report, schema=vol.Schema({vol.Optional("send", default=False): cv.boolean}),
         supports_response=SupportsResponse.OPTIONAL,
