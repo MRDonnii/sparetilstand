@@ -148,3 +148,10 @@ async def test_room_scene_turn_on_and_save(hass, calls, monkeypatch, tmp_path): 
     assert sk["entities"]["light.b"] == {"state": "on", "brightness": 3, "xy_color": [0.4786, 0.41]}
     assert [x["id"] for x in data] == ["other", "sk"]
     assert eng.profiles()["k"]["scene"] == "scene.sparetilstand_k"
+
+
+def test_hold_time_step_one_minute():
+    """b10: the hold time can be set to the minute."""
+    from custom_components.sparetilstand.const import NUMBERS
+
+    assert NUMBERS["auto_hold_min"][1:4] == (0.0, 240.0, 1.0)
