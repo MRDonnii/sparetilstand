@@ -75,6 +75,8 @@ class AwayMixin:
 
     def away_rules_now(self) -> bool:
         """The "Når ingen er hjemme" choices are used now (running, house empty long enough, at least one choice)."""
+        if getattr(self, "_assume_home", False):
+            return False  # 0.1.0b26: "Prøv i morgen" works out a normal day (somebody at home)
         return bool(self.data.get("on")) and bool(self.away_cells()) and self.away_now()
 
     def away_cell(self, row_id: str, level: str | None) -> str | None:

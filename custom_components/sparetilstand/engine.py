@@ -136,6 +136,9 @@ from .extras import ExtrasMixin, default_est, is_self_use
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text, orig_sweep
 from .lightguard import LightGuard
 from .machines import MachinesMixin
+from .health import Health
+from .setupio import SetupIO
+from .tryday import TryDay
 from .verify import Verifier
 from .logbook import Logbook
 from .report import MonthReport
@@ -279,6 +282,10 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         self.logbook = Logbook(self)  # 0.1.0b23: who did what and why, last 7 days
         self.month = MonthReport(self)  # 0.1.0b23: saved per month + the message on the 1st
         self.overview = Overview(self)  # 0.1.0b25: off right now, saving over time, expected per hour
+        self.health = Health(self)  # 0.1.0b26: daily check + before every planned period (health.py)
+        self.tryday = TryDay(self)  # 0.1.0b26: "Prøv i morgen" (tryday.py, read only)
+        self.setup_io = SetupIO(self)  # 0.1.0b26: "Kopiér opsætning" (setupio.py)
+        self._assume_home = False  # 0.1.0b26: only True inside one TryDay.simulate call
         self._back_task: asyncio.Task | None = None  # 0.1.0b20: the run task while a part is put back
         self._haste = False  # 0.1.0b20: put back at once (no waiting for the cheapest hour) – after a long downtime
         self.down_s = 0.0  # 0.1.0b20: how long HA was down before this start (from the last heartbeat)
@@ -378,6 +385,10 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                     _LOGGER.exception("Sparetilstand: savings count failed")
                 self.month.tick()  # 0.1.0b23: closes a finished month, sends the report on the 1st
                 self.overview.history.tick()  # 0.1.0b25: the saving per day
+                try:
+                    await self.health.tick()  # 0.1.0b26: read only; never stops the tick
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Sparetilstand: health check failed")
                 # Once an hour, and soon after a meter shows up (after a restart some load late).
                 key = json.dumps({r: v["ids"] for r, v in self.row_sources().items()}, sort_keys=True)
                 age = time.time() - self._base_t
@@ -929,14 +940,51 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
     def target_level(self) -> str:
         if self.away_full():
             return self.top_level()
-        blk = self.current_block()
+        return self.level_for(self.current_block(), self.price_now())
+
+    def level_for(self, blk: dict[str, Any] | None, price: float) -> str:
+        """The level for a plan period at a price (without "Når ingen er hjemme"). 0.1.0b26: also used by "Prøv i
+        morgen" (tryday.py), so the trial shows exactly what the run would choose."""
         locked = self.locked_level(blk.get("dag")) if blk else None
         if locked:
             return locked  # 0.1.0b21: the level was locked for this day
         lvl = self.selected_level()
         if lvl in LEVELS:
             return lvl
-        return P.level_for_price(self.price_now(), *self.auto_limits())
+        return P.level_for_price(price, *self.auto_limits())
+
+    def level_moves(self, cur: str | None, target: str, on: bool, held_min: float, now_flag: bool = False) -> bool:
+        """0.1.0b9: the hold time only delays a step DOWN in Automatisk; a step up, a new choice and new limits apply
+        at once. 0.1.0b26: one place for the run and "Prøv i morgen"."""
+        return target != cur and (
+            self.data["level"] != LEVEL_AUTO or not on or cur not in self.levels() or now_flag
+            or P.level_up(cur, target) or held_min >= self.number("auto_hold_min")
+        )
+
+    def wanted_for(self, level: str, on: bool, expensive: bool, sel: dict[str, Any]) -> dict[str, bool]:
+        """Which parts the level table wants (step 3 of a run, before away/machines/Sluk med bekræft/hand-switched).
+        0.1.0b26: no side effects, so "Prøv i morgen" uses the very same rule."""
+        row = self.matrix_row(level)
+        wanted: dict[str, bool] = {PART_LIGHT: on and self.data["light"] != LIGHT_NORMAL}
+        for k, part in MATRIX_KEYS.items():
+            wanted[part] = on and bool(row.get(k))
+        for part, s in sel.items():
+            if s is not None:
+                wanted[part] = on and bool(s)
+        wanted[PART_VENT] = on and self.cell("ventilation", level) != ACT_LEAVE and expensive
+        for cp in self.custom_parts():
+            wanted[cp.key] = on and self.cell(cp.key, level) != ACT_LEAVE
+        return wanted
+
+    def profile_forced(self, on: bool) -> list[CustomPart]:
+        """0.1.0b21: Adaptive Lighting rows (switch off) in a room with a light profile: always off while on."""
+        if not on:
+            return []
+        try:
+            pal = self.profile_al_entities()
+        except Exception:  # noqa: BLE001
+            return []
+        return [cp for cp in self.custom_parts() if cp.entity in pal and str(cp.cfg.get("value", "off")) == "off"]
 
     # ------------------------------------------------------------------ user actions (entities/services)
     async def set_on(self, on: bool, source: str = SOURCE_MANUAL) -> None:
@@ -1338,31 +1386,21 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         cur = d.get("active_level")
         held = (time.time() - float(d.get("active_since") or 0)) / 60
         now_flag, self._level_now = self._level_now, False
-        if target != cur and (
-            d["level"] != LEVEL_AUTO or not d["on"] or cur not in self.levels() or now_flag
-            or P.level_up(cur, target) or held >= self.number("auto_hold_min")
-        ):
+        if self.level_moves(cur, target, bool(d["on"]), held, now_flag):
             d["active_level"] = target
             d["active_since"] = time.time()
             if d["level"] == LEVEL_AUTO and cur in LEVELS:
                 self.log(f"Niveau skiftet automatisk til {self.level_name(target)}")
         level = d["active_level"]
-        row = self.matrix_row(level)
 
         # 3. Which parts are wanted now.
         # 0.1.0b10: per part from the level table; without own cells exactly the rules from before.
         on = bool(d["on"])
-        wanted: dict[str, bool] = {PART_LIGHT: on and d["light"] != LIGHT_NORMAL}
-        for k, part in MATRIX_KEYS.items():
-            wanted[part] = on and bool(row.get(k))
         self._sel = self.selection(level)
-        for part, sel in self._sel.items():
-            if sel is not None:
-                wanted[part] = on and bool(sel)
+        wanted = self.wanted_for(level, on, self.expensive_now(), self._sel)
         vent = self.parts[PART_VENT]
         vact = self.cell("ventilation", level)
         vent.mode_override = (vact == ACT_LOWEST) if self.cells().get("ventilation") else None
-        wanted[PART_VENT] = on and vact != ACT_LEAVE and self.expensive_now()
         ov = self.overridden()
         try:
             ov -= self.profile_al_entities()  # 0.1.0b24: the profile wins over "switched on from outside"
@@ -1371,7 +1409,6 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         for cp in self.custom_parts():
             act = self.cell(cp.key, level)
             cp.target = {ACT_OFF: "off", ACT_CONFIRM: "off", ACT_ON: "on"}.get(act)
-            wanted[cp.key] = on and act != ACT_LEAVE
             if wanted[cp.key] and cp.entity in ov and str(cp.value()) == "off":
                 # 0.1.0b15: switched on by hand – not switched off again this period, also not on another level. What
                 # was saved is forgotten (it is on, as the person wants), not put back.
@@ -1403,16 +1440,10 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
 
         # 3c. 0.1.0b21: a room's light profile wins over its Adaptive Lighting row: that switch stays off (also when
         # the row says "leave" or is "in use" on this level), so the two never switch it on and off in turn.
-        if on:
-            try:
-                pal = self.profile_al_entities()
-            except Exception:  # noqa: BLE001
-                pal = set()
-            for cp in self.custom_parts():
-                if cp.entity in pal and str(cp.cfg.get("value", "off")) == "off":
-                    wanted[cp.key] = True
-                    cp.target = "off"
-                    self._force.add(cp.entity)
+        for cp in self.profile_forced(on):
+            wanted[cp.key] = True
+            cp.target = "off"
+            self._force.add(cp.entity)
 
         return on, level, wanted
 
