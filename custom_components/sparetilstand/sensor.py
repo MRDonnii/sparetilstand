@@ -161,13 +161,15 @@ class SpareSensor(SpareEntity, SensorEntity):
                 "pause": e.pause_view(),
                 "spoergsmaal": e.adv_questions(),
                 "startbesked": bool(d.get("start_msg", True)),
+                "til_billig": bool(d.get("until_cheap")),
             }
         if k == "status":
             return {"provekorsel": e.dry_run, "kilde": d.get("source"), "aktivt_niveau": d.get("active_level"),
                     "niveau_visning": e.level_name(d.get("active_level") or d.get("level"), d.get("level") == LEVEL_AUTO),
                     "niveau_antal": e.level_count(),
                     "niveau_navn": e.level_names().get(d.get("active_level") or "", ""),
-                    "pause_til": (e.pause_view() or {}).get("til"), "pause_fra": (e.pause_view() or {}).get("fra")}
+                    "pause_til": (e.pause_view() or {}).get("til"), "pause_fra": (e.pause_view() or {}).get("fra"),
+                    "til_billig": bool(d.get("until_cheap"))}
         if k == "aktivt_niveau":
             return {"visning": e.level_name(d.get("active_level"), d.get("level") == LEVEL_AUTO),
                     "navn": e.level_names().get(d.get("active_level") or "", "")}

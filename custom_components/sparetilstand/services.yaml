@@ -389,3 +389,4 @@ svar_spoergsmaal:
       selector:
         select:
           options: ["SLUKNU", "UDSAET", "LADKOER", "FAERDIG"]
+start_til_billig:
