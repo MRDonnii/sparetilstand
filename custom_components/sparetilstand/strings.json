@@ -748,6 +748,11 @@
       "description": "Switch Sparetilstand off and restore everything. Inside a planned period the plan pauses for the rest of it.",
       "fields": {}
     },
+    "genberegn_besparelse": {
+      "name": "Recalculate savings",
+      "description": "Read the history again and work out the usual use and today's saving for rows whose meter is calculated (Powercalc) and has little history yet.",
+      "fields": {}
+    },
     "recompute_plan": {
       "name": "Recompute plan",
       "description": "Read the prices again and run the engine.",
