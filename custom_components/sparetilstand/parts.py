@@ -1155,13 +1155,13 @@ class CustomPart(Part):
             return True
         return now - self._busy_t < self.rest_s()
 
-    def _busy_now(self) -> bool:
+    def _busy_now(self, unreadable: bool = True) -> bool:
         b = self.cfg.get("busy_entity")
         if not b:
             return False
         st = self.state(b)
         if st in BAD:
-            return True  # 0.1.0b12: cannot tell -> in use (never switch off blind)
+            return unreadable  # 0.1.0b12: cannot tell -> in use (never switch off blind)
         states = [str(x).strip() for x in self.cfg.get("busy_states") or [] if str(x).strip()]
         if states and st in states:
             return True
@@ -1312,7 +1312,10 @@ class CustomPart(Part):
                 await self._set(self.value())
                 return dict({k: v for k, v in saved.items() if k not in ("paused", "pt")}, ot=now)
             return saved
-        if self.busy() and not self._forced(ctx):
+        if self._busy_now(unreadable=False) and not self._forced(ctx):
+            # Used while saving (a real reading over the limit – not the quiet time after a restart, and not a meter
+            # that cannot be read: a device that is off is never switched on blind).
+            self._busy_t = now
             await self._put_back(saved.get("prev") or {})
             return dict(saved, paused=True, pt=now)
         if str(saved.get("v", self.cfg.get("value", "off"))) != str(self.value()):
