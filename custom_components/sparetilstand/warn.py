@@ -387,6 +387,9 @@ class WarnMixin:
             return
         run[rid] = st
         self.log(f"Svar på bekræft-besked: {verb} for {rid}")
+        t = self.adv_rows().get(rid) or {}
+        self.logbook.on_answer(str(t.get("navn") or rid), [t["entity"]] if t.get("entity") else [], verb,
+                               "telefonen" if pid is not None else "kortet")  # 0.1.0b23
         self.save()
         self.request_run("advarsel")
         # 0.1.0b21: the question is answered – take it off every phone (an answer on the kiosk counts too).
@@ -446,6 +449,7 @@ class WarnMixin:
                 self.task(
                     self.adv_speak(m["hoejttaler"], m["reserve"], m["tale"], m["lydstyrke"]), "sparetilstand_adv_speak")
         self.log(f"Spurgt om {t['navn']} må slukkes (i brug)")
+        self.logbook.on_asked(str(t["navn"]), [t["entity"]] if t.get("entity") else [])  # 0.1.0b23
         return m
 
     # ------------------------------------------------------------------ speech
