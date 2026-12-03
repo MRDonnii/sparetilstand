@@ -5,24 +5,67 @@ from __future__ import annotations
 DOMAIN = "sparetilstand"
 STORAGE_VERSION = 1
 
-# Levels. "Automatisk efter pris" picks Let/Mellem/Fuld from the price.
+# Levels. "Automatisk efter pris" picks a level from the price.
+# 0.1.0b10: 1 to 5 levels. The internal ids (stored values, select states, matrix rows, custom part "levels", light
+# profile "niveauer") never change: levels 1-3 keep the ids they always had ("Let", "Mellem", "Fuld"), levels 4/5 are
+# "Niveau4"/"Niveau5". With N levels the first N ids are used. Names shown to people are separate (renamable).
 LEVEL_LET = "Let"
 LEVEL_MELLEM = "Mellem"
 LEVEL_FULD = "Fuld"
+LEVEL_4 = "Niveau4"
+LEVEL_5 = "Niveau5"
 LEVEL_AUTO = "Automatisk efter pris"
-LEVELS = [LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD]
+LEVELS = [LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD, LEVEL_4, LEVEL_5]  # every possible level, lowest first
 LEVEL_OPTIONS = [*LEVELS, LEVEL_AUTO]
+LEVEL_COUNT_DEFAULT = 3  # existing and new installs: Let/Mellem/Høj as before
+LEVEL_COUNT_MAX = len(LEVELS)
 # 0.1.0b9: names shown to people. The stored values (and the select's states) stay the same, so automations,
-# the card and saved data keep working; only texts say "Høj" instead of "Fuld".
-LEVEL_NAMES = {LEVEL_LET: "Let", LEVEL_MELLEM: "Mellem", LEVEL_FULD: "Høj", LEVEL_AUTO: "Automatisk"}
+# the card and saved data keep working; only texts say "Høj" instead of "Fuld". 0.1.0b10: default names, renamable.
+LEVEL_NAMES = {LEVEL_LET: "Let", LEVEL_MELLEM: "Mellem", LEVEL_FULD: "Høj", LEVEL_4: "Meget høj", LEVEL_5: "Maks",
+               LEVEL_AUTO: "Automatisk"}
+# The price limit ("fra X kr") of each level is a number setting. Level 1's limit is the plan's start limit
+# (pris_graense): a period starts there, and inside a period level 1 is the floor.
+LEVEL_LIMIT_KEYS = {LEVEL_LET: "pris_graense", LEVEL_MELLEM: "auto_mellem", LEVEL_FULD: "auto_fuld",
+                    LEVEL_4: "auto_niveau4", LEVEL_5: "auto_niveau5"}
 # The light choice "Automatisk efter pris" uses on every auto level (from this row of the level table), so the
-# light does not change when the price moves the level up or down.
+# light does not change when the price moves the level up or down. 0.1.0b10: level 2 when there are 2+ levels,
+# else level 1 (see auto_light_level()).
 AUTO_LIGHT_ROW = LEVEL_MELLEM
 
 
-def level_name(level: str | None, auto: bool = False) -> str:
-    """"Høj" for Fuld; with auto=True "Automatisk høj" etc. Unknown values are returned as they are."""
-    name = LEVEL_NAMES.get(level or "", level or "")
+def active_levels(count: int | None) -> list[str]:
+    """The ids of the first `count` levels (1-5; anything else gives the default 3)."""
+    try:
+        n = int(count)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        n = LEVEL_COUNT_DEFAULT
+    return LEVELS[: min(max(n, 1), LEVEL_COUNT_MAX)]
+
+
+def auto_light_level(count: int | None) -> str:
+    """Whose light choice "Automatisk efter pris" uses: level 2 (Mellem, as in b9) when it exists, else level 1."""
+    lv = active_levels(count)
+    return lv[1] if len(lv) >= 2 else lv[0]
+
+
+def inherit_levels(chosen: list[str] | None, seen: int | None = None) -> list[str]:
+    """The levels a custom part / light profile is used on. `seen` is how many levels there were when the list was
+    saved (missing = 3, everything saved before 0.1.0b10). Levels above those follow the highest level that could be
+    chosen: a part saving on Høj also saves on the new levels above it, until the user chooses otherwise."""
+    lst = [x for x in LEVELS if x in (chosen or [])]
+    try:
+        n = min(max(int(seen), 1), LEVEL_COUNT_MAX) if seen is not None else LEVEL_COUNT_DEFAULT
+    except (TypeError, ValueError):
+        n = LEVEL_COUNT_DEFAULT
+    if LEVELS[n - 1] in lst:
+        lst += [x for x in LEVELS[n:] if x not in lst]
+    return lst
+
+
+def level_name(level: str | None, auto: bool = False, names: dict[str, str] | None = None) -> str:
+    """"Høj" for Fuld; with auto=True "Automatisk høj" etc. `names` are the user's own names (0.1.0b10).
+    Unknown values are returned as they are."""
+    name = (names or {}).get(level or "") or LEVEL_NAMES.get(level or "", level or "")
     if auto and level in LEVELS:
         return f"Automatisk {name.lower()}"
     return name
@@ -54,7 +97,13 @@ DEFAULT_MATRIX: dict[str, dict[str, object]] = {
     LEVEL_LET: {"l": LIGHT_NORMAL, "p": 1, "s": 1, "k": 1, "u": 1, "v": 0, "e": 0},
     LEVEL_MELLEM: {"l": LIGHT_DIM, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
     LEVEL_FULD: {"l": LIGHT_OFF, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
+    # 0.1.0b10: levels 4/5 start like Høj (everything off, light does not turn on by itself).
+    LEVEL_4: {"l": LIGHT_OFF, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
+    LEVEL_5: {"l": LIGHT_OFF, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
 }
+# The text entity (state max 255 characters) shows and takes the rows of levels 1-3 only, as before; rows 4/5 are
+# set with the service sparetilstand.set_niveauer (or a text value that only names them).
+MATRIX_TEXT_ROWS = [LEVEL_LET, LEVEL_MELLEM, LEVEL_FULD]
 
 # Where "who switched it on" is tracked (same values as the YAML input_select.sparetilstand_kilde).
 SOURCE_MANUAL = "manuel"
@@ -72,6 +121,9 @@ NUMBERS: dict[str, tuple[float, float, float, float, str | None, str]] = {
     "altid_over": (8.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:alert-octagon"),
     "auto_mellem": (6.5, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge"),
     "auto_fuld": (8.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge-full"),
+    # 0.1.0b10: limits of levels 4/5 (only used when there are that many levels)
+    "auto_niveau4": (10.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge-full"),
+    "auto_niveau5": (12.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:alert-octagon-outline"),
     "auto_hold_min": (30.0, 0.0, 240.0, 1.0, "min", "mdi:timer-lock-outline"),
     "hul_minutter": (60.0, 0.0, 240.0, 15.0, "min", "mdi:arrow-collapse-horizontal"),
     "standby_watt": (15.0, 1.0, 200.0, 1.0, "W", "mdi:power-plug-off"),

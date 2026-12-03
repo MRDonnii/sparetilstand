@@ -34,6 +34,7 @@
         "description": "Hvad vil du sætte op? Ændringer gemmes først, når du vælger 'Gem og luk'.",
         "menu_options": {
           "price": "Elpris",
+          "levels": "Niveauer (antal, navne, prisgrænser)",
           "lights_menu": "Lys",
           "devices": "Pynt, skærm, stik og udsugning",
           "climate_menu": "Varmepumper og ventilation",
@@ -103,6 +104,27 @@
           "tomorrow_entity": "Lad stå tom, hvis prissensoren også har morgendagens priser.",
           "resolution": "Kvarter følger prisen præcist; time er roligere.",
           "resolution_entity": "Kun til 'Følg en entitet': tilstanden 'hour' betyder time, alt andet kvarter."
+        }
+      },
+      "levels": {
+        "title": "Niveauer",
+        "description": "Hvor mange niveauer \"Automatisk efter pris\" (og niveaulisten) har, hvad de hedder, og fra hvilken pris hvert niveau bruges. Et niveau bruges, når prisen er mindst dets grænse; grænserne skal stige (samme grænse: det højeste niveau vinder). Niveau 1 starter ved planens prisgrænse. Gælder med det samme. I \"Automatisk efter pris\" er lysvalget det samme på alle niveauer (niveau 2's, eller niveau 1's hvis der kun er ét niveau). Hvad hvert niveau slukker, vælges i niveautabellen på kortet.",
+        "data": {
+          "count": "Antal niveauer",
+          "name_1": "Navn på niveau 1",
+          "limit_1": "Niveau 1 fra",
+          "name_2": "Navn på niveau 2",
+          "limit_2": "Niveau 2 fra",
+          "name_3": "Navn på niveau 3",
+          "limit_3": "Niveau 3 fra",
+          "name_4": "Navn på niveau 4",
+          "limit_4": "Niveau 4 fra",
+          "name_5": "Navn på niveau 5",
+          "limit_5": "Niveau 5 fra"
+        },
+        "data_description": {
+          "count": "1 til 5. Færre niveauer sletter intet: de højeste gemmes til senere.",
+          "limit_1": "Planens prisgrænse: her starter en spareperiode."
         }
       },
       "lights": {
@@ -466,7 +488,8 @@
       "value_range": "Værdien er uden for det, enheden tillader.",
       "value_mode": "Termostaten har ikke den tilstand.",
       "value_domain": "Den slags enhed kan ikke bruges her.",
-      "busy_needs_rule": "Skriv også de tilstande, der betyder 'i brug', eller en grænse."
+      "busy_needs_rule": "Skriv også de tilstande, der betyder 'i brug', eller en grænse.",
+      "limits_not_rising": "Prisgrænserne skal stige: et niveau kan ikke starte ved en lavere pris end niveauet under det."
     }
   },
   "entity": {
@@ -522,6 +545,12 @@
       },
       "auto_fuld": {
         "name": "Automatisk Høj fra"
+      },
+      "auto_niveau4": {
+        "name": "Automatisk niveau 4 fra"
+      },
+      "auto_niveau5": {
+        "name": "Automatisk niveau 5 fra"
       },
       "auto_hold_min": {
         "name": "Hold et niveau mindst"
@@ -775,6 +804,28 @@
         "send": {
           "name": "Send",
           "description": "Send den nu."
+        }
+      }
+    },
+    "set_niveauer": {
+      "name": "Sæt niveauer",
+      "description": "Antal niveauer, navne, prisgrænser og dele pr. niveau.",
+      "fields": {
+        "antal": {
+          "name": "Antal niveauer",
+          "description": "1 til 5."
+        },
+        "navne": {
+          "name": "Navne",
+          "description": "En liste i niveauernes rækkefølge eller en oversigt fra niveau-id (Let, Mellem, Fuld, Niveau4, Niveau5) til navn."
+        },
+        "fra_kr": {
+          "name": "Prisgrænser",
+          "description": "kr/kWh hvert niveau bruges fra: en liste i niveauernes rækkefølge (niveau 1 er planens prisgrænse) eller en oversigt fra niveau-id."
+        },
+        "dele": {
+          "name": "Dele",
+          "description": "Pr. niveau-id de dele der skal ændres, fx l (Normalt, Svagt eller Slukket), p, s, k, u, v, e (1 eller 0)."
         }
       }
     }

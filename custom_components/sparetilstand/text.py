@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import MATRIX_TEXT_ROWS
 from .entity import SpareEntity
 
 
@@ -26,7 +27,9 @@ class SpareMatrix(SpareEntity, TextEntity):
 
     @property
     def native_value(self) -> str:
-        return json.dumps(self.engine.data["matrix"], separators=(",", ":"), ensure_ascii=False)
+        # Levels 1-3 only (a state is at most 255 characters); 0.1.0b10 rows 4/5: service set_niveauer.
+        m = self.engine.data["matrix"]
+        return json.dumps({k: m[k] for k in MATRIX_TEXT_ROWS}, separators=(",", ":"), ensure_ascii=False)
 
     async def async_set_value(self, value: str) -> None:
         await self.engine.set_matrix(value)

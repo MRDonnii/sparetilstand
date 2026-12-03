@@ -15,7 +15,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from .const import CONF_LUX_MAX_DEFAULT, LEVELS, LIGHT_DIM, LIGHT_NORMAL, LIGHT_OFF, PROFILE_LEVELS_DEFAULT
+from .const import (
+    CONF_LUX_MAX_DEFAULT,
+    LEVEL_COUNT_MAX,
+    LEVELS,
+    LIGHT_DIM,
+    LIGHT_NORMAL,
+    LIGHT_OFF,
+    PROFILE_LEVELS_DEFAULT,
+    inherit_levels,
+)
 
 
 def normalise(raw: Any) -> dict[str, dict[str, Any]]:
@@ -37,6 +46,11 @@ def normalise(raw: Any) -> dict[str, dict[str, Any]]:
             lux_max = CONF_LUX_MAX_DEFAULT
         lv = [x for x in (p.get("niveauer") or PROFILE_LEVELS_DEFAULT) if x in LEVELS]
         lamper = _lamps(p.get("lamper"), lys)
+        # 0.1.0b10: how many levels there were when "niveauer" was chosen (missing: 3, see const.inherit_levels).
+        try:
+            seen = int(p["niveau_n"]) if "niveau_n" in p else None
+        except (TypeError, ValueError):
+            seen = None
         out[area] = {
             "lys": list(dict.fromkeys(lys)),
             "pct": min(max(pct, 1), 100),
@@ -49,6 +63,8 @@ def normalise(raw: Any) -> dict[str, dict[str, Any]]:
             # 0.1.0b9: a Home Assistant scene with the room's preset (edited in HA's own scene editor).
             "scene": p.get("scene") if isinstance(p.get("scene"), str) and p.get("scene", "").startswith("scene.") else None,
         }
+        if seen is not None:
+            out[area]["niveau_n"] = min(max(seen, 1), LEVEL_COUNT_MAX)
     return out
 
 
@@ -104,9 +120,14 @@ def active_rooms(profiles: dict[str, dict[str, Any]], light: str, level: str | N
         if light == LIGHT_OFF:
             if p.get("altid"):
                 out.append(area)
-        elif light == LIGHT_DIM and (any_level or p.get("altid") or level in p.get("niveauer", PROFILE_LEVELS_DEFAULT)):
+        elif light == LIGHT_DIM and (any_level or p.get("altid") or level in profile_levels(p)):
             out.append(area)
     return sorted(out)
+
+
+def profile_levels(p: dict[str, Any]) -> list[str]:
+    """The levels a profile is used on (0.1.0b10: levels added later follow the highest level it could choose)."""
+    return inherit_levels(p.get("niveauer", PROFILE_LEVELS_DEFAULT), p.get("niveau_n"))
 
 
 def is_dark(profile: dict[str, Any], sun_state: str | None, lux: float | None) -> bool:

@@ -34,6 +34,7 @@
         "description": "What do you want to set up? Changes are kept until you choose 'Save and close'.",
         "menu_options": {
           "price": "Electricity price",
+          "levels": "Levels (number, names, price limits)",
           "lights_menu": "Lights",
           "devices": "Decoration, screen, plugs and exhaust",
           "climate_menu": "Heat pumps and ventilation",
@@ -103,6 +104,27 @@
           "tomorrow_entity": "Leave empty if the price sensor also has tomorrow's prices.",
           "resolution": "Quarter hour follows the price exactly; hour is calmer.",
           "resolution_entity": "Only for 'Follow an entity': state 'hour' means hourly, anything else quarter hours."
+        }
+      },
+      "levels": {
+        "title": "Levels",
+        "description": "How many levels \"Automatisk efter pris\" (and the level list) has, their names and from which price each level is used. A level is used when the price is at least its limit; the limits must rise (equal limits: the higher level wins). Level 1 starts at the price limit of the plan. Applies at once. In \"Automatisk efter pris\" the light choice is the same on every level (the one of level 2, or level 1 with only one level). What each level switches off is set in the level table on the card.",
+        "data": {
+          "count": "Number of levels",
+          "name_1": "Name of level 1",
+          "limit_1": "Level 1 from",
+          "name_2": "Name of level 2",
+          "limit_2": "Level 2 from",
+          "name_3": "Name of level 3",
+          "limit_3": "Level 3 from",
+          "name_4": "Name of level 4",
+          "limit_4": "Level 4 from",
+          "name_5": "Name of level 5",
+          "limit_5": "Level 5 from"
+        },
+        "data_description": {
+          "count": "1 to 5. Lowering it does not delete anything: the higher levels are kept for later.",
+          "limit_1": "The price limit of the plan: a saving period starts here."
         }
       },
       "lights": {
@@ -466,7 +488,8 @@
       "value_range": "The value is outside what the device allows.",
       "value_mode": "The thermostat does not have that mode.",
       "value_domain": "This kind of device cannot be used here.",
-      "busy_needs_rule": "Also write the states that mean 'in use', or a limit."
+      "busy_needs_rule": "Also write the states that mean 'in use', or a limit.",
+      "limits_not_rising": "The price limits must rise: a level cannot start at a lower price than the level below it."
     }
   },
   "entity": {
@@ -522,6 +545,12 @@
       },
       "auto_fuld": {
         "name": "Automatic Høj from"
+      },
+      "auto_niveau4": {
+        "name": "Automatic level 4 from"
+      },
+      "auto_niveau5": {
+        "name": "Automatic level 5 from"
       },
       "auto_hold_min": {
         "name": "Hold a level at least"
@@ -775,6 +804,28 @@
         "send": {
           "name": "Send",
           "description": "Send it now."
+        }
+      }
+    },
+    "set_niveauer": {
+      "name": "Set levels",
+      "description": "Number of levels, names, price limits and parts per level.",
+      "fields": {
+        "antal": {
+          "name": "Number of levels",
+          "description": "1 to 5."
+        },
+        "navne": {
+          "name": "Names",
+          "description": "A list in level order or a mapping from level id (Let, Mellem, Fuld, Niveau4, Niveau5) to name."
+        },
+        "fra_kr": {
+          "name": "Price limits",
+          "description": "kr/kWh from which each level is used: a list in level order (level 1 is the plan's price limit) or a mapping from level id."
+        },
+        "dele": {
+          "name": "Parts",
+          "description": "Per level id the parts to change, e.g. l (Normalt, Svagt or Slukket), p, s, k, u, v, e (1 or 0)."
         }
       }
     }
