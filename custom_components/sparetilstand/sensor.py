@@ -130,6 +130,7 @@ class SpareSensor(SpareEntity, SensorEntity):
                 # 0.1.0b10: the per-part level table (parts x levels -> action) and rooms whose light is blocked now
                 "del_matrix": e.cell_matrix(),
                 "lys_blokeret_rum": e.blocked_rooms(),
+                "udelys_tilstand": e.outdoor_modes(),
                 "lys_valg": d.get("light"),
                 "pris_nu": e.price_now(),
                 "dele": e.parts_list(),

@@ -150,6 +150,7 @@ og fjerne enheder. **Rækker** (faste id'er):
 | `ventilation` | ventilation | `ror_ikke`, `trin_ned`, `laveste` |
 | `stik:<entity_id>` | ét standby-stik (listen, printeren og mærket) | `ror_ikke`, `sluk` |
 | `custom_<id>` | én egen del | `ror_ikke`, `sluk`/`taend` (hvor enheden har det), `vaerdi` (delens egen værdi) |
+| `udelys:indkorsel`, `udelys:terrasse` | udelys (kun når valgt under *Lys → Udelys-områder*) | `normalt`, `bevaegelse` (standard), `slukket` |
 
 **Gemt:** kun de celler man selv sætter, i `cells` = `{række-id: {niveau-id: handling}}`. **Forrang:** en egen celle
 vinder; ellers regnes cellen ud som før 0.1.0b10 – fra den samlede tabel, egne deles niveauer og "alle niveauer i
@@ -165,6 +166,14 @@ rum-rækkerne én kolonne (niveau 2's, `auto_lys_niveau`) på alle niveauer, så
 sat til `taend` tændes på det niveau og sættes tilbage bagefter. `preset` kræver, at lysprofiler er slået til. Rum
 med `slukket` står i `lys_blokeret_rum` (rummets egen automation bør tjekke den; `binary_sensor.sparetilstand_lys_blokeret`
 følger som før lysvalget). Pynt: hjælperne (pyntens automatik) holder pause, når mindst én pyntlampe slukkes.
+
+**Udelys** (`udelys:indkorsel`/`udelys:terrasse`, gruppe `udelys`): Sparetilstand tænder og slukker ikke udelyset
+selv – det gør dine egne automationer ud fra attributten `udelys_tilstand` = `{"indkorsel": tilstand, "terrasse":
+tilstand}` (kun de valgte områder) på `sensor.sparetilstand_dele`. `normalt` = som hver dag (svagt grundlys om
+aftenen + fuldt ved person), `bevaegelse` = intet grundlys, kun fuldt ved person når det er mørkt (standard på alle
+niveauer = som før), `slukket` = slukket, tænder ikke ved person. Tilstanden er cellen for det aktive niveau, mens
+sparetilstanden er til (ikke i prøvekørsel); ellers `normalt`. I Automatisk følger udelyset det aktive niveau
+(modsat lyset i rummene, som er ens på alle automatiske niveauer).
 Varmepumpernes ekstra hjælpere slukkes, når mindst én varmepumpe slukkes.
 
 Attribut `del_matrix` på `sensor.sparetilstand_dele`:
@@ -177,7 +186,7 @@ Attribut `del_matrix` på `sensor.sparetilstand_dele`:
  "handling_navne": {"ror_ikke": "Rør ikke"}, "auto_lys_niveau": "Mellem"}
 ```
 
-`gruppe` er `rum`, `pynt`, `skaerm`, `varme`, `ventilation`, `stik`, `udsugning` eller `egne`; `dele_id` er
+`gruppe` er `rum`, `udelys`, `pynt`, `skaerm`, `varme`, `ventilation`, `stik`, `udsugning` eller `egne`; `dele_id` er
 rækkens id i `dele`; `egne` er de niveauer, hvor cellen er sat i hånden; `kan_fjernes` siger, om enheden kan fjernes
 fra listen; egne dele har også `vaerdi` og `entity_id`. Øverst: `kan_tilfoejes` = `{"domains": [...], "forbudte":
 [...]}` til kortets enhedsvælger. Lys pr. lampe inde i et rum findes ikke (rummet er den mindste enhed). Tjenesten

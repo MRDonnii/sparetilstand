@@ -96,12 +96,17 @@ ACT_NORMAL = "normalt"  # light: as usual
 ACT_DIM = "svagt"  # light: dimmed (Svagt)
 ACT_PRESET = "preset"  # a room: the room's own spare-preset (light profile/scene)
 ACT_BLOCK = "slukket"  # light: does not turn on by itself
+ACT_MOTION = "bevaegelse"  # outdoor light: no base light, full only on a person when dark
 ACT_DEFAULT = "standard"  # service only: remove the cell's own choice (back to the worked-out one)
 ACTION_NAMES = {
     ACT_LEAVE: "Rør ikke", ACT_OFF: "Sluk", ACT_ON: "Tænd", ACT_VALUE: "Sæt værdi", ACT_STEP: "Ét trin ned",
     ACT_LOWEST: "Laveste trin", ACT_NORMAL: "Normalt", ACT_DIM: "Svagt", ACT_PRESET: "Spare-preset",
-    ACT_BLOCK: "Tænder ikke selv",
+    ACT_BLOCK: "Tænder ikke selv", ACT_MOTION: "Kun ved bevægelse",
 }
+# 0.1.0b10: outdoor light areas. The integration does not switch them; the user's own automations read the mode from
+# the attribute udelys_tilstand. Fixed keys -> (row name, icon).
+CONF_OUTDOOR_AREAS = "outdoor_light_areas"
+OUTDOOR_AREAS = {"indkorsel": ("Udelys – indkørsel", "mdi:outdoor-lamp"), "terrasse": ("Udelys – terrasse", "mdi:outdoor-lamp")}
 
 
 def level_name(level: str | None, auto: bool = False, names: dict[str, str] | None = None) -> str:
