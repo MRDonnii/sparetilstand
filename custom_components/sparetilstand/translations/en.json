@@ -1212,6 +1212,62 @@
     "start_til_billig": {
       "name": "Start until power is cheap",
       "description": "Switches Sparetilstand on now; it switches itself off when the price is under the limit and no plan period runs. Switching off by hand ends it."
+    },
+    "start_billigst": {
+      "name": "Start when power is cheapest",
+      "description": "Switches the machine's plug off and on again at the start of the cheapest stretch that ends before the latest finish time. The machine must stand ready (started) so it runs when the power comes.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "The row id, e.g. custom_ab12cd34 or stik:switch.example."
+        },
+        "varighed_min": {
+          "name": "Program length",
+          "description": "Minutes (default: the last choice, else 120)."
+        },
+        "senest": {
+          "name": "Done by",
+          "description": "Latest finish time, e.g. 07:00 (default: the last choice, else 07:00)."
+        }
+      }
+    },
+    "annuller_billigst": {
+      "name": "Cancel the planned start",
+      "description": "Drops the planned start. The plug stays off unless 'Start now' is chosen.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "The row id."
+        },
+        "start_nu": {
+          "name": "Start now",
+          "description": "Switch the plug on now."
+        }
+      }
+    },
+    "set_vaek": {
+      "name": "When nobody is home",
+      "description": "The row's own choice while nobody has been home for a while and Sparetilstand runs. 'standard' (or empty) = as the level.",
+      "fields": {
+        "del": {
+          "name": "Row",
+          "description": "The row id, e.g. skaerm or ventilation."
+        },
+        "handling": {
+          "name": "Action",
+          "description": "e.g. sluk, sluk_bekraeft, laveste, ror_ikke; standard removes it."
+        }
+      }
+    },
+    "vaek_forsinkelse": {
+      "name": "Wait before 'nobody home' counts",
+      "description": "Minutes the house must be empty before the 'when nobody is home' choices are used (short trips do not count).",
+      "fields": {
+        "minutter": {
+          "name": "Minutes",
+          "description": "0-1440, default 30."
+        }
+      }
     }
   },
   "selector": {

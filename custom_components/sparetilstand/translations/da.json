@@ -1212,6 +1212,62 @@
     "start_til_billig": {
       "name": "Start nu – til strømmen er billig",
       "description": "Slår sparetilstand til nu. Den slår selv fra, når prisen er under grænsen, og planen ikke kører. Slås den fra i hånden, stopper valget."
+    },
+    "start_billigst": {
+      "name": "Start når det er billigst",
+      "description": "Slukker maskinens stik og tænder det igen, når den billigste tid begynder, så maskinen er færdig før det valgte klokkeslæt. Maskinen skal stå klar (startet), så den kører, når strømmen kommer.",
+      "fields": {
+        "del": {
+          "name": "Række",
+          "description": "Rækkens id, fx custom_ab12cd34 eller stik:switch.example."
+        },
+        "varighed_min": {
+          "name": "Programmets længde",
+          "description": "Minutter (standard: sidste valg, ellers 120)."
+        },
+        "senest": {
+          "name": "Færdig senest",
+          "description": "Klokkeslæt, fx 07:00 (standard: sidste valg, ellers 07:00)."
+        }
+      }
+    },
+    "annuller_billigst": {
+      "name": "Annullér planlagt start",
+      "description": "Dropper den planlagte start. Stikket forbliver slukket, medmindre 'Start nu' vælges.",
+      "fields": {
+        "del": {
+          "name": "Række",
+          "description": "Rækkens id."
+        },
+        "start_nu": {
+          "name": "Start nu",
+          "description": "Tænd stikket nu."
+        }
+      }
+    },
+    "set_vaek": {
+      "name": "Når ingen er hjemme",
+      "description": "Rækkens eget valg, når ingen har været hjemme et stykke tid, og sparetilstand kører. 'standard' (eller tom) = som niveauet.",
+      "fields": {
+        "del": {
+          "name": "Række",
+          "description": "Rækkens id, fx skaerm eller ventilation."
+        },
+        "handling": {
+          "name": "Valg",
+          "description": "Fx sluk, sluk_bekraeft, laveste, ror_ikke; standard fjerner valget."
+        }
+      }
+    },
+    "vaek_forsinkelse": {
+      "name": "Ventetid før huset tæller som tomt",
+      "description": "Minutter huset skal være tomt, før valgene for 'Når ingen er hjemme' bruges (korte ture tæller ikke).",
+      "fields": {
+        "minutter": {
+          "name": "Minutter",
+          "description": "0-1440, standard 30."
+        }
+      }
     }
   },
   "selector": {

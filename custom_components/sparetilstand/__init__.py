@@ -425,6 +425,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         DOMAIN, "dagsrapport", _report, schema=vol.Schema({vol.Optional("send", default=False): cv.boolean}),
         supports_response=SupportsResponse.OPTIONAL,
     )
+    from .services_b22 import async_register_b22  # noqa: PLC0415 - 0.1.0b22: machines + "Når ingen er hjemme"
+
+    async_register_b22(hass, _engines)
     # 0.1.0b15: the cards come with the integration (no card pack needed).
     from .page import async_register_cards  # noqa: PLC0415
 
