@@ -72,7 +72,7 @@ NUMBERS: dict[str, tuple[float, float, float, float, str | None, str]] = {
     "altid_over": (8.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:alert-octagon"),
     "auto_mellem": (6.5, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge"),
     "auto_fuld": (8.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge-full"),
-    "auto_hold_min": (30.0, 0.0, 240.0, 5.0, "min", "mdi:timer-lock-outline"),
+    "auto_hold_min": (30.0, 0.0, 240.0, 1.0, "min", "mdi:timer-lock-outline"),
     "hul_minutter": (60.0, 0.0, 240.0, 15.0, "min", "mdi:arrow-collapse-horizontal"),
     "standby_watt": (15.0, 1.0, 200.0, 1.0, "W", "mdi:power-plug-off"),
     "pynt_watt": (0.0, 0.0, 2000.0, 5.0, "W", "mdi:string-lights"),
