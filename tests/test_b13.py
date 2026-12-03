@@ -427,6 +427,7 @@ async def test_adaptive_lighting_parts_only_put_back_if_unchanged(hass, calls, m
 
         async def _pb(prev, _k=k):
             put_back.append(_k)
+            return True
 
         monkeypatch.setattr(part, "_put_back", _pb)
     await eng.set_on(False)

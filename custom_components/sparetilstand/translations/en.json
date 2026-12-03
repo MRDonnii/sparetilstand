@@ -153,7 +153,8 @@
           "dim_exclude_pattern": "Never dim lights whose id matches",
           "light_automations": "Automations to switch off while lights are off",
           "manual_automations": "Automations that are a person's switch",
-          "outdoor_light_areas": "Outdoor light areas"
+          "outdoor_light_areas": "Outdoor light areas",
+          "light_day_entity": "Indoor daylight"
         },
         "data_description": {
           "light_ambient": "E.g. an 'ambient light' switch. Switched back on afterwards if it was on.",
@@ -163,7 +164,8 @@
           "dim_exclude_pattern": "Optional. A text pattern (regular expression), e.g. 'udendors|nat'.",
           "light_automations": "Optional – the condition above is usually better. They are switched back on afterwards.",
           "manual_automations": "E.g. a wall switch handled by an automation. What they turn on counts as turned on by hand and is never dimmed.",
-          "outdoor_light_areas": "Shown as own rows in the level table (Normal / Only on motion / Off). Sparetilstand does not switch them: your own automations read the attribute udelys_tilstand."
+          "outdoor_light_areas": "Shown as own rows in the level table (Normal / Only on motion / Off). Sparetilstand does not switch them: your own automations read the attribute udelys_tilstand.",
+          "light_day_entity": "Optional daylight sensor: on means bright enough indoors. Without one, solar elevation 3° is used. Outdoor lights have their own threshold."
         }
       },
       "decor": {
@@ -342,13 +344,15 @@
           "district_heat_price": "Price from an entity",
           "district_heat_price_value": "Price",
           "cop": "Heat pump efficiency from an entity",
-          "cop_value": "Heat pump efficiency (COP)"
+          "cop_value": "Heat pump efficiency (COP)",
+          "heat_replaced": "Heat from the heat pumps is replaced by another heat source"
         },
         "data_description": {
           "district_heat_price": "Optional. Used instead of the number below.",
           "district_heat_price_value": "kr per kWh of heat, e.g. district heating.",
           "cop": "Optional.",
-          "cop_value": "How many kWh of heat per kWh of power. 3 is typical."
+          "cop_value": "How many kWh of heat per kWh of power. 3 is typical.",
+          "heat_replaced": "Off: the heat pumps count in full (comfort that is not replaced). On: the price of the other heat source is subtracted."
         }
       },
       "estimate": {
@@ -356,11 +360,13 @@
         "description": "Sparetilstand works out what each part usually uses in the same hours (the middle value of the last 14 days from HA's statistics) and shows the expected and the real saving per part. The meter is found by itself on the device. Choose one here only if it should be another. For lights, choose one meter for all lights – that number is an estimate.",
         "data": {
           "light_energy": "Meter for all lights",
-          "same_weekday": "Compare with the same weekday"
+          "same_weekday": "Compare with the same weekday",
+          "main_meter": "Main meter for the whole house (optional)"
         },
         "data_description": {
           "light_energy": "kWh or W. Optional.",
-          "same_weekday": "Better when weekdays differ a lot (needs more history)."
+          "same_weekday": "Better when weekdays differ a lot (needs more history).",
+          "main_meter": "Only a check next to the sum of the parts. Empty = the grid meter from the Energy dashboard."
         }
       },
       "extras": {

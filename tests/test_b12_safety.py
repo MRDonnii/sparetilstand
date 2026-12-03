@@ -64,7 +64,9 @@ async def test_heat_pump_gives_up_after_six_hours(hass, calls, monkeypatch):  # 
     assert "varme" not in eng.data["saved"]
 
 
-async def test_supply_cut_after_two_minutes_at_most(hass, calls, monkeypatch):  # noqa: F811
+async def test_supply_never_cut_while_the_unit_runs(hass, calls, monkeypatch):  # noqa: F811
+    """0.1.0b18 (was "cut after two minutes at most"): the supply is only cut once the unit has stopped. A unit that
+    never stops keeps its supply for the rest of the period, and the log says so."""
     set_world(hass)
     _, eng = await setup(hass, monkeypatch, calls=calls)
     await eng.set_option("level", "Mellem")
@@ -74,9 +76,15 @@ async def test_supply_cut_after_two_minutes_at_most(hass, calls, monkeypatch):  
     off = lambda: [c.data["entity_id"] for c in calls["homeassistant.turn_off"]]  # noqa: E731
     assert [sup] not in off() and sup not in off()
     row = eng.data["saved"]["varme"]["u"][0]
-    row["ps"] -= 121  # the unit never reported "off": cut anyway after 2 minutes
+    row["ps"] -= 121  # the unit never reported "off": no longer cut after 2 minutes
     await eng.async_run(periodic=True)
-    assert [sup] in off() or sup in off()
+    assert [sup] not in off() and sup not in off()
+    row = eng.data["saved"]["varme"]["u"][0]
+    row["ps"] -= 1000  # still running after 15 minutes: given up, supply stays on
+    await eng.async_run(periodic=True)
+    row = eng.data["saved"]["varme"]["u"][0]
+    assert row.get("nc") and [sup] not in off() and sup not in off()
+    assert any("stoppede ikke" in str(x) for x in eng.dry_log)
 
 
 async def test_ventilation_kept_until_put_back(hass, calls, monkeypatch):  # noqa: F811
@@ -136,7 +144,11 @@ async def test_never_touch(hass, calls, monkeypatch):  # noqa: F811
     assert await eng.call("homeassistant", "turn_off", {"entity_id": ["switch.console", "switch.tv_plug"]}) is True
     assert calls["homeassistant.turn_off"][-1].data["entity_id"] == ["switch.tv_plug"]
     assert await eng.call("homeassistant", "turn_off", {"entity_id": "switch.console"}) is False
+    # 0.1.0b18: switching it on is only allowed to put back what Sparetilstand itself switched off.
+    assert await eng.call("homeassistant", "turn_on", {"entity_id": "switch.console"}) is False
+    eng.data["saved"]["stik"] = {"off": ["switch.console"]}
     assert await eng.call("homeassistant", "turn_on", {"entity_id": "switch.console"}) is True  # putting back is fine
+    eng.data["saved"].pop("stik")
     try:
         await eng.add_device("switch.console")
         raise AssertionError("should be refused")

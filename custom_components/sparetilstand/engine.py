@@ -129,6 +129,7 @@ from .const import (
 )
 from .extras import ExtrasMixin, default_est, is_self_use
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text
+from .lightguard import LightGuard
 from .warn import WarnMixin
 
 _LOGGER = logging.getLogger(__name__)
@@ -245,6 +246,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         self._no_start_logged = False
         self._start_t = time.time()
         self._debouncer: Debouncer | None = None
+        self.light_guard = LightGuard(self)
         self._extras_init()
         self._warn_init()
         self._printer_low_since: float | None = None
@@ -338,6 +340,8 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_action))
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._adv_on_action))
         self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call))
+        self._unsubs.append(hass.bus.async_listen(EVENT_CALL_SERVICE, self.light_guard.on_service))
+        self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self.light_guard.on_state))
         self._unsubs.append(hass.bus.async_listen("automation_triggered", self._on_automation))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_override,
                                                   event_filter=self._override_filter))
@@ -359,6 +363,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
 
     async def async_stop(self) -> None:
         self._stopping = True
+        self.light_guard.cancel_all()
         if self._debouncer:
             self._debouncer.async_cancel()
         self.cancel_timers()
@@ -470,6 +475,32 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         """0.1.0b12: entities the user listed under "Rør aldrig disse"; call() refuses to switch them off/change them."""
         return set(self.options.get(CONF_NEVER_TOUCH) or [])
 
+    def _guard_never(self, domain: str, service: str, data: dict[str, Any], ids: list[str], never: set[str]) -> list[str]:
+        """0.1.0b18: "Rør aldrig disse" also inside groups, and a protected entity is only switched back on (a plain
+        turn_on, no brightness/colour) when Sparetilstand itself has it in what it must put back."""
+        plain_on = (domain, service) in self.ON_SERVICES and set(data) <= {"entity_id"}
+        saved_txt = json.dumps(self.data.get("saved") or {}, default=str) if plain_on else ""
+        out: list[str] = []
+        refused: list[str] = []
+        for e in ids:
+            members = self._expand([e]) - {e}
+            if e in never:
+                if plain_on and f'"{e}"' in saved_txt:
+                    out.append(e)  # putting back what we switched off before it was protected
+                else:
+                    refused.append(e)
+            elif members & never:
+                # A group with a protected member: only its other (leaf) members.
+                leaves = [m for m in sorted(members) if m not in never and not (self._expand([m]) - {m})]
+                refused += sorted(members & never)
+                out += [m for m in leaves if m not in out]
+            elif e not in out:
+                out.append(e)
+        if refused:
+            _LOGGER.warning("Sparetilstand refused %s.%s on %s (on the never-touch list)", domain, service, refused)
+            self.log(f"Rører ikke {', '.join(dict.fromkeys(refused))} (står under Rør aldrig disse)")
+        return out
+
     async def call(self, domain: str, service: str, data: dict[str, Any]) -> bool:
         """Call a service on devices. True when it was done (or only written down in dry run), False when refused or
         it failed – a part only forgets what it must put back once the call went through."""
@@ -479,14 +510,11 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
             _LOGGER.error("Sparetilstand refused to touch %s (forbidden domain)", ids_l)
             return False
         never = self.never_touch()
-        if never and (domain, service) not in self.ON_SERVICES and any(e in never for e in ids_l):
-            _LOGGER.warning("Sparetilstand refused %s.%s on %s (on the never-touch list)", domain, service,
-                            [e for e in ids_l if e in never])
-            self.log(f"Rører ikke {', '.join(e for e in ids_l if e in never)} (står under Rør aldrig disse)")
-            ids_l = [e for e in ids_l if e not in never]
+        if never and ids_l:
+            ids_l = self._guard_never(domain, service, data, [str(e) for e in ids_l], never)
             if not ids_l:
                 return False
-            data = {**data, "entity_id": ids_l if isinstance(ids, list) else ids_l[0]}
+            data = {**data, "entity_id": ids_l if isinstance(ids, list) or len(ids_l) > 1 else ids_l[0]}
         if not ids_l and "entity_id" in data:
             return True
         text = f"{domain}.{service} {json.dumps(data, ensure_ascii=False, default=str)}"
@@ -1216,10 +1244,26 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         self._check_repairs()
         self.save()
 
+    async def pre_save(self, key: str, saved: dict[str, Any]) -> None:
+        """0.1.0b18: write what must be put back to disk BEFORE a part switches anything, so a crash or power cut in
+        the middle never leaves a device switched off without its original state. The entry is marked "_pending"
+        until the part's apply returns; a pending entry found after a restart is simply put back."""
+        if self.simulating:
+            return
+        old = self.data["saved"].get(key) or {}
+        self.data["saved"][key] = {**saved, "_dry": self.dry_run, "_t": old.get("_t", time.time()),
+                                   **({"_pending": True} if not old or old.get("_pending") else {})}
+        try:
+            await self.store.async_save(self.data)
+        except Exception:  # noqa: BLE001 - a full disk must not stop the switching; the delayed save tries again
+            _LOGGER.warning("Sparetilstand: could not save before switching %s", key, exc_info=True)
+
     async def _step(self, key: str, part: Part, saved: dict[str, Any] | None, want: bool, ctx: dict[str, Any]) -> None:
         d = self.data
         if want and saved is None:
             new = await part.apply(ctx)
+            if new is None and (d["saved"].get(key) or {}).get("_pending"):
+                d["saved"].pop(key, None)
             if new is not None:
                 new["_dry"] = self.dry_run
                 new["_t"] = time.time()
@@ -1263,7 +1307,19 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         """Devices a person (or anything but Sparetilstand) switched on while saving: left alone until the period
         ends ("hvis vi selv tænder den igen, skal den ikke slukkes")."""
         ov = self.data.get("overstyret")
-        return set(ov) if isinstance(ov, dict) else set()
+        if not isinstance(ov, dict) or not ov:
+            return set()
+        # 0.1.0b18: not for a row set to "Sluk med bekræft" on the level now – that one asks again instead.
+        return set(ov) - self.confirm_entities()
+
+    def confirm_entities(self) -> set[str]:
+        """Devices whose row is "Sluk med bekræft" (sluk_bekraeft) on the active level."""
+        level = self.data.get("active_level") or self.data.get("level")
+        try:
+            return {t["entity"] for rid, t in self.adv_rows().items() if self.cell(rid, level) == ACT_CONFIRM}
+        except Exception:  # noqa: BLE001 - the rule is a nicety; never break the run
+            _LOGGER.debug("Sparetilstand: confirm rows failed", exc_info=True)
+            return set()
 
     @callback
     def _override_filter(self, event_data: Any) -> bool:
@@ -1272,9 +1328,10 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         new, old = event_data.get("new_state"), event_data.get("old_state")
         if new is None or old is None or old.state != "off" or new.state in ("off", "unavailable", "unknown"):
             return False
-        if event_data.get("entity_id") in self.overridden():
+        if event_data.get("entity_id") not in self._ov_watch:  # updated every run (cheap for every state change)
             return False
-        return event_data.get("entity_id") in self._ov_watch  # updated every run (cheap for every state change)
+        ov = self.data.get("overstyret")
+        return not (isinstance(ov, dict) and event_data.get("entity_id") in ov)
 
     @callback
     def _on_override(self, event: Event) -> None:
@@ -1282,6 +1339,9 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
         if ctx.id in self._own_ctx or (ctx.parent_id and ctx.parent_id in self._own_ctx):
             return  # Sparetilstand put it back itself
         e = event.data["entity_id"]
+        if e in self.confirm_entities():
+            self.request_run("override")  # 0.1.0b18: "Sluk med bekræft" asks again (warn.py) – no hand rule
+            return
         ov = dict(self.data.get("overstyret") or {})
         ov[e] = {"t": time.time(), "person": bool(ctx.user_id)}
         self.data["overstyret"] = ov
@@ -1301,6 +1361,7 @@ class Engine(CellsMixin, CategoriesMixin, ExtrasMixin, WarnMixin):
     def manual_context(self, ctx: Any) -> bool:
         return bool(self._manual_ctx) and (ctx.id in self._manual_ctx or (ctx.parent_id or "") in self._manual_ctx)
 
+    @callback
     def _on_service_call(self, event: Event) -> None:
         dom, srv = event.data.get("domain"), event.data.get("service")
         if (dom, srv) not in (("light", "turn_on"), ("scene", "turn_on"), ("adaptive_lighting", "apply")):

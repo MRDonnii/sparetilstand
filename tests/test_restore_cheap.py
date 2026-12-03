@@ -54,11 +54,15 @@ class FakeEngine:
     def log(self, text: str) -> None:
         self.logs.append(text)
 
-    async def call(self, domain: str, service: str, data: dict[str, Any]) -> None:
+    async def call(self, domain: str, service: str, data: dict[str, Any]) -> bool:
         self.calls.append((domain, service, data))
         e = data["entity_id"]
         st = self.hass.states.get(e)
         self.hass.states.async_set(e, "on" if service.endswith("_on") else "off", st.attributes if st else {})
+        return True
+
+    async def pre_save(self, key: str, saved: dict[str, Any]) -> None:
+        return None
 
 
 async def test_fridge_waits_for_cheapest_hour_then_turns_on(hass, monkeypatch):

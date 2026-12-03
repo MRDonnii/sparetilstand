@@ -153,7 +153,8 @@
           "dim_exclude_pattern": "Dæmp aldrig lys, hvis id passer med",
           "light_automations": "Automationer der slås fra, mens lyset er slukket",
           "manual_automations": "Automationer der er en persons kontakt",
-          "outdoor_light_areas": "Udelys-områder"
+          "outdoor_light_areas": "Udelys-områder",
+          "light_day_entity": "Indendørs dagslys"
         },
         "data_description": {
           "light_ambient": "Fx en kontakt til stemningslys. Tændes igen bagefter, hvis den var tændt.",
@@ -163,7 +164,8 @@
           "dim_exclude_pattern": "Valgfri. Et tekstmønster (regulært udtryk), fx 'udendors|nat'.",
           "light_automations": "Valgfri – betingelsen ovenfor er som regel bedre. De slås til igen bagefter.",
           "manual_automations": "Fx en vægkontakt, som en automation styrer. Det, de tænder, regnes som tændt i hånden og dæmpes aldrig.",
-          "outdoor_light_areas": "Vises som egne rækker i niveautabellen (Normalt / Kun ved bevægelse / Slukket). Sparetilstand tænder og slukker dem ikke selv: dine egne automationer læser attributten udelys_tilstand."
+          "outdoor_light_areas": "Vises som egne rækker i niveautabellen (Normalt / Kun ved bevægelse / Slukket). Sparetilstand tænder og slukker dem ikke selv: dine egne automationer læser attributten udelys_tilstand.",
+          "light_day_entity": "Valgfri daglysføler: tændt betyder lyst nok inde. Uden føler bruges solhøjde 3°. Udelys har sin egen grænse."
         }
       },
       "decor": {
@@ -342,13 +344,15 @@
           "district_heat_price": "Pris fra en entitet",
           "district_heat_price_value": "Pris",
           "cop": "Varmepumpens effektivitet fra en entitet",
-          "cop_value": "Varmepumpens effektivitet (COP)"
+          "cop_value": "Varmepumpens effektivitet (COP)",
+          "heat_replaced": "Varmen fra varmepumperne erstattes af en anden varmekilde"
         },
         "data_description": {
           "district_heat_price": "Valgfri. Bruges i stedet for tallet nedenfor.",
           "district_heat_price_value": "kr pr. kWh varme, fx fjernvarme.",
           "cop": "Valgfri.",
-          "cop_value": "Hvor mange kWh varme pr. kWh strøm. 3 er typisk."
+          "cop_value": "Hvor mange kWh varme pr. kWh strøm. 3 er typisk.",
+          "heat_replaced": "Fra: varmepumperne tæller fuldt (komfort, der ikke erstattes). Til: prisen for den anden varmekilde trækkes fra."
         }
       },
       "estimate": {
@@ -356,11 +360,13 @@
         "description": "Sparetilstand regner ud, hvad hver del plejer at bruge i de samme timer (midterværdien af de sidste 14 dage fra HA's statistik), og viser forventet og sparet pr. del. Måleren findes selv på enheden. Vælg kun en her, hvis det skal være en anden. Til lyset vælges én måler for alt lys – det tal er et skøn.",
         "data": {
           "light_energy": "Måler for alt lys",
-          "same_weekday": "Sammenlign med samme ugedag"
+          "same_weekday": "Sammenlign med samme ugedag",
+          "main_meter": "Hovedmåler for hele huset (valgfri)"
         },
         "data_description": {
           "light_energy": "kWh eller W. Valgfri.",
-          "same_weekday": "Bedre, når ugedagene er meget forskellige (kræver mere historik)."
+          "same_weekday": "Bedre, når ugedagene er meget forskellige (kræver mere historik).",
+          "main_meter": "Kun en kontrol ved siden af summen af enhederne. Tom = elmåleren fra Energi-oversigten."
         }
       },
       "extras": {

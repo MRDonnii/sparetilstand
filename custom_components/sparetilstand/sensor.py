@@ -168,7 +168,7 @@ class SpareSensor(SpareEntity, SensorEntity):
             g = e.group_totals()
             return {"dato": d.get("saved_today_date"), "kwh": round(sum(v[0] for v in g.values()), 3),
                     "dele": {GROUP_LABEL.get(p, p): {"kr": v[1], "kwh": v[0]} for p, v in g.items()},
-                    "metode": "Summen af delene: det de plejer at bruge i de samme timer minus det, der blev målt"}
+                    "metode": "Summen af enhederne med måler: det de plejer at bruge i de samme timer minus det, der blev målt"}
         if k == "forventet":
             f = e.forecast
             return {"kwh": f.get("kwh"), "dag": f.get("dag"), "periode": f.get("periode"),
