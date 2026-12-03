@@ -3,7 +3,9 @@
   "name": "Sparetilstand",
   "after_dependencies": [
     "recorder",
-    "adaptive_lighting"
+    "adaptive_lighting",
+    "lovelace",
+    "tts"
   ],
   "codeowners": [
     "@MRDonnii"
