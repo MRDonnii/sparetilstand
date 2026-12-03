@@ -828,7 +828,8 @@ class ExtrasMixin:
     def savings_check(self, day: str) -> dict[str, Any]:
         """0.1.0b18: what is measured, what is not counted, what was subtracted, what waits, and the house meter –
         as numbers and as short plain lines for the card."""
-        names = {r["id"]: str(r.get("navn") or r["id"]) for r in self.parts_list(estimates=False)}
+        names = {r["id"]: re.sub(r"\s*\([^)]*\)\s*$", "", str(r.get("navn") or r["id"])).strip() or r["id"]
+                 for r in self.parts_list(estimates=False)}
         est = self.est()
         srcs = self.row_sources()
         measured = [r for r, v in srcs.items() if v["ids"]]
