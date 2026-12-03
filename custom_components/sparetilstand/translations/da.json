@@ -575,6 +575,9 @@
       },
       "startbesked": {
         "name": "Besked når planen starter (med pause)"
+      },
+      "maanedsrapport": {
+        "name": "Månedsrapport den 1."
       }
     },
     "select": {
@@ -710,6 +713,12 @@
       },
       "sparet_egne_kwh": {
         "name": "Sparet på egne dele (kWh)"
+      },
+      "logbog": {
+        "name": "Logbog"
+      },
+      "maanedsrapport": {
+        "name": "Sparet denne måned"
       }
     },
     "binary_sensor": {
@@ -1269,6 +1278,34 @@
         "minutter": {
           "name": "Minutter",
           "description": "0-1440, standard 30."
+        }
+      }
+    },
+    "logbog": {
+      "name": "Logbog",
+      "description": "Hvad Sparetilstand har gjort de sidste 7 dage, nyeste først (hvem og hvorfor).",
+      "fields": {
+        "entity_id": {
+          "name": "Enhed",
+          "description": "Kun linjer for denne enhed."
+        },
+        "slags": {
+          "name": "Slags",
+          "description": "Kun denne slags (slukket, taendt, skruet_ned, sat_tilbage, overstyret, spurgt, svaret, til, fra, pause, fortsat)."
+        },
+        "antal": {
+          "name": "Antal",
+          "description": "Højst så mange linjer."
+        }
+      }
+    },
+    "maanedsrapport": {
+      "name": "Månedsrapport",
+      "description": "Sparet i denne måned og de forrige (kan også sende den sidste hele måned).",
+      "fields": {
+        "send": {
+          "name": "Send",
+          "description": "Send rapporten nu."
         }
       }
     }

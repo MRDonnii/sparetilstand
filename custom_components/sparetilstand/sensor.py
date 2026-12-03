@@ -15,12 +15,13 @@ from .entity import SpareEntity
 from .extras import GROUP_NAMES
 
 KEYS = ["status", "tekst", "plan", "dele", "aktivt_niveau", "sparet_effekt", "sparet_i_dag", "sparet_i_alt",
-        "forventet", "sparet_kwh_i_alt"]
+        "forventet", "sparet_kwh_i_alt", "logbog", "maanedsrapport"]
 ICONS = {
     "status": "mdi:leaf", "tekst": "mdi:text", "plan": "mdi:calendar-clock", "dele": "mdi:format-list-checks",
     "aktivt_niveau": "mdi:gauge", "sparet_effekt": "mdi:flash-off", "sparet_i_dag": "mdi:piggy-bank-outline",
     "sparet_i_alt": "mdi:piggy-bank",
     "forventet": "mdi:piggy-bank-outline", "sparet_kwh_i_alt": "mdi:lightning-bolt-outline",
+    "logbog": "mdi:book-clock-outline", "maanedsrapport": "mdi:calendar-month-outline",
 }
 GROUP_LABEL = {
     "lys": "Lys", "pynt": "Pynt", "skaerm": "Skærm", "varme": "Varmepumper", "ventilation": "Ventilation",
@@ -48,6 +49,7 @@ class SpareSensor(SpareEntity, SensorEntity):
         "dele", "niveau_dele", "lysprofiler", "lysprofil_rum", "forslag", "fejl", "besparelse", "funktioner",
         "perioder", "dyre", "blocks", "log", "niveau_indhold", "aktive_dele", "saetter_tilbage",
         "niveau_liste", "del_matrix", "tjek",
+        "poster", "enheder", "slags", "denne_maaned", "tidligere", "forklaring",  # 0.1.0b23
     })
 
     def __init__(self, engine, key: str) -> None:
@@ -64,6 +66,9 @@ class SpareSensor(SpareEntity, SensorEntity):
                 # 0.1.0b13: TOTAL (not TOTAL_INCREASING) – a total can go down (a part removed, a correction), and a
                 # drop must not be read as a meter reset by the statistics.
                 self._attr_state_class = SensorStateClass.TOTAL
+        elif key == "maanedsrapport":
+            self._attr_native_unit_of_measurement = "kr"
+            self._attr_suggested_display_precision = 2
         elif key == "forventet":
             self._attr_native_unit_of_measurement = "kr"
             self._attr_suggested_display_precision = 2
@@ -101,6 +106,10 @@ class SpareSensor(SpareEntity, SensorEntity):
             return e.forecast.get("kr") if e.forecast else None
         if k == "sparet_kwh_i_alt":
             return round(sum(E.total(a)[0] for a in e.est()["acc"].values()), 3)
+        if k == "logbog":
+            return e.logbook.state()
+        if k == "maanedsrapport":
+            return e.month.state()
         return None
 
     @property
@@ -155,6 +164,7 @@ class SpareSensor(SpareEntity, SensorEntity):
                     "tomt_hus_fuld": bool(d.get("away_full")), "maskineforslag": bool(d.get("machines_on")),
                     "forvarmning": bool(d.get("preheat_on")),
                     "tjek": bool(d.get("check_on", True)), "slutrapport": bool(d.get("end_report", True)),
+                    "maanedsrapport": bool(d.get("month_report", True)),
                 },
                 # 0.1.0b20: what did not follow after the read-back, and the last end report
                 "tjek": e.verify.view(),
@@ -184,6 +194,10 @@ class SpareSensor(SpareEntity, SensorEntity):
             return {"dato": d.get("saved_today_date"), "kwh": round(sum(v[0] for v in g.values()), 3),
                     "dele": {GROUP_LABEL.get(p, p): {"kr": v[1], "kwh": v[0]} for p, v in g.items()},
                     "metode": "Summen af enhederne med måler: det de plejer at bruge i de samme timer minus det, der blev målt"}
+        if k == "logbog":
+            return e.logbook.view()
+        if k == "maanedsrapport":
+            return e.month.view()
         if k == "forventet":
             f = e.forecast
             return {"kwh": f.get("kwh"), "dag": f.get("dag"), "periode": f.get("periode"),
