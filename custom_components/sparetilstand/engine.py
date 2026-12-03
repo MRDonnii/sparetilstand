@@ -48,6 +48,7 @@ from .const import (
     CONF_EXHAUST_CO2,
     CONF_HEAT_PUMPS,
     CONF_MANUAL_AUTOMATIONS,
+    CONF_NEVER_TOUCH,
     CONF_NOTIFY,
     CONF_NOTIFY_AFTER,
     CONF_NOTIFY_URL,
@@ -116,6 +117,11 @@ from .const import (
     auto_light_level,
     level_colours,
     level_name,
+    SERVICE_TIMEOUT_S,
+    PRINTER_COOL_S,
+    PRINTER_ENDED,
+    PRINTER_LOW_S,
+    PRINTER_UNSURE,
 )
 from .extras import ExtrasMixin, default_est, is_self_use
 from .parts import PART_CLASSES, CustomPart, Part, custom_value_text
@@ -231,6 +237,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         self._debouncer: Debouncer | None = None
         self._extras_init()
         self._warn_init()
+        self._printer_low_since: float | None = None
 
     # ------------------------------------------------------------------ persistence
     async def async_load(self) -> None:
@@ -261,7 +268,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             await self.async_run(reason="start", periodic=True)
             await self.async_refresh_baselines(force=True)
             await self.async_refresh_machines()
-            self.hass.async_create_background_task(self.adv_prepare_audio(), "sparetilstand_adv_audio")
+            self.entry.async_create_background_task(self.hass, self.adv_prepare_audio(), "sparetilstand_adv_audio")
             if self.fresh_install and not self.data.get("page_made"):
                 self.hass.async_create_background_task(self._first_page(), "sparetilstand_page")
 
@@ -428,24 +435,47 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
         stamp = dt_util.now().strftime("%d/%m %H.%M.%S")
         self.dry_log.appendleft(f"{stamp} {text}")
 
-    async def call(self, domain: str, service: str, data: dict[str, Any]) -> None:
+    # Services that only switch something (back) on: allowed on "never touch" entities, so a device added to that list
+    # while it was off is still put back.
+    ON_SERVICES = {("homeassistant", "turn_on"), ("switch", "turn_on"), ("light", "turn_on"), ("fan", "turn_on"),
+                   ("input_boolean", "turn_on")}
+
+    def never_touch(self) -> set[str]:
+        """0.1.0b12: entities the user listed under "Rør aldrig disse"; call() refuses to switch them off/change them."""
+        return set(self.options.get(CONF_NEVER_TOUCH) or [])
+
+    async def call(self, domain: str, service: str, data: dict[str, Any]) -> bool:
+        """Call a service on devices. True when it was done (or only written down in dry run), False when refused or
+        it failed – a part only forgets what it must put back once the call went through."""
         ids = data.get("entity_id")
         ids_l = ids if isinstance(ids, list) else [ids] if ids else []
         if any(str(e).split(".")[0] in FORBIDDEN_DOMAINS for e in ids_l):
             _LOGGER.error("Sparetilstand refused to touch %s (forbidden domain)", ids_l)
-            return
+            return False
+        never = self.never_touch()
+        if never and (domain, service) not in self.ON_SERVICES and any(e in never for e in ids_l):
+            _LOGGER.warning("Sparetilstand refused %s.%s on %s (on the never-touch list)", domain, service,
+                            [e for e in ids_l if e in never])
+            self.log(f"Rører ikke {', '.join(e for e in ids_l if e in never)} (står under Rør aldrig disse)")
+            ids_l = [e for e in ids_l if e not in never]
+            if not ids_l:
+                return False
+            data = {**data, "entity_id": ids_l if isinstance(ids, list) else ids_l[0]}
         if not ids_l and "entity_id" in data:
-            return
+            return True
         text = f"{domain}.{service} {json.dumps(data, ensure_ascii=False, default=str)}"
         if self.simulating:
             self.log(f"(prøvekørsel) ville kalde {text}")
             _LOGGER.info("Sparetilstand dry run: would call %s", text)
-            return
+            return True
         self.log(text)
         try:
-            await self.hass.services.async_call(domain, service, data, blocking=True)
+            async with asyncio.timeout(SERVICE_TIMEOUT_S):
+                await self.hass.services.async_call(domain, service, data, blocking=True)
         except Exception as err:  # noqa: BLE001 - one failing device must not stop the rest
             _LOGGER.warning("Sparetilstand: %s.%s failed: %s", domain, service, err)
+            return False
+        return True
 
     async def sleep(self, seconds: float) -> None:
         if not self.dry_run:
@@ -484,25 +514,45 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             reg = er.async_get(self.hass)
             for e in er.async_entries_for_label(reg, label) if hasattr(er, "async_entries_for_label") else []:
                 out.append(e.entity_id)
+        never = self.never_touch()
         return sorted(
-            dict.fromkeys(e for e in out if e.split(".")[0] in ("switch", "light") and e.split(".")[0] not in FORBIDDEN_DOMAINS)
+            dict.fromkeys(e for e in out if e.split(".")[0] in ("switch", "light") and e.split(".")[0] not in FORBIDDEN_DOMAINS
+                          and e not in never)
         )
 
     def printer_free(self) -> bool:
+        """True only when the printer is surely not printing (0.1.0b12, stricter):
+        - every status sensor is in an idle state; while a printer plug is on, unknown/unavailable/offline count as
+          busy (the printer integration may simply be down);
+        - a print that ended (finish/failed) less than PRINTER_COOL_S ago is still busy (nozzle cooling);
+        - the printer's power has been under the limit for PRINTER_LOW_S in a row; no reading = busy."""
         o = self.options
+        now = time.time()
         idle = [s.strip() for s in (o.get(CONF_PRINTER_IDLE_STATES) or DEFAULT_PRINTER_IDLE)]
+        plug_on = any(self.hass.states.get(e) is not None and self.hass.states.get(e).state == "on"
+                      for e in o.get(CONF_PRINTER_PLUGS, []))
         for e in o.get(CONF_PRINTER_STATUS, []):
             st = self.hass.states.get(e)
-            if (st.state if st else "unavailable") not in idle:
+            state = st.state if st else "unavailable"
+            if state not in idle:
+                return False
+            if plug_on and state in PRINTER_UNSURE:
+                return False
+            if st is not None and state in PRINTER_ENDED and now - st.last_changed.timestamp() < PRINTER_COOL_S:
                 return False
         if o.get(CONF_PRINTER_POWER):
             st = self.hass.states.get(o[CONF_PRINTER_POWER])
             try:
-                if float(st.state) >= float(o.get(CONF_PRINTER_POWER_MAX, 30)):
-                    return False
+                low = float(st.state) < float(o.get(CONF_PRINTER_POWER_MAX, 30))
             except (TypeError, ValueError, AttributeError):
-                # 0.1.0b11: no reading of the printer's power -> it may be printing (the status sensors may be down
-                # too, and "unavailable" counts as idle there). Never switch it off blind.
+                low = False  # no reading of the printer's power -> it may be printing
+            if not low:
+                self._printer_low_since = None
+                return False
+            if self._printer_low_since is None:
+                # Low already for a while (e.g. just after a restart): count from the reading's own time.
+                self._printer_low_since = st.last_changed.timestamp() if st is not None else now
+            if now - self._printer_low_since < PRINTER_LOW_S:
                 return False
         return True
 
@@ -893,6 +943,8 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
                 "now": self._restore_now, "sel": self._sel, "force": self._force}
 
     async def async_run(self, reason: str = "", periodic: bool = False) -> None:
+        if self._stopping:
+            return
         if self._lock.locked():
             self._dirty = True
             return
@@ -902,7 +954,7 @@ class Engine(CellsMixin, ExtrasMixin, WarnMixin):
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Sparetilstand: run failed (%s)", reason)
         self.notify_entities()
-        if self._dirty:
+        if self._dirty and not self._stopping:
             self._dirty = False
             self.hass.async_create_task(self.async_run(reason="again"))
 

@@ -44,7 +44,8 @@
           "extras": "Extras",
           "preview": "See what each level does",
           "save": "Save and close",
-          "page": "Create the Sparetilstand page"
+          "page": "Create the Sparetilstand page",
+          "never": "Never touch these"
         }
       },
       "lights_menu": {
@@ -474,6 +475,13 @@
         "description": "Creates the dashboard Sparetilstand (in the sidebar) with the power save card set up for this integration. It needs Smart Home Cards from HACS to show the card. An existing page is only made again when you tick the box (the old one is kept).",
         "data": {
           "genskab": "Make an existing page again"
+        }
+      },
+      "never": {
+        "title": "Never touch these",
+        "description": "Sparetilstand never switches these off or changes them (computers, servers, network, fridges and freezers, relays of outdoor lights …), whatever the level table says. They can still be switched back on.",
+        "data": {
+          "never_touch": "Entities"
         }
       }
     },
