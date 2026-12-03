@@ -484,23 +484,23 @@ async def test_ambient_off_only_in_common_rooms(hass, calls, monkeypatch):  # no
     set_world(hass)
     areas = ar.async_get(hass)
     areas.async_create("Stue")
-    areas.async_create("Mads")
-    amb = ["input_boolean.ambient_global", "input_boolean.ambient_mads", "input_boolean.ambient_stue"]
+    areas.async_create("Kid1")
+    amb = ["input_boolean.ambient_global", "input_boolean.ambient_kid1", "input_boolean.ambient_stue"]
     for e in amb:
         hass.states.async_set(e, "on")
     opts = dict(OPTIONS, light_ambient=amb, dim_areas=["stue"])
     _, eng = await setup(hass, monkeypatch, options=opts, calls=calls)
-    assert eng.entity_area("input_boolean.ambient_mads") == "mads" and eng.entity_area("input_boolean.ambient_global") is None
+    assert eng.entity_area("input_boolean.ambient_kid1") == "kid1" and eng.entity_area("input_boolean.ambient_global") is None
     await eng.set_option("level", "Mellem")
     await eng.set_on(True)
     await eng.async_run()
     off = _ids(calls["homeassistant.turn_off"])
     assert "input_boolean.ambient_global" in off and "input_boolean.ambient_stue" in off
-    assert "input_boolean.ambient_mads" not in off  # a child's room keeps its night light
+    assert "input_boolean.ambient_kid1" not in off  # a child's room keeps its night light
     await eng.set_on(False)
     await eng.async_run()
-    eng.options["light_ambient_rooms"] = ["mads"]
-    assert eng.ambient_may_off("input_boolean.ambient_mads") and not eng.ambient_may_off("input_boolean.ambient_stue")
+    eng.options["light_ambient_rooms"] = ["kid1"]
+    assert eng.ambient_may_off("input_boolean.ambient_kid1") and not eng.ambient_may_off("input_boolean.ambient_stue")
 
 
 async def test_period_over_midnight_goes_on_when_the_sensor_rolls_over(hass, calls, monkeypatch, freezer):  # noqa: F811
