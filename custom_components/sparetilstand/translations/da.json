@@ -1394,7 +1394,7 @@
         },
         "kort": {
           "name": "Valg",
-          "description": "{enhed eller rum i filen: enhed eller rum her, eller tom for at springe over}."
+          "description": "En oversigt: enhed eller rum i filen → enhed eller rum her (tom for at springe over)."
         },
         "anvend": {
           "name": "Indlæs",

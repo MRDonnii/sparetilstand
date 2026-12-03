@@ -1394,7 +1394,7 @@
         },
         "kort": {
           "name": "Mapping",
-          "description": "{entity or room in the file: entity or room here, or empty to skip}."
+          "description": "A mapping: entity or room in the file → entity or room here (empty to skip)."
         },
         "anvend": {
           "name": "Apply",
