@@ -88,6 +88,12 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         for eng in _engines(hass):
             await eng.delete_profile(call.data["area_id"])
 
+    async def _save_room(call: ServiceCall) -> ServiceResponse:
+        out: dict = {}
+        for eng in _engines(hass):
+            out = await eng.save_room_preset(call.data["area_id"])
+        return out
+
     async def _suggest(call: ServiceCall) -> ServiceResponse:
         out = {}
         for eng in _engines(hass):
@@ -129,6 +135,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         ),
     )
     hass.services.async_register(DOMAIN, "slet_lysprofil", _delete_profile, schema=vol.Schema({vol.Required("area_id"): cv.string}))
+    hass.services.async_register(
+        DOMAIN, "gem_rum_preset", _save_room, schema=vol.Schema({vol.Required("area_id"): cv.string}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(
         DOMAIN, "foreslaa_lysprofiler", _suggest, schema=vol.Schema({vol.Optional("save", default=False): cv.boolean}),
         supports_response=SupportsResponse.ONLY,
