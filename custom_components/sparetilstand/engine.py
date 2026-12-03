@@ -28,7 +28,13 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import plan as P
+from .cells import CellsMixin
 from .const import (
+    ACT_DIM,
+    ACT_LEAVE,
+    ACT_LOWEST,
+    ACT_OFF,
+    ACT_ON,
     ACTION_PREFIX,
     CONF_COP,
     CONF_COP_VALUE,
@@ -107,6 +113,7 @@ from .const import (
     WHEN_TOP,
     active_levels,
     auto_light_level,
+    level_colours,
     level_name,
 )
 from .extras import ExtrasMixin, default_est, is_self_use
@@ -138,6 +145,8 @@ def default_data() -> dict[str, Any]:
         # 0.1.0b10: number of levels (1-5) and the user's own level names {id: name} (missing = default name)
         "level_count": LEVEL_COUNT_DEFAULT,
         "level_names": {},
+        # 0.1.0b10: own cells of the per-part level table {row id: {level id: action}} (see cells.py)
+        "cells": {},
         "light_since": 0.0,
         "saved": {},
         "saved_today": 0.0,
@@ -180,7 +189,7 @@ def normalise_matrix(raw: Any, keep: dict[str, dict[str, Any]] | None = None) ->
     return out
 
 
-class Engine(ExtrasMixin):
+class Engine(CellsMixin, ExtrasMixin):
     """One per config entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -201,6 +210,7 @@ class Engine(ExtrasMixin):
         self._lock = asyncio.Lock()
         self._dirty = False
         self._level_now = False
+        self._sel: dict[str, Any] = {}
         self._manual_ctx: dict[str, float] = {}
         self._unsubs: list[Any] = []
         self._dim_timer: Any = None
@@ -610,6 +620,10 @@ class Engine(ExtrasMixin):
         return {lv: (str(own.get(lv)).strip() if own.get(lv) and str(own.get(lv)).strip() else LEVEL_NAMES[lv])
                 for lv in [*LEVELS, LEVEL_AUTO]}
 
+    def level_colours(self) -> dict[str, str]:
+        """{id: hex colour} for the levels in use (the scale depends on the number of levels)."""
+        return dict(zip(self.levels(), level_colours(self.level_count()), strict=True))
+
     def level_name(self, level: str | None, auto: bool = False) -> str:
         return level_name(level, auto, self.level_names())
 
@@ -851,7 +865,7 @@ class Engine(ExtrasMixin):
     # ------------------------------------------------------------------ main run
     def _ctx(self, periodic: bool = False) -> dict[str, Any]:
         return {"light": self.data["light"], "periodic": periodic, "level": self.data.get("active_level"),
-                "now": self._restore_now}
+                "now": self._restore_now, "sel": self._sel}
 
     async def async_run(self, reason: str = "", periodic: bool = False) -> None:
         if self._lock.locked():
@@ -909,14 +923,23 @@ class Engine(ExtrasMixin):
         row = self.matrix_row(level)
 
         # 3. Which parts are wanted now.
+        # 0.1.0b10: per part from the level table; without own cells exactly the rules from before.
         on = bool(d["on"])
         wanted: dict[str, bool] = {PART_LIGHT: on and d["light"] != LIGHT_NORMAL}
         for k, part in MATRIX_KEYS.items():
             wanted[part] = on and bool(row.get(k))
-        wanted[PART_VENT] = wanted[PART_VENT] and self.expensive_now()
-        auto = d["level"] == LEVEL_AUTO
+        self._sel = self.selection(level)
+        for part, sel in self._sel.items():
+            if sel is not None:
+                wanted[part] = on and bool(sel)
+        vent = self.parts[PART_VENT]
+        vact = self.cell("ventilation", level)
+        vent.mode_override = (vact == ACT_LOWEST) if self.cells().get("ventilation") else None
+        wanted[PART_VENT] = on and vact != ACT_LEAVE and self.expensive_now()
         for cp in self.custom_parts():
-            wanted[cp.key] = on and (level in cp.levels() or (auto and bool(cp.cfg.get("auto_all"))))
+            act = self.cell(cp.key, level)
+            cp.target = {ACT_OFF: "off", ACT_ON: "on"}.get(act)
+            wanted[cp.key] = on and act != ACT_LEAVE
 
         # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
         ctx = self._ctx(periodic)
@@ -940,7 +963,7 @@ class Engine(ExtrasMixin):
         # 5. Light profiles, dimming, pre-heating, day report, notification, repairs.
         if d.get("al_manual") and not self.profile_rooms():
             await self.release_profiles()
-        if on and (d["light"] == LIGHT_DIM or self.profile_rooms()):
+        if on and (d["light"] == LIGHT_DIM or self.profile_rooms() or self.room_actions(level)):
             await self._dim()
         await self.handle_preheat()
         if was_on and not d["on"]:
@@ -1005,6 +1028,7 @@ class Engine(ExtrasMixin):
             return
         if not self.data["on"] or not (
             (self.data["light"] == LIGHT_DIM and self.options.get(CONF_DIM_AREAS)) or self.profile_rooms()
+            or self.room_actions(self.data.get("active_level"))
         ):
             return
         if self._dim_timer:
@@ -1016,9 +1040,22 @@ class Engine(ExtrasMixin):
 
         self._dim_timer = async_call_later(self.hass, 2, _later)
 
-    def dim_lights(self) -> list[str]:
+    def dim_targets(self) -> list[str]:
+        """Lights capped at svagt_procent now: with the light choice Svagt every lamp in the dim rooms (as before);
+        0.1.0b10 room cells take a room out (normalt/preset/slukket) or put it in (svagt)."""
+        base = self.dim_lights() if self.data["light"] == LIGHT_DIM else []
+        ra = self.room_actions(self.data.get("active_level"))
+        if not ra:
+            return base
+        rooms_dim = {a for a, act in ra.items() if act == ACT_DIM}
+        others = set(ra) - rooms_dim
+        drop = set(self.dim_lights(others)) if others else set()
+        add = self.dim_lights(rooms_dim) if rooms_dim else []
+        return [e for e in base if e not in drop] + [e for e in add if e not in base]
+
+    def dim_lights(self, areas: set[str] | None = None) -> list[str]:
         o = self.options
-        areas = set(o.get(CONF_DIM_AREAS, []))
+        areas = set(o.get(CONF_DIM_AREAS, [])) if areas is None else areas
         if not areas:
             return []
         exclude = set(o.get(CONF_DIM_EXCLUDE, []))
@@ -1058,10 +1095,11 @@ class Engine(ExtrasMixin):
             return (st.context.parent_id is not None and st.context.user_id is None
                     and st.last_updated.timestamp() > since and not self.manual_context(st.context))
 
-        if d["light"] == LIGHT_DIM:
+        targets = self.dim_targets()
+        if targets:
             pct = int(self.number("svagt_procent"))
             room_lights = self._room_lights_cache(rooms)
-            for e in self.dim_lights():
+            for e in targets:
                 if e in room_lights:
                     continue
                 st = self.hass.states.get(e)
@@ -1124,6 +1162,16 @@ class Engine(ExtrasMixin):
         tomorrow = dt_util.now().date() + timedelta(days=1)
         tz = dt_util.get_default_time_zone()
         return any(datetime.fromtimestamp(x.s, tz).date() == tomorrow for x in self.slots)
+
+    def message_colour(self, day: str) -> str:
+        """0.1.0b10: the colour of the highest level planned that day (the chosen level when picked by hand)."""
+        colours = self.level_colours()
+        lv = self.selected_level()
+        if lv == LEVEL_AUTO:
+            planned = [x["niveau"] for p in self.plan["perioder"] if p["dag"] == day for x in p.get("niveauer") or []]
+            planned = [x for x in planned if x in colours]
+            lv = max(planned, key=LEVELS.index) if planned else None
+        return colours.get(lv or "", NOTIFY_COLOR)
 
     def build_message(self, day: str) -> tuple[str, str, list[dict[str, str]]] | None:
         pp = [p for p in self.plan["perioder"] if p["dag"] == day]
@@ -1202,7 +1250,7 @@ class Engine(ExtrasMixin):
             "group": "sparetilstand",
             "notification_icon": NOTIFY_ICON,
             "notification_icon_color": "white",
-            "color": NOTIFY_COLOR,
+            "color": self.message_colour(day),
             "actions": actions,
         }
         if self.options.get(CONF_NOTIFY_URL):

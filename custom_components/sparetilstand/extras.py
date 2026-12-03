@@ -23,6 +23,9 @@ from . import estimate as E
 from . import lightprofiles as LP
 from . import plan as P
 from .const import (
+    ACT_LEAVE,
+    ACT_OFF,
+    ACT_PRESET,
     BASELINE_DAYS,
     CONF_AWAY_ENTITY,
     CONF_COP,
@@ -467,7 +470,11 @@ class ExtrasMixin:
         if part == PART_LIGHT:
             light = self._light_for(level)
             return 0.0 if light == LIGHT_NORMAL else self.default_factor(row, part, light)
-        if part == PART_CUSTOM:
+        if self.cells() and part in (PART_CUSTOM, PART_HEAT, PART_PLUGS, PART_DECOR, PART_VENT):
+            # 0.1.0b10: own cells in the per-part level table.
+            if not self._cell_saves(row, part, level):
+                return 0.0
+        elif part == PART_CUSTOM:
             cp = self.parts.get(row)
             auto_all = cp is not None and self.data["level"] == LEVEL_AUTO and bool(cp.cfg.get("auto_all"))
             if cp is None or (level not in cp.levels() and not auto_all):
@@ -477,6 +484,22 @@ class ExtrasMixin:
         if part == PART_VENT and not any(P.ts(d["start"]) <= ts < P.ts(d["slut"]) for d in self.plan["dyre"]):
             return 0.0
         return self.default_factor(row, part, "")
+
+    def _cell_saves(self, row: str, part: str, level: str) -> bool:
+        """Does this estimate row save at this level, by the per-part level table?"""
+        if part == PART_CUSTOM:
+            return row in self.parts and self.cell(row, level) != ACT_LEAVE
+        if part == PART_VENT:
+            return self.cell("ventilation", level) != ACT_LEAVE
+        if part == PART_PLUGS:
+            return self.cell(f"stik:{row}", level) == ACT_OFF
+        if part == PART_HEAT:
+            units = self.options.get(CONF_HEAT_PUMPS) or []
+            i = int(row[5:]) if row.startswith("varme") and row[5:].isdigit() else -1
+            if 0 <= i < len(units):
+                return self.cell(f"varme:{units[i][HP_CLIMATE]}", level) == ACT_OFF
+            return bool(self.matrix_row(level).get("v"))
+        return any(self.cell(r["id"], level) == ACT_OFF for r in self.cell_rows() if r["gruppe"] == "pynt")
 
     def planned_periods(self) -> list[dict[str, Any]]:
         """The next day with a planned period (running now or later): all its periods."""
@@ -813,7 +836,14 @@ class ExtrasMixin:
         if not d.get("on") or not d.get("profiles_on") or (self.dry_run and not ignore_dry):
             return []
         # 0.1.0b9: in "Automatisk efter pris" the rooms do not depend on the auto level (no change when it moves).
-        return LP.active_rooms(self.profiles(), d["light"], d.get("active_level"), any_level=d["level"] == LEVEL_AUTO)
+        rooms = LP.active_rooms(self.profiles(), d["light"], d.get("active_level"), any_level=d["level"] == LEVEL_AUTO)
+        ra = self.room_actions(d.get("active_level"))
+        if ra:
+            # 0.1.0b10: a room's own cell in the level table decides for that room.
+            prof = self.profiles()
+            rooms = sorted((set(rooms) - set(ra)) | {a for a, act in ra.items()
+                                                      if act == ACT_PRESET and (prof.get(a) or {}).get("lys")})
+        return rooms
 
     def _expand(self, ids: list[str]) -> set[str]:
         out: set[str] = set()
