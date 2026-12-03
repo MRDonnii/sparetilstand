@@ -132,6 +132,23 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             except ValueError as err:
                 raise ServiceValidationError(str(err)) from err
 
+    async def _add_device(call: ServiceCall) -> ServiceResponse:
+        out: dict = {}
+        for eng in _engines(hass):
+            try:
+                out = {"del": await eng.add_device(call.data["entity_id"], call.data.get("navn"),
+                                                   call.data.get("vaerdi"), call.data.get("handlinger"))}
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+        return out
+
+    async def _remove_device(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            try:
+                await eng.remove_device(call.data["del"])
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
     async def _report(call: ServiceCall) -> ServiceResponse:
         out = ""
         for eng in _engines(hass):
@@ -193,6 +210,19 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             }
         ),
     )
+    hass.services.async_register(
+        DOMAIN, "tilfoej_enhed", _add_device,
+        schema=vol.Schema(
+            {
+                vol.Required("entity_id"): cv.entity_id,
+                vol.Optional("navn"): cv.string,
+                vol.Optional("vaerdi"): vol.Any(cv.string, vol.Coerce(float)),
+                vol.Optional("handlinger"): {vol.In(LEVELS): vol.In(list(ACTION_NAMES))},
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(DOMAIN, "fjern_enhed", _remove_device, schema=vol.Schema({vol.Required("del"): cv.string}))
     hass.services.async_register(
         DOMAIN, "dagsrapport", _report, schema=vol.Schema({vol.Optional("send", default=False): cv.boolean}),
         supports_response=SupportsResponse.OPTIONAL,

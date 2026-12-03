@@ -846,6 +846,38 @@
           "description": "ror_ikke, sluk, taend, vaerdi, trin_ned, laveste, normalt, svagt, preset eller slukket; standard fjerner cellens eget valg."
         }
       }
+    },
+    "tilfoej_enhed": {
+      "name": "Tilføj enhed",
+      "description": "Tilføj en entitet til niveautabellen som egen del.",
+      "fields": {
+        "entity_id": {
+          "name": "Enhed",
+          "description": "Kontakt, hjælper, automation, lampe, blæser, valgliste, talværdi eller termostat."
+        },
+        "navn": {
+          "name": "Navn",
+          "description": "Valgfrit navn på kortet."
+        },
+        "vaerdi": {
+          "name": "Værdi",
+          "description": "Værdien mens der spares (fx off, en procent, et valg, et tal eller en temperatur). Standard off."
+        },
+        "handlinger": {
+          "name": "Handlinger",
+          "description": "Pr. niveau-id en handling, fx Fuld: sluk. Andre niveauer: enhedens egen værdi."
+        }
+      }
+    },
+    "fjern_enhed": {
+      "name": "Fjern enhed",
+      "description": "Fjern en enhed fra niveautabellen. Sparer den lige nu, sættes den tilbage først.",
+      "fields": {
+        "del": {
+          "name": "Del",
+          "description": "Række-id fra attributten del_matrix (kan_fjernes skal være sand)."
+        }
+      }
     }
   },
   "selector": {

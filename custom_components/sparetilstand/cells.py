@@ -1,10 +1,12 @@
 """0.1.0b10: the per-part level table (parts x levels -> action), on top of the grouped level table.
 
 Rows (stable ids):
-  lys                 the light choice of the level (Normalt/Svagt/Slukket; stored in the grouped table, key "l")
+  lys                 the light choice of the level (Normalt/Svagt/Slukket; the grouped table's "l"). Not shown in
+                      del_matrix (the room rows are the table); kept as the default behind the room rows.
   rum:<area id>       light in one room: normalt / svagt / preset (the room's spare-preset) / slukket
   pynt:<entity id>    one decoration/outdoor light (row "pynt" when only automation helpers are set up)
   skaerm, udsugning   the screen and the exhaust (stored in the grouped table, keys "s"/"u")
+  skaerm:<entity id>  one screen, when more than one screen entity is set up
   varme:<climate id>  one heat pump
   ventilation         ror_ikke / trin_ned / laveste (on/off stored in the grouped table, key "e")
   stik:<entity id>    one standby plug (listed, printer or with the label)
@@ -18,9 +20,13 @@ levels that are gone are kept (ignored) and used again if they come back.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import uuid
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import entity_registry as er
 
 from . import lightprofiles as LP
 from .const import (
@@ -36,14 +42,21 @@ from .const import (
     ACT_STEP,
     ACT_VALUE,
     ACTION_NAMES,
+    CONF_CUSTOM_PARTS,
     CONF_DECOR_CONTROLLERS,
     CONF_DECOR_ENTITIES,
     CONF_DIM_AREAS,
     CONF_HEAT_PUMPS,
+    CONF_PLUGS,
+    CONF_PRINTER_PLUGS,
+    CONF_SCREEN_ENTITIES,
     CONF_VENT_SAVE_MODE,
+    CUSTOM_PREFIX,
+    FORBIDDEN_DOMAINS,
     HP_CLIMATE,
     HP_NAME,
     LEVEL_AUTO,
+    LEVEL_COUNT_DEFAULT,
     LEVELS,
     LIGHT_DIM,
     LIGHT_NORMAL,
@@ -56,7 +69,10 @@ from .const import (
     PART_VENT,
     VENT_LOWEST,
 )
-from .parts import SWITCH_LIKE
+from .parts import CUSTOM_DOMAINS, SWITCH_LIKE, custom_value_error
+
+_LOGGER = logging.getLogger(__name__)
+NO_POWER_DOMAINS = ("input_boolean", "input_select", "input_number", "automation")
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -64,7 +80,7 @@ if TYPE_CHECKING:
 LIGHT_ACT = {LIGHT_NORMAL: ACT_NORMAL, LIGHT_DIM: ACT_DIM, LIGHT_OFF: ACT_BLOCK}
 ACT_LIGHT = {v: k for k, v in LIGHT_ACT.items()}
 OFF_ONLY = [ACT_LEAVE, ACT_OFF]
-GROUP_ROWS = {PART_DECOR: "pynt:", PART_HEAT: "varme:", PART_PLUGS: "stik:"}  # one row per entity
+GROUP_ROWS = {PART_DECOR: "pynt:", PART_HEAT: "varme:", PART_PLUGS: "stik:", PART_SCREEN: "skaerm:"}  # per entity
 MATRIX_ROWS = {PART_SCREEN: "s", PART_EXHAUST: "u"}  # single rows kept in the grouped table
 
 
@@ -83,12 +99,16 @@ class CellsMixin:
         st = self.hass.states.get(e)
         return st.name if st and st.name else e
 
-    def cell_rows(self) -> list[dict[str, Any]]:
-        """Every row of the table for the parts set up now: id, name, icon, group, the matching row id in the
-        "dele" attribute (dele_id) and the allowed actions."""
+    def cell_rows(self, hidden: bool = False) -> list[dict[str, Any]]:
+        """Every row of the table for the devices set up now: id, name, icon, group, the matching row id in the
+        "dele" attribute (dele_id), the allowed actions and whether it can be removed (kan_fjernes). hidden=True
+        also gives the "lys" row (the light choice of a level, the default behind the room rows)."""
         o = self.options
-        out: list[dict[str, Any]] = [{"id": "lys", "navn": "Lys (valg for niveauet)", "ikon": "mdi:lightbulb-outline",
-                                      "gruppe": "lys", "dele_id": "lys", "handlinger": [ACT_NORMAL, ACT_DIM, ACT_BLOCK]}]
+        out: list[dict[str, Any]] = []
+        if hidden:
+            out.append({"id": "lys", "navn": "Lys (valg for niveauet)", "ikon": "mdi:lightbulb-outline",
+                        "gruppe": "lys", "dele_id": "lys", "handlinger": [ACT_NORMAL, ACT_DIM, ACT_BLOCK],
+                        "kan_fjernes": False})
         prof = self.profiles()
         areas = set(o.get(CONF_DIM_AREAS) or []) | set(prof)
         reg = ar.async_get(self.hass)
@@ -99,44 +119,53 @@ class CellsMixin:
             acts.append(ACT_BLOCK)
             area = reg.async_get_area(a)
             out.append({"id": f"rum:{a}", "navn": area.name if area else a, "ikon": "mdi:home-lightbulb-outline",
-                        "gruppe": "rum", "dele_id": "lys", "handlinger": acts})
+                        "gruppe": "rum", "dele_id": "lys", "handlinger": acts, "kan_fjernes": False})
         if self.parts[PART_DECOR].configured():
             ents = list(o.get(CONF_DECOR_ENTITIES) or [])
             if ents:
                 for e in ents:
                     out.append({"id": f"pynt:{e}", "navn": self._st_name(e), "ikon": "mdi:string-lights",
-                                "gruppe": "pynt", "dele_id": "pynt", "handlinger": OFF_ONLY})
+                                "gruppe": "pynt", "dele_id": "pynt", "handlinger": OFF_ONLY, "kan_fjernes": True})
             elif o.get(CONF_DECOR_CONTROLLERS):
                 out.append({"id": "pynt", "navn": o.get("decor_name") or "Pynt og udendørslys",
-                            "ikon": "mdi:string-lights", "gruppe": "pynt", "dele_id": "pynt", "handlinger": OFF_ONLY})
+                            "ikon": "mdi:string-lights", "gruppe": "pynt", "dele_id": "pynt", "handlinger": OFF_ONLY,
+                            "kan_fjernes": False})
         if self.parts[PART_SCREEN].configured():
-            out.append({"id": "skaerm", "navn": o.get("screen_name") or "Skærm", "ikon": "mdi:monitor",
-                        "gruppe": "skaerm", "dele_id": "skaerm", "handlinger": OFF_ONLY})
+            scr = list(o.get(CONF_SCREEN_ENTITIES) or [])
+            if len(scr) > 1:
+                for e in scr:
+                    out.append({"id": f"skaerm:{e}", "navn": self._st_name(e), "ikon": "mdi:monitor",
+                                "gruppe": "skaerm", "dele_id": "skaerm", "handlinger": OFF_ONLY, "kan_fjernes": True})
+            else:
+                out.append({"id": "skaerm", "navn": o.get("screen_name") or (self._st_name(scr[0]) if scr else "Skærm"),
+                            "ikon": "mdi:monitor", "gruppe": "skaerm", "dele_id": "skaerm", "handlinger": OFF_ONLY,
+                            "kan_fjernes": bool(scr)})
         for i, u in enumerate(o.get(CONF_HEAT_PUMPS) or []):
             c = u[HP_CLIMATE]
             out.append({"id": f"varme:{c}", "navn": u.get(HP_NAME) or self._st_name(c), "ikon": "mdi:heat-pump-outline",
-                        "gruppe": "varme", "dele_id": f"varme{i}", "handlinger": OFF_ONLY})
+                        "gruppe": "varme", "dele_id": f"varme{i}", "handlinger": OFF_ONLY, "kan_fjernes": True})
         if self.parts[PART_VENT].configured():
             out.append({"id": "ventilation", "navn": "Ventilation", "ikon": "mdi:fan", "gruppe": "ventilation",
-                        "dele_id": "ventilation", "handlinger": [ACT_LEAVE, ACT_STEP, ACT_LOWEST]})
+                        "dele_id": "ventilation", "handlinger": [ACT_LEAVE, ACT_STEP, ACT_LOWEST], "kan_fjernes": False})
+        listed = set(o.get(CONF_PLUGS) or []) | set(o.get(CONF_PRINTER_PLUGS) or [])
         for e in self.plug_candidates():
             st = self.hass.states.get(e)
             out.append({"id": f"stik:{e}", "navn": self._st_name(e),
                         "ikon": (st.attributes.get("icon") if st else None) or "mdi:power-plug-outline",
-                        "gruppe": "stik", "dele_id": e, "handlinger": OFF_ONLY})
+                        "gruppe": "stik", "dele_id": e, "handlinger": OFF_ONLY, "kan_fjernes": e in listed})
         if self.parts[PART_EXHAUST].configured():
             out.append({"id": "udsugning", "navn": o.get("exhaust_name") or "Udsugning", "ikon": "mdi:fan-off",
-                        "gruppe": "udsugning", "dele_id": "udsugning", "handlinger": OFF_ONLY})
+                        "gruppe": "udsugning", "dele_id": "udsugning", "handlinger": OFF_ONLY, "kan_fjernes": False})
         for cp in self.custom_parts():
             st = self.hass.states.get(cp.entity)
             out.append({"id": cp.key, "navn": cp.cfg.get("name") or (st.name if st else cp.entity),
                         "ikon": cp.cfg.get("icon") or (st.attributes.get("icon") if st else None) or "mdi:tune-variant",
                         "gruppe": "egne", "dele_id": cp.key, "handlinger": custom_actions(cp.domain),
-                        "vaerdi": cp.cfg.get("value")})
+                        "vaerdi": cp.cfg.get("value"), "entity_id": cp.entity, "kan_fjernes": True})
         return out
 
     def _row(self, row_id: str) -> dict[str, Any] | None:
-        return next((r for r in self.cell_rows() if r["id"] == row_id), None)
+        return next((r for r in self.cell_rows(hidden=True) if r["id"] == row_id), None)
 
     # ------------------------------------------------------------------ worked-out (old settings) and stored cells
     def _auto(self) -> bool:
@@ -155,7 +184,7 @@ class CellsMixin:
             return self._room_action(row_id[4:], level, light or LIGHT_NORMAL)
         if row_id == "pynt" or row_id.startswith("pynt:"):
             return ACT_OFF if row.get("p") else ACT_LEAVE
-        if row_id == "skaerm":
+        if row_id == "skaerm" or row_id.startswith("skaerm:"):
             return ACT_OFF if row.get("s") else ACT_LEAVE
         if row_id == "udsugning":
             return ACT_OFF if row.get("u") else ACT_LEAVE
@@ -278,7 +307,120 @@ class CellsMixin:
                          "celler": {x: self.cell(r["id"], x) for x in lv},
                          "egne": [x for x in lv if self.own_cell(r["id"], x) is not None]})
         return {"niveauer": [{"id": x, "navn": names[x], "farve": colours[x]} for x in lv], "raekker": rows,
-                "handling_navne": dict(ACTION_NAMES), "auto_lys_niveau": self.auto_light_level()}
+                "handling_navne": dict(ACTION_NAMES), "auto_lys_niveau": self.auto_light_level(),
+                "kan_tilfoejes": {"domains": list(CUSTOM_DOMAINS), "forbudte": sorted(FORBIDDEN_DOMAINS)}}
+
+    # ------------------------------------------------------------------ adding/removing devices (0.1.0b10)
+    async def add_device(self, entity_id: str, name: str | None = None, value: Any = None,
+                         actions: dict[str, str] | None = None) -> str:
+        """Add an entity as an own part (in the options; the entry reloads, the saved state is kept). Safety
+        defaults from the entity: a switch/light/fan with a power sensor waits while in use (power at or over the
+        standby limit, like the plugs); helpers, automations and Adaptive Lighting switches use no power.
+        Returns the new row id. Raises ValueError."""
+        dom = entity_id.split(".", 1)[0]
+        if dom in FORBIDDEN_DOMAINS:
+            raise ValueError("Låse, alarmer, kameraer og lignende kan aldrig bruges")
+        if dom not in CUSTOM_DOMAINS:
+            raise ValueError("Denne slags enhed kan ikke bruges her")
+        st = self.hass.states.get(entity_id)
+        if st is None:
+            raise ValueError(f"{entity_id} findes ikke")
+        if entity_id in self.known_entities():
+            raise ValueError(f"{entity_id} er allerede med")
+        if value is None or value == "":
+            if dom not in (*SWITCH_LIKE, "light", "fan", "climate"):
+                raise ValueError("Vælg en værdi")
+            value = "off"
+        err = custom_value_error(dom, value, st)
+        if err:
+            raise ValueError(f"Værdien passer ikke til enheden ({err})")
+        cfg: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "entity": entity_id, "name": (name or "").strip(),
+                               "value": str(value), "levels": list(self.levels())}
+        if self.level_count() != LEVEL_COUNT_DEFAULT:
+            cfg["levels_n"] = self.level_count()
+        reg = er.async_get(self.hass)
+        ent = reg.async_get(entity_id)
+        if dom in NO_POWER_DOMAINS or (ent is not None and ent.platform == "adaptive_lighting"):
+            cfg["no_power"] = True
+        elif dom in (*SWITCH_LIKE, "light", "fan"):
+            p = self.power_entity(entity_id)
+            if p:
+                cfg["busy_entity"] = p
+                cfg["busy_above"] = self.number("standby_watt")
+        key = f"custom_{cfg['id']}"
+        acts = custom_actions(dom)
+        col: dict[str, str] = {}
+        for lv, act in (actions or {}).items():
+            if lv not in LEVELS or act not in acts:
+                raise ValueError(f"{ACTION_NAMES.get(act, act)} på {lv} kan ikke bruges på {entity_id}")
+            col[lv] = act
+        if col:
+            self.data["cells"] = {**self.cells(), key: col}
+        parts = [*(self.options.get(CONF_CUSTOM_PARTS) or []), cfg]
+        await self._update_options({CONF_CUSTOM_PARTS: parts})
+        self.log(f"Enhed tilføjet: {entity_id}")
+        return key
+
+    def known_entities(self) -> set[str]:
+        o = self.options
+        out = {cp.entity for cp in self.custom_parts()} | set(self.plug_candidates())
+        out |= set(o.get(CONF_DECOR_ENTITIES) or []) | set(o.get(CONF_SCREEN_ENTITIES) or [])
+        out |= {u[HP_CLIMATE] for u in o.get(CONF_HEAT_PUMPS) or []}
+        return out
+
+    async def remove_device(self, row_id: str) -> None:
+        """Remove a device from the list. If it is saving now, it is put back first. Own parts leave the options;
+        a decoration light, plug, screen or heat pump is taken out of its list. Raises ValueError."""
+        row = self._row(row_id)
+        if row is None or not row.get("kan_fjernes"):
+            raise ValueError(f"{row_id} kan ikke fjernes")
+        o = self.options
+        d = self.data
+        ctx = {**self._ctx(), "now": True}
+        async with self._lock:
+            prev_task = self._real_task
+            if row["gruppe"] == "egne":
+                saved = d["saved"].get(row_id)
+                part = self.part(row_id)
+                if saved is not None and part is not None:
+                    # A real change is put back for real, also in dry run (as in the normal run).
+                    self._real_task = None if saved.get("_dry") else asyncio.current_task()
+                    try:
+                        left = None if saved.get("_dry") and not self.dry_run else await part.restore(ctx, saved)
+                    finally:
+                        self._real_task = prev_task
+                    if left:
+                        _LOGGER.warning("Sparetilstand: %s could not be put back before it was removed", row_id)
+                    d["saved"].pop(row_id, None)
+                cid = row_id[len(CUSTOM_PREFIX):]
+                change: dict[str, Any] = {CONF_CUSTOM_PARTS: [c for c in o.get(CONF_CUSTOM_PARTS) or []
+                                                              if str(c.get("id")) != cid]}
+            else:
+                group = {"pynt": PART_DECOR, "stik": PART_PLUGS, "varme": PART_HEAT, "skaerm": PART_SCREEN}[row["gruppe"]]
+                entity = row_id.split(":", 1)[1] if ":" in row_id else (o.get(CONF_SCREEN_ENTITIES) or [""])[0]
+                saved = d["saved"].get(group)
+                if saved is not None:
+                    self._real_task = None if saved.get("_dry") else asyncio.current_task()
+                    try:
+                        d["saved"][group] = await self.parts[group].release(ctx, saved, entity)
+                    finally:
+                        self._real_task = prev_task
+                change = {}
+                for key in {PART_DECOR: [CONF_DECOR_ENTITIES], PART_SCREEN: [CONF_SCREEN_ENTITIES],
+                            PART_PLUGS: [CONF_PLUGS, CONF_PRINTER_PLUGS], PART_HEAT: []}[group]:
+                    if entity in (o.get(key) or []):
+                        change[key] = [e for e in o.get(key) or [] if e != entity]
+                if group == PART_HEAT:
+                    change[CONF_HEAT_PUMPS] = [u for u in o.get(CONF_HEAT_PUMPS) or [] if u.get(HP_CLIMATE) != entity]
+            d["cells"] = {k: v for k, v in self.cells().items() if k != row_id}
+        await self._update_options(change)
+        self.log(f"Enhed fjernet: {row_id}")
+
+    async def _update_options(self, change: dict[str, Any]) -> None:
+        """Save first (the reload that follows reads the saved state back), then write the options."""
+        await self.async_save_now()
+        entry = self.entry
+        self.hass.config_entries.async_update_entry(entry, options={**entry.data, **entry.options, **change})
 
 
 def custom_actions(domain: str) -> list[str]:
