@@ -538,3 +538,9 @@ afvis_forslag:
       selector:
         boolean: null
 brug_graenseforslag:
+taend_igen:
+  fields:
+    del:
+      required: true
+      selector:
+        text: null

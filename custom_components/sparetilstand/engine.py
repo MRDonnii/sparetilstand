@@ -139,6 +139,7 @@ from .machines import MachinesMixin
 from .verify import Verifier
 from .logbook import Logbook
 from .report import MonthReport
+from .overview import Overview
 from .warn import WarnMixin
 
 _LOGGER = logging.getLogger(__name__)
@@ -277,6 +278,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         self.verify = Verifier(self)  # 0.1.0b20: read back after every call, end report
         self.logbook = Logbook(self)  # 0.1.0b23: who did what and why, last 7 days
         self.month = MonthReport(self)  # 0.1.0b23: saved per month + the message on the 1st
+        self.overview = Overview(self)  # 0.1.0b25: off right now, saving over time, expected per hour
         self._back_task: asyncio.Task | None = None  # 0.1.0b20: the run task while a part is put back
         self._haste = False  # 0.1.0b20: put back at once (no waiting for the cheapest hour) – after a long downtime
         self.down_s = 0.0  # 0.1.0b20: how long HA was down before this start (from the last heartbeat)
@@ -288,6 +290,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
     # ------------------------------------------------------------------ persistence
     async def async_load(self) -> None:
         stored = await self.store.async_load()
+        await self.overview.history.async_load()  # 0.1.0b25
         self.fresh_install = stored is None  # 0.1.0b11: only a new install makes its own page by itself
         if isinstance(stored, dict):
             base = default_data()
@@ -374,6 +377,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                 except Exception:  # noqa: BLE001
                     _LOGGER.exception("Sparetilstand: savings count failed")
                 self.month.tick()  # 0.1.0b23: closes a finished month, sends the report on the 1st
+                self.overview.history.tick()  # 0.1.0b25: the saving per day
                 # Once an hour, and soon after a meter shows up (after a restart some load late).
                 key = json.dumps({r: v["ids"] for r, v in self.row_sources().items()}, sort_keys=True)
                 age = time.time() - self._base_t
@@ -1375,6 +1379,12 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                 if cp.key in d["saved"] and not d["saved"][cp.key].get("_restoring"):
                     d["saved"].pop(cp.key, None)
                     self.log(f"{cp.entity} er tændt i hånden – lades være resten af perioden")
+
+        # 0.1.0b25: "Tænd igen" from the card – left alone for the rest of the period
+        try:
+            self.overview.apply(wanted)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: released devices failed")
 
         # 3a. 0.1.0b22: "Når ingen er hjemme" (away.py) and "Start når det er billigst" (machines.py)
         self.away_apply(level, on, wanted)

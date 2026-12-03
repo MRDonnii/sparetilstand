@@ -719,6 +719,12 @@
       },
       "maanedsrapport": {
         "name": "Saved this month"
+      },
+      "slukket_nu": {
+        "name": "Switched off right now"
+      },
+      "besparelse_historik": {
+        "name": "Saved over time"
       }
     },
     "binary_sensor": {
@@ -1340,6 +1346,16 @@
     "brug_graenseforslag": {
       "name": "Use the suggested limits",
       "description": "Sets the price limits of the levels to the suggestion from the last months' prices."
+    },
+    "taend_igen": {
+      "name": "Switch on again",
+      "description": "Put one device back now and leave it alone for the rest of the period (the \"Tænd igen\" button).",
+      "fields": {
+        "del": {
+          "name": "Device",
+          "description": "The row id from sensor.sparetilstand_slukket_nu (attribute liste)."
+        }
+      }
     }
   },
   "selector": {

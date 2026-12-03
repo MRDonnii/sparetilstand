@@ -463,6 +463,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     from .suggest import register_services  # noqa: PLC0415
 
     register_services(hass, _engines)
+    # 0.1.0b25: "Tænd igen" (the list of what is off right now)
+    from .overview import register_services as register_b25  # noqa: PLC0415
+
+    register_b25(hass, _engines)
     # 0.1.0b15: the cards come with the integration (no card pack needed).
     from .page import async_register_cards  # noqa: PLC0415
 
