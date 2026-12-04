@@ -169,7 +169,8 @@ def general_help(engine: Engine) -> list[dict[str, str]]:
         {"titel": "Besked når perioden slutter",
          "tekst": "Når alt er sat tilbage efter en periode, tjekkes hver enhed. Er alt i orden, kommer der ingen "
                   "besked (det står i kortet). Er noget ikke kommet tilbage, kommer der en besked med listen og en "
-                  "knap «Prøv igen»."},
+                  "knap «Prøv igen». Slukker en automation noget igen lige efter, prøver Sparetilstand én gang "
+                  "mere efter knap et minut; står det stadig forkert, er det en advarsel i beskeden."},
         {"titel": "Køleskab og fryser efter temperatur",
          "tekst": "Et køleskab eller en fryser kan få en temperaturmåler (tryk på (i) ud for den). Bliver den for "
                   "varm (standard 8 °C for køleskab og -15 °C for fryser), tændes den med det samme og holdes tændt, "

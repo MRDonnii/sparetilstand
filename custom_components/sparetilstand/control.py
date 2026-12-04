@@ -211,6 +211,13 @@ class ControlMixin:
         # it) is theirs: the guard must not fight it after the period.
         ov = d.get("overstyret") if isinstance(d.get("overstyret"), dict) else {}
         orig = (d.get("orig") or {}).get("e") if isinstance(d.get("orig"), dict) else None
+        for x in watch.values():
+            # 0.1.0b33: the 6 hours to give up count from the end of the period, not from when it was noted (a long
+            # period made the guard give up at once)
+            if d.get("on"):
+                x.pop("off_t", None)
+            else:
+                x.setdefault("off_t", now)
         for ent in list(watch):
             if ent in ov or (isinstance(orig, dict) and isinstance(orig.get(ent), dict) and orig[ent].get("p")):
                 watch.pop(ent, None)
@@ -266,10 +273,14 @@ class ControlMixin:
                 # someone else (a person or the room's own automation) set it after us: theirs, not ours to undo
                 watch.pop(ent, None)
                 self.log(f"{ent} er ændret af andre efter perioden – lades være")
+                if not st.context.user_id:
+                    self.verify.warn(ent, f"blev ændret af en automation efter perioden og står «{st.state}» "
+                                          f"(skulle være «{x['want']}»)")
                 continue
-            if now - float(x.get("t") or now) > AL_GUARD_MAX_S:
+            if now - float(x.get("off_t") or x.get("t") or now) > AL_GUARD_MAX_S:
                 watch.pop(ent, None)
                 self.log(f"{ent} kom ikke tilbage til «{x['want']}» – giver op")
+                self.verify.warn(ent, f"kom ikke tilbage til «{x['want']}» (står «{st.state}»)")
                 continue
             x["n"] = int(x.get("n") or 0) + 1
             self.log(f"Vagt: {ent} står «{st.state}», skulle være «{x['want']}» – sætter den tilbage (forsøg {x['n']})")

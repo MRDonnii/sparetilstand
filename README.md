@@ -535,6 +535,7 @@ mens anlæggets egen boost/køl kører. Den slukker aldrig.
   - En ny måler bruger den historik, den har (én dag er nok). En egen del uden måler kan få et **watt-tal**; ellers står
     den som **"Mangler måler"**.
   - En del, der fjernes, mens den sparer, får sin besparelse talt med én gang og tælles ikke igen næste dag.
+- **0.1.0b33:** Når perioden slutter, vises «fra» først (kontakt, lysprofil, lys blokeret), og så sættes delene tilbage – Adaptive Lighting til sidst. Rummenes egne automationer ser derfor ikke længere perioden som i gang og slukker ikke Adaptive Lighting igen. Slukker en automation alligevel noget lige efter, prøves det én gang mere efter 45 s; står det stadig forkert, er det en advarsel i slut-tjekket (ikke «alt er sat tilbage»). Vagten for Adaptive Lighting tæller de 6 timer fra periodens slut.
 - **0.1.0b32:** Varmepumpens forbrug slukket er gennemsnittet (energien) af timer på off med strøm på og under 100 W
   (timer i drift tæller ikke). Lige efter en genstart viser "sparet nu" den sidste værdi ("beregner"), ikke 0. "Nu" for
   en samlet energimåler (fx lys i alt) læses fra dens effektmåler.

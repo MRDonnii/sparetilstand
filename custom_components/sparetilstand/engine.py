@@ -131,7 +131,7 @@ from .const import (
 )
 from .extras import COUNT_RULES, ExtrasMixin, default_est, is_self_use
 from .prepare import PrepareMixin
-from .parts import PART_CLASSES, STAGGER_S, CustomPart, Part, custom_value_text, orig_sweep
+from .parts import OFF_PUBLISH_S, PART_CLASSES, STAGGER_S, CustomPart, Part, custom_value_text, orig_sweep
 from .lightguard import LightGuard
 from .machines import MachinesMixin
 from .health import Health
@@ -289,6 +289,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         self.setup_io = SetupIO(self)  # 0.1.0b26: "Kopiér opsætning" (setupio.py)
         self._assume_home = False  # 0.1.0b26: only True inside one TryDay.simulate call
         self._back_task: asyncio.Task | None = None  # 0.1.0b20: the run task while a part is put back
+        self._published_on: bool | None = None  # 0.1.0b33: the on/off the entities last showed (None = not yet)
         self._haste = False  # 0.1.0b20: put back at once (no waiting for the cheapest hour) – after a long downtime
         self.down_s = 0.0  # 0.1.0b20: how long HA was down before this start (from the last heartbeat)
         self._extras_init()
@@ -1227,6 +1228,22 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         keys = [*PART_ORDER, *(k for k in self.parts if k.startswith(CUSTOM_PREFIX))]
         return keys + [k for k in self.data["saved"] if k not in keys]
 
+    def restore_order(self, on: bool) -> list[str]:
+        """0.1.0b33: while off, the Adaptive Lighting rows are put back last (after the lights and the rest)."""
+        keys = self.part_order()
+        if on:
+            return keys
+        al = [k for k in keys if self.is_al(getattr(self.parts.get(k), "entity", "") or "")]
+        return [k for k in keys if k not in al] + al
+
+    def _has_put_back(self) -> bool:
+        """0.1.0b33: something real is saved (and so is put back now)."""
+        return any(isinstance(v, dict) and not v.get("_dry") for v in (self.data.get("saved") or {}).values())
+
+    async def publish_wait(self, seconds: float) -> None:
+        if seconds > 0 and not self.simulating:
+            await asyncio.sleep(seconds)
+
     def part(self, key: str) -> Part | None:
         if key in self.parts:
             return self.parts[key]
@@ -1293,10 +1310,16 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             self._force = set()
 
         # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
+        if not on and self._published_on is not False and self._has_put_back():
+            # 0.1.0b33: "off" is shown first (switch, light profile, light block, ...) and HA gets a moment to pass it
+            # on, so the room automations no longer see the period as running when the parts come back – before
+            # this they switched Adaptive Lighting off again right after it was put back.
+            self.notify_entities()
+            await self.publish_wait(OFF_PUBLISH_S)
         self._move_changed_custom()
         ctx = self._ctx(periodic)
         put_back = 0
-        for key in self.part_order():
+        for key in self.restore_order(on):
             part = self.part(key)
             saved = d["saved"].get(key)
             if part is not None and saved is not None and not (wanted.get(key, False) and part.configured()):
@@ -2085,6 +2108,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
     # ------------------------------------------------------------------ for the entities
     @callback
     def notify_entities(self) -> None:
+        self._published_on = bool(self.data.get("on"))
         async_dispatcher_send(self.hass, f"{SIGNAL_UPDATE}_{self.entry.entry_id}")
 
     def light_blocked(self) -> bool:
