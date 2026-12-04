@@ -239,3 +239,19 @@ async def test_meters_missing_while_starting_are_looked_up_again_soon(hass, call
     hass.states.async_set("switch.coffee", "on")
     eng.row_sources(fresh=True)
     assert eng._sources_t > __import__("time").time() - 5  # noqa: SLF001
+
+
+async def test_measured_watts_come_from_the_power_sensor_now(hass, calls, monkeypatch):  # noqa: F811
+    """0.1.0b28: an energy total that has not moved for a while does not make "nu" 0 when a power sensor shows use."""
+    set_world(hass)
+    hass.states.async_set("sensor.heat_pump_living_power", "30", {"unit_of_measurement": "W", "device_class": "power"})
+    _, eng = await setup(hass, monkeypatch, calls=calls)
+    eng.row_sources(fresh=True)
+    eng.baselines["varme0"] = E.flat_profile(85)
+    acc = eng.est()["acc"].setdefault("varme0", E.new_acc())
+    t = dt_util.utcnow().timestamp() - 1200
+    for i in range(21):  # the counting saw 0 W (a meter that did not move)
+        E.tick(acc, t + i * 60, _today(), True, 0.085, 0, False, 2.0)
+        eng._note_step("varme0", acc, t + i * 60)  # noqa: SLF001
+    w = eng.row_watts()["varme0"]
+    assert w["nu_w"] == 30.0 and w["sparet_w"] == 55.0

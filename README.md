@@ -535,8 +535,8 @@ mens anlæggets egen boost/køl kører. Den slukker aldrig.
   - En ny måler bruger den historik, den har (én dag er nok). En egen del uden måler kan få et **watt-tal**; ellers står
     den som **"Mangler måler"**.
   - En del, der fjernes, mens den sparer, får sin besparelse talt med én gang og tælles ikke igen næste dag.
-- **0.1.0b27:** "plejer" i watt er altid det, reglerne siger lige nu (standby for maskiner der venter og dele der var
-  slukket i forvejen) – også lige efter en genstart. Målere, der mangler mens Home Assistant starter, slås op igen efter
+- **0.1.0b27–b28:** "plejer" i watt er altid det, reglerne siger lige nu (standby for maskiner der venter og dele der var
+  slukket i forvejen) – også lige efter en genstart; "nu" er effektmåleren lige nu. Målere, der mangler mens Home Assistant starter, slås op igen efter
   30 sekunder, så de ikke står som "mangler måler". En ny måler uden historik bruger det, enheden trak lige før den blev
   slukket.
 For hver del findes en måler på enheden (energi i kWh først, ellers effekt i W; kan vælges under Konfigurer →
