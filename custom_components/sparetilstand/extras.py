@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 from . import backfill as BF
 from . import estimate as E
 from . import lightprofiles as LP
+from . import offuse as OU
 from . import plan as P
 from .const import (
     ACT_LEAVE,
@@ -38,6 +39,7 @@ from .const import (
     CONF_DIM_EXCLUDE_PATTERN,
     CONF_EXHAUST_SWITCH,
     CONF_HEAT_PUMPS,
+    CONF_OUTDOOR_TEMP,
     CONF_LIGHT_ENERGY,
     CONF_MACHINES,
     CONF_NOTIFY,
@@ -81,7 +83,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 # 0.1.0b29: the version of the counting rules; data counted with older rules is worked out again once at start.
-COUNT_RULES = 30
+COUNT_RULES = 31
 # Heat pump modes that mean "running" (same as parts.RUNNING_HVAC).
 RUNNING_MODES = ("heat", "heat_cool", "cool", "dry", "fan_only", "auto")
 FADE_PLATFORMS = ("hue",)  # 0.1.0b24: bulbs that fade up cleanly from off (others get no fade by default)
@@ -193,6 +195,9 @@ class ExtrasMixin:
         # 0.1.0b26: rest use (W) per row from its history, and the last hour of ticks per row (for the W saved now).
         self.standby: dict[str, float] = {}
         self._wwin: dict[str, list[list[float]]] = {}
+        # 0.1.0b31: an off heat pump's use by outdoor temperature, and the outdoor temperature per hour
+        self.off_prof: dict[str, dict[str, Any]] = {}
+        self.temp_hours: dict[float, float] = {}
         self._grid_ids: list[str] = []
         self._away_iv: list[list[float]] = []
         # 0.1.0b21: rows whose meter is calculated (Powercalc) and still has no history are worked out backwards.
@@ -670,6 +675,9 @@ class ExtrasMixin:
             house = self.house_source()
             if house:
                 ids |= set(house["ids"])
+            temp_ent = self.outdoor_entity()
+            if temp_ent:
+                ids.add(temp_ent)
             stats = await self._stats(ids, timedelta(days=BASELINE_DAYS), "hour", {"change", "mean"})
             tz = dt_util.get_default_time_zone()
             same = bool(self.options.get(CONF_SAME_WEEKDAY))
@@ -721,6 +729,10 @@ class ExtrasMixin:
             else:
                 self.house_base = {}
             self.baselines, self.base_info, self.standby = base, info, standby
+            try:
+                await self._refresh_off_use(srcs, stats, temp_ent, tz)
+            except Exception:  # noqa: BLE001 - without it the standby falls back as before
+                _LOGGER.warning("Sparetilstand: could not work out the heat pumps' use while off", exc_info=True)
             self.backfill.rows = done_calc
             try:
                 await self.backfill.fill_sessions(force=redo)
@@ -894,8 +906,104 @@ class ExtrasMixin:
             return prev in ("off", "unavailable", "unknown")
         return False
 
-    def row_standby(self, row: str, src: dict[str, Any]) -> float | None:
-        """Rest use in W: the unit's own reading when it was taken (heat pumps), else the low hours of its history."""
+    # ------------------------------------------------------------------ 0.1.0b31: heat pumps that are off
+    def outdoor_entity(self) -> str | None:
+        """The outdoor temperature: the one chosen, else a sensor named like an outdoor temperature that reads a
+        number now (Danish "udetemperatur" first), else None."""
+        ent = self.options.get(CONF_OUTDOOR_TEMP)
+        if ent:
+            return ent
+        best: tuple[float, str] | None = None
+        for st in self.hass.states.async_all("sensor"):
+            e = st.entity_id
+            if st.attributes.get("device_class") != "temperature" or st.attributes.get("state_class") != "measurement":
+                continue
+            if any(w in e for w in ("max", "min", "snit", "avg", "average", "itc", "test", "forecast", "prognose")):
+                continue
+            score = 2 if ("udetemp" in e or "ude_temp" in e) else (1 if ("outdoor_temp" in e or "outside_temp" in e) else 0)
+            if score and any(w in e for w in ("varmepumpe", "heat_pump", "qlima", "_ac_", "aircon")):
+                score -= 0.5  # a heat pump's own sensor reads wrong while it is off or its supply is cut
+            try:
+                float(st.state)
+            except (TypeError, ValueError):
+                continue
+            if score and (best is None or (-score, e) < (-best[0], best[1])):
+                best = (score, e)
+        return best[1] if best else None
+
+    def temp_at(self, t: float | None = None) -> float | None:
+        """Outdoor °C at time t: the sensor now for the last 15 minutes, else the hour's mean from the statistics."""
+        now = time.time()
+        if t is None or abs(now - t) < 900:
+            ent = self.outdoor_entity()
+            st = self.hass.states.get(ent) if ent else None
+            try:
+                return float(st.state)
+            except (TypeError, ValueError, AttributeError):
+                pass
+        if self.temp_hours:
+            k = (t or now) - ((t or now) % 3600)
+            for d in (0, -3600, 3600, -7200):
+                if k + d in self.temp_hours:
+                    return self.temp_hours[k + d]
+        return None
+
+    async def _refresh_off_use(self, srcs: dict[str, dict[str, Any]], stats: dict[str, list[dict]], temp_ent: str | None,
+                               tz: Any) -> None:
+        temps: dict[float, float] = {}
+        for r in (stats.get(temp_ent) or []) if temp_ent else []:
+            st, v = r.get("start"), r.get("mean")
+            st = st.timestamp() if isinstance(st, datetime) else st
+            try:
+                temps[float(st)] = float(v)
+            except (TypeError, ValueError):
+                continue
+        self.temp_hours = temps
+        units: dict[str, tuple[str, str | None]] = {}
+        for i, u in enumerate(self.options.get(CONF_HEAT_PUMPS) or []):
+            if f"varme{i}" in srcs and srcs[f"varme{i}"]["ids"]:
+                units[f"varme{i}"] = (u[HP_CLIMATE], u.get(HP_SUPPLY))
+        # Only the heat pump rows (varme0, varme1, …); other rows keep their standby as before.
+        if not units:
+            self.off_prof = {}
+            return
+        end = dt_util.utcnow()
+        start = end - timedelta(days=BASELINE_DAYS)
+        ents = {e for c, s in units.values() for e in (c, s) if e}
+        changes = await self._read_changes(ents, start, end)
+        out: dict[str, dict[str, Any]] = {}
+        s0, e0 = start.timestamp(), end.timestamp()
+        for row, (clim, sup) in units.items():
+            off = E.on_intervals(changes.get(clim, []), s0, e0, on_states=("off",))
+            if sup:
+                off = OU.intersect(off, E.on_intervals(changes.get(sup, []), s0, e0))
+            src = srcs[row]
+            rows = E.hourly_rows({i: stats.get(i, []) for i in src["ids"]}, dict.fromkeys(src["ids"], src["kind"]))
+            prof = OU.off_profile(rows, temps, off, tz)
+            if prof:
+                out[row] = prof
+        self.off_prof = out
+
+    async def _read_changes(self, ents: set[str], start: datetime, end: datetime) -> dict[str, list[tuple[float, str]]]:
+        from homeassistant.components.recorder import get_instance, history  # noqa: PLC0415
+
+        def _read() -> dict[str, list[Any]]:
+            return history.get_significant_states(self.hass, start, end, list(ents), include_start_time_state=True,
+                                                  significant_changes_only=False, minimal_response=False)
+
+        res = await get_instance(self.hass).async_add_executor_job(_read)
+        return {e: [(s.last_changed.timestamp(), s.state) for s in v if hasattr(s, "last_changed")] for e, v in res.items()}
+
+    def row_standby(self, row: str, src: dict[str, Any], t: float | None = None) -> float | None:
+        """Rest use in W. 0.1.0b31: a heat pump row (varme0, varme1, …) that is off: its own use in hours it stood off,
+        at the same outdoor temperature (see offuse). Else the unit's reading when it was taken, else the low hours of
+        its history."""
+        prof = self.off_prof.get(row)
+        if prof:
+            ts = t if t is not None else time.time()
+            v = OU.lookup(prof, self.temp_at(t), datetime.fromtimestamp(ts, dt_util.get_default_time_zone()).hour)
+            if v is not None:
+                return round(v * 1000.0, 2)
         if src.get("part") == PART_HEAT:
             hv = (self.data.get("saved") or {}).get(PART_HEAT) or {}
             try:
@@ -931,8 +1039,11 @@ class ExtrasMixin:
                 pw = ((self.data.get("saved") or {}).get(row) or {}).get("pw")
                 base = float(pw) / 1000.0 if isinstance(pw, (int, float)) else 0.0
         if base is not None and self.was_off(row, src):
-            sb = self.row_standby(row, src)
-            base = min(base, (sb or 0.0) / 1000.0)
+            sb = self.row_standby(row, src, now)
+            if row in self.off_prof and sb is not None:
+                base = sb / 1000.0  # 0.1.0b31: its own use while off at this outdoor temperature (may be above the median)
+            else:
+                base = min(base, (sb or 0.0) / 1000.0)
         return base
 
     def _note_step(self, row: str, acc: dict[str, Any], now: float) -> None:

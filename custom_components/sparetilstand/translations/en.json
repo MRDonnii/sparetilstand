@@ -361,12 +361,14 @@
         "data": {
           "light_energy": "Meter for all lights",
           "same_weekday": "Compare with the same weekday",
-          "main_meter": "Main meter for the whole house (optional)"
+          "main_meter": "Main meter for the whole house (optional)",
+          "outdoor_temp": "Outdoor temperature (optional)"
         },
         "data_description": {
           "light_energy": "kWh or W. Optional.",
           "same_weekday": "Better when weekdays differ a lot (needs more history).",
-          "main_meter": "Only a check next to the sum of the parts. Empty = the grid meter from the Energy dashboard."
+          "main_meter": "Only a check next to the sum of the parts. Empty = the grid meter from the Energy dashboard.",
+          "outdoor_temp": "Used for the heat pumps' standby: a heat pump that is off uses more when it is cold (its compressor is kept warm). Empty = found by itself."
         }
       },
       "extras": {

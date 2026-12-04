@@ -361,12 +361,14 @@
         "data": {
           "light_energy": "Måler for alt lys",
           "same_weekday": "Sammenlign med samme ugedag",
-          "main_meter": "Hovedmåler for hele huset (valgfri)"
+          "main_meter": "Hovedmåler for hele huset (valgfri)",
+          "outdoor_temp": "Udetemperatur (valgfri)"
         },
         "data_description": {
           "light_energy": "kWh eller W. Valgfri.",
           "same_weekday": "Bedre, når ugedagene er meget forskellige (kræver mere historik).",
-          "main_meter": "Kun en kontrol ved siden af summen af enhederne. Tom = elmåleren fra Energi-oversigten."
+          "main_meter": "Kun en kontrol ved siden af summen af enhederne. Tom = elmåleren fra Energi-oversigten.",
+          "outdoor_temp": "Bruges til varmepumpernes standby: en slukket varmepumpe bruger mere strøm, når det er koldt (kompressoren holdes varm). Tom = findes af sig selv."
         }
       },
       "extras": {
