@@ -14,7 +14,6 @@ The rule is the same as the YAML version (custom_templates/sparetilstand.jinja):
 from __future__ import annotations
 
 import math
-
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
