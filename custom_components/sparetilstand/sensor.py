@@ -204,12 +204,21 @@ class SpareSensor(SpareEntity, SensorEntity):
             return {"visning": e.level_name(d.get("active_level"), d.get("level") == LEVEL_AUTO),
                     "navn": e.level_names().get(d.get("active_level") or "", "")}
         if k == "sparet_effekt":
-            return {"kr_pr_time": e.kr_per_hour()}
+            # 0.1.0b26: per row, from the same counting as the kr (usual W, measured W, W saved now)
+            rows = e.savings_rows()
+            return {"kr_pr_time": e.kr_per_hour(),
+                    "raekker": [{x: r[x] for x in ("id", "navn", "plejer_w", "nu_w", "sparet_w")} for r in rows
+                                if r.get("sparet_w") is not None],
+                    "mangler_maaler": [r["navn"] for r in rows if r.get("mangler_maaler")]}
         if k == "sparet_i_dag":
             g = e.group_totals()
+            rows = e.savings_rows()
             return {"dato": d.get("saved_today_date"), "kwh": round(sum(v[0] for v in g.values()), 3),
                     "dele": {GROUP_LABEL.get(p, p): {"kr": v[1], "kwh": v[0]} for p, v in g.items()},
-                    "metode": "Summen af enhederne med måler: det de plejer at bruge i de samme timer minus det, der blev målt"}
+                    "raekker": [{**r, "del": GROUP_LABEL.get(r["del"], r["del"])} for r in rows],
+                    "mangler_maaler": [r["navn"] for r in rows if r.get("mangler_maaler")],
+                    "metode": "Det enhederne plejer at bruge i de samme timer minus det, der blev målt. Var en enhed "
+                              "slukket i forvejen, og for maskiner der bare venter, tæller kun deres standby"}
         if k == "logbog":
             return e.logbook.view()
         if k == "maanedsrapport":

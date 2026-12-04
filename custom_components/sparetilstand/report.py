@@ -153,7 +153,7 @@ class MonthReport:
                        "kr": round(x - float(o[1]), 4), "maalt": has, "beregnet": calc}
         not_counted = []
         for r, v in srcs.items():
-            if not v.get("ids") and not e.no_power(r) and (r in names or r == "lys"):
+            if not v.get("ids") and v.get("fixed_w") is None and not e.no_power(r) and (r in names or r == "lys"):
                 not_counted.append(names.get(r, r))
         return rows, not_counted
 

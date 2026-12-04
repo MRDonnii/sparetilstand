@@ -470,7 +470,8 @@
           "restore_tol": "Tag en tidligere time, hvis den højst er så meget dyrere",
           "only_if_unchanged": "Sæt kun tilbage, hvis ingen har ændret den imens",
           "auto_all": "I 'Automatisk efter pris': på alle niveauer",
-          "no_power": "Bruger ingen strøm selv"
+          "no_power": "Bruger ingen strøm selv",
+          "watt": "Watt når den er tændt (uden måler)"
         },
         "data_description": {
           "pct": "Kun til 'dæmp' eller 'kør med'.",
@@ -484,7 +485,8 @@
           "restore_tol": "I prisens enhed, fx 0,10 kr. En tidligere time er bedre for maden og komforten.",
           "only_if_unchanged": "Fx en kompressor: tændes den igen i hånden under sparetilstanden, får den lov at være bagefter.",
           "auto_all": "Fx Adaptive Lighting-kontakter: lyset er det samme, selv om prisen flytter det automatiske niveau. Vælger du selv et niveau, gælder de valgte niveauer.",
-          "no_power": "Fx en hjælper eller en Adaptive Lighting-kontakt. Den skal ikke have en måler og tælles ikke som 'uden måler'."
+          "no_power": "Fx en hjælper eller en Adaptive Lighting-kontakt. Den skal ikke have en måler og tælles ikke som 'uden måler'.",
+          "watt": "Kun til en del uden egen måler, fx en kompressor: cirka hvor mange watt den bruger, når den er tændt. Så tæller det som sparet, mens den er slukket. Lad feltet være tomt, hvis den har en måler."
         }
       },
       "preview": {

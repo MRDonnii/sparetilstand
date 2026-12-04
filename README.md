@@ -524,6 +524,17 @@ følere er over grænsen – med 100 ppm/5 % luft og 10 minutters ventetid, så 
 mens anlæggets egen boost/køl kører. Den slukker aldrig.
 
 ## Besparelse – sådan regnes den (fra 0.1.0b3)
+- **Fra udgivelse 0.1.0b26 – kun det, der reelt spares ved at slukke:**
+  - Watt, kroner, kWh og listen pr. del regnes af **samme liste af rækker** (alle dele i indstillingerne + alt, der
+    stadig har noget talt i dag). `sparet_effekt` er nu summen pr. række af "plejer nu − målt nu" (sidste time af den
+    samme optælling som kronerne) og har rækkerne i attributten `raekker`.
+  - En del, der **var slukket i forvejen** (fx en varmepumpe på "off"), tæller kun sit standby-forbrug.
+  - **Maskiner, der bare venter** (opvask, vask, tørretumbler) bruges ikke i de dyre timer alligevel: deres standby i de
+    timer tæller som sparet. Prisforskellen hører til "Start når billigst".
+  - Ting, der kører af sig selv (køleskab, ventilation), bruger gennemsnittet af timen (midterværdien er næsten 0).
+  - En ny måler bruger den historik, den har (én dag er nok). En egen del uden måler kan få et **watt-tal**; ellers står
+    den som **"Mangler måler"**.
+  - En del, der fjernes, mens den sparer, får sin besparelse talt med én gang og tælles ikke igen næste dag.
 For hver del findes en måler på enheden (energi i kWh først, ellers effekt i W; kan vælges under Konfigurer →
 Besparelse og målere → Målere pr. del). Ud fra HA's timestatistik regnes, hvad delen **plejer** at bruge i de samme timer – midterværdien
 af de sidste 14 dage, så en enkelt skæv dag ikke tæller, og uden de timer hvor Sparetilstand selv havde slukket.

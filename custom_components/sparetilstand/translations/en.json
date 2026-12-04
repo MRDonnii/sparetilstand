@@ -470,7 +470,8 @@
           "restore_tol": "Take an earlier hour if at most this much dearer",
           "only_if_unchanged": "Only put back if nobody changed it meanwhile",
           "auto_all": "In 'Automatic by price': on every level",
-          "no_power": "Uses no power itself"
+          "no_power": "Uses no power itself",
+          "watt": "Watt while on (without a meter)"
         },
         "data_description": {
           "pct": "Only for 'dim' or 'run at'.",
@@ -484,7 +485,8 @@
           "restore_tol": "In the price unit, e.g. 0.10 kr. An earlier hour is better for food and comfort.",
           "only_if_unchanged": "E.g. a compressor: if someone switches it on again while saving, it is left alone afterwards.",
           "auto_all": "E.g. Adaptive Lighting switches: the lights stay the same when the price moves the automatic level. Chosen levels still apply when you pick a level yourself.",
-          "no_power": "E.g. a helper or an Adaptive Lighting switch. It needs no meter and is not counted as 'without meter'."
+          "no_power": "E.g. a helper or an Adaptive Lighting switch. It needs no meter and is not counted as 'without meter'.",
+          "watt": "Only for a part without its own meter, e.g. a compressor: about how many watt it uses when it is on. Sparetilstand then counts that as saved while it is off. Leave empty if it has a meter."
         }
       },
       "preview": {
