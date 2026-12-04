@@ -884,11 +884,11 @@ class ExtrasMixin:
             # 0.1.0b27: "plejer" is the usual use this hour by the rules now (standby when it was already off or only
             # waits), the same number the next minute is counted against – not an average of the session so far.
             base = self.count_base(row, src, now, tz)
-            aw = None
-            if dt >= 300:
+            # 0.1.0b28: measured = the power sensor now (an energy total may only move every few minutes), else the
+            # last hour of the counting, else the session so far.
+            aw = self._power_now(src)
+            if aw is None and dt >= 300:
                 aw = sum(x[3] for x in win) / dt * E.HOUR * 1000.0
-            if aw is None:
-                aw = self._power_now(src)
             if aw is None:
                 sdt = float(sess.get("ts", 0)) - float(sess.get("start", sess.get("ts", 0)))
                 aw = float(sess.get("a", 0)) / sdt * E.HOUR * 1000.0 if sdt > 0 else 0.0
