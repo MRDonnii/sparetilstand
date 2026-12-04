@@ -81,7 +81,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 # 0.1.0b29: the version of the counting rules; data counted with older rules is worked out again once at start.
-COUNT_RULES = 29
+COUNT_RULES = 30
 # Heat pump modes that mean "running" (same as parts.RUNNING_HVAC).
 RUNNING_MODES = ("heat", "heat_cool", "cool", "dry", "fan_only", "auto")
 FADE_PLATFORMS = ("hue",)  # 0.1.0b24: bulbs that fade up cleanly from off (others get no fade by default)
@@ -509,7 +509,10 @@ class ExtrasMixin:
         out = []
         for row, src in self.row_sources().items():
             acc = est["acc"].get(row)
-            if not acc or not src.get("ids") or acc.get("p") or (acc.get("last_post") or {}).get("day") == day:
+            lp = (acc.get("last_post") or {}) if acc else {}
+            # 0.1.0b30: a finished window of a moved machine (udskudt, from the old rules) does not stop it; only an
+            # open window or a fridge's catch-up today does.
+            if not acc or not src.get("ids") or acc.get("p") or (lp.get("day") == day and lp.get("k") == E.KIND_REBOUND):
                 continue
             if (est.get("bf") or {}).get(row, {}).get("day") == day:
                 continue
@@ -562,8 +565,8 @@ class ExtrasMixin:
                 p = P.price_at(self.slots, t)
                 return E.effective_price(p if p is not None else self.price_now(), self.heat_replaced(src), cop, dh)
 
-            closed = [(max(float(a), midnight), min(float(b), now)) for a, b in est["hist"].get(row, [])
-                      if float(b) > midnight]
+            # Sessions that started today (one from yesterday was counted yesterday; a window is not a session).
+            closed = [(float(a), min(float(b), now)) for a, b in est["hist"].get(row, []) if float(a) >= midnight]
             sess = acc.get("s")
             old = E.today(acc, day)
             new_k = new_kr = 0.0
