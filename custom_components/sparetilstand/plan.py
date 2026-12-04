@@ -13,6 +13,8 @@ The rule is the same as the YAML version (custom_templates/sparetilstand.jinja):
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
@@ -82,7 +84,26 @@ def parse_price_list(items: Any) -> list[Slot]:
             nxt = raw[i + 1][0] if i + 1 < len(raw) else None
             e = nxt if nxt is not None and nxt - s <= step else s + step
         out.append(Slot(s, e, p))
-    return out
+    return clean_slots(out)
+
+
+def clean_slots(slots: list[Slot]) -> list[Slot]:
+    """0.1.0b29: one checked list of price intervals for the plan, the savings and the charts: sorted, a start time
+    only once (the first wins), no price that is not a number, an end never past the next start (no overlap), no
+    empty interval. Times are UTC timestamps, so a DST change is just a longer or shorter local day."""
+    out: list[Slot] = []
+    seen: set[float] = set()
+    for x in sorted(slots, key=lambda x: x.s):
+        if x.s in seen or not math.isfinite(x.p) or not math.isfinite(x.s) or not math.isfinite(x.e):
+            continue
+        seen.add(x.s)
+        out.append(x)
+    res: list[Slot] = []
+    for i, x in enumerate(out):
+        e = min(x.e, out[i + 1].s) if i + 1 < len(out) else x.e
+        if e > x.s:
+            res.append(Slot(x.s, e, x.p) if e != x.e else x)
+    return res
 
 
 def merge_slots(*lists: list[Slot]) -> list[Slot]:
@@ -95,25 +116,26 @@ def merge_slots(*lists: list[Slot]) -> list[Slot]:
                 continue
             seen.add(x.s)
             out.append(x)
-    return sorted(out, key=lambda x: x.s)
+    return clean_slots(out)
 
 
 def to_hours(slots: list[Slot]) -> list[Slot]:
-    """Average quarter prices per clock hour (UTC hour boundary, same as the YAML: s - s % 3600)."""
+    """Average quarter prices per clock hour (UTC hour boundary, same as the YAML: s - s % 3600).
+    0.1.0b29: weighted by how long each price lasts inside the hour (a missing quarter does not count)."""
     out: list[Slot] = []
-    key: float | None = None
-    total = 0.0
-    n = 0
+    acc: dict[float, list[float]] = {}
     for x in slots:
-        k = x.s - (x.s % 3600)
-        if key is not None and k != key:
-            out.append(Slot(key, key + 3600, total / n))
-            total, n = 0.0, 0
-        key = k
-        total += x.p
-        n += 1
-    if n and key is not None:
-        out.append(Slot(key, key + 3600, total / n))
+        t = x.s
+        while t < x.e:
+            k = t - (t % 3600)
+            b = min(x.e, k + 3600)
+            w = acc.setdefault(k, [0.0, 0.0])
+            w[0] += x.p * (b - t)
+            w[1] += b - t
+            t = b
+    for k in sorted(acc):
+        if acc[k][1] > 0:
+            out.append(Slot(k, k + 3600, acc[k][0] / acc[k][1]))
     return out
 
 

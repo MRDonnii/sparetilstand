@@ -129,9 +129,9 @@ from .const import (
     PRINTER_LOW_S,
     PRINTER_UNSURE,
 )
-from .extras import ExtrasMixin, default_est, is_self_use
+from .extras import COUNT_RULES, ExtrasMixin, default_est, is_self_use
 from .prepare import PrepareMixin
-from .parts import PART_CLASSES, CustomPart, Part, custom_value_text, orig_sweep
+from .parts import PART_CLASSES, STAGGER_S, CustomPart, Part, custom_value_text, orig_sweep
 from .lightguard import LightGuard
 from .machines import MachinesMixin
 from .health import Health
@@ -347,6 +347,11 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             self._started = True
             await self.async_run(reason="start", periodic=True)
             await self.async_refresh_baselines(force=True)
+            if not self._stopping and int(self.data.get("count_rules") or 0) < COUNT_RULES:
+                try:  # 0.1.0b29: today was counted with older rules – work it out again once
+                    await self.recalc_today()
+                except Exception:  # noqa: BLE001 - the counting goes on as it is
+                    _LOGGER.exception("Sparetilstand: working today's saving out again failed")
             if self._stopping:
                 return  # 0.1.0b24: unloaded meanwhile – register nothing new (it would never be cancelled)
             await self.async_refresh_machines()
@@ -1290,9 +1295,14 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         # 4. Apply / keep / restore. Going down a level only restores the parts that level leaves out.
         self._move_changed_custom()
         ctx = self._ctx(periodic)
+        put_back = 0
         for key in self.part_order():
             part = self.part(key)
             saved = d["saved"].get(key)
+            if part is not None and saved is not None and not (wanted.get(key, False) and part.configured()):
+                if put_back and ctx.get("periodic") and not ctx.get("haste") and not saved.get("_restoring"):
+                    await self.sleep(STAGGER_S)  # 0.1.0b29: at the end of a period, parts put back a few seconds apart
+                put_back += 1
             if part is None:
                 if saved is not None:
                     _LOGGER.warning("Sparetilstand: cannot put back %s (unknown part)", key)
@@ -1452,6 +1462,15 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             self._force.add(cp.entity)
 
         return on, level, wanted
+
+    async def flush(self) -> None:
+        """0.1.0b29: write the data to disk now (before something is changed), not one second later."""
+        if self._stopping or self.simulating:
+            return
+        try:
+            await self.store.async_save(self.data)
+        except Exception:  # noqa: BLE001 - a full disk must not stop the run; the delayed save tries again
+            _LOGGER.warning("Sparetilstand: could not save now", exc_info=True)
 
     async def pre_save(self, key: str, saved: dict[str, Any]) -> None:
         """0.1.0b18: write what must be put back to disk BEFORE a part switches anything, so a crash or power cut in

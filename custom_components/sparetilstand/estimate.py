@@ -392,6 +392,49 @@ def _close(acc: dict[str, Any], now: float | None = None, reading: float | None 
     return sess
 
 
+def five_minute_kwh(stats: dict[str, list[dict[str, Any]]], kind: str) -> dict[float, float]:
+    """0.1.0b29: {start ts: kWh} per 5 minutes from the recorder's short-term statistics, summed over the meters.
+    A 5 minutes is kept only when every meter has a value for it."""
+    per: dict[float, list[float]] = {}
+    for rows in stats.values():
+        for r in rows or []:
+            st = r.get("start")
+            if isinstance(st, datetime):
+                st = st.timestamp()
+            try:
+                st = float(st)
+                v = float(r.get("change") if kind == "energy" else r.get("mean"))
+            except (TypeError, ValueError):
+                continue
+            per.setdefault(st, []).append(max(v, 0.0) if kind == "energy" else max(v, 0.0) / 1000.0 / 12.0)
+    need = len([s for s in stats.values() if s])
+    return {t: sum(v) for t, v in per.items() if len(v) >= need and need}
+
+
+def worked_out(start: float, end: float, base_at: Callable[[float], float | None], measured: dict[float, float],
+               price_at: Callable[[float], float], step: float = 300.0) -> dict[str, float]:
+    """0.1.0b29: baseline/measured kWh and kr for [start, end) in 5-minute steps (each step weighted by the part of
+    it inside the span). A step without a baseline or without a measurement saves nothing (measured = baseline)."""
+    out = {"b": 0.0, "a": 0.0, "bk": 0.0, "ak": 0.0}
+    t = start - (start % step)
+    while t < end:
+        a, b = max(t, start), min(t + step, end)
+        if b > a:
+            mid = (a + b) / 2
+            base = base_at(mid)
+            share = (b - a) / step
+            if base is not None:
+                bk = base * (b - a) / HOUR
+                ak = measured[t] * share if t in measured else bk
+                price = price_at(mid)
+                out["b"] += bk
+                out["a"] += ak
+                out["bk"] += bk * price
+                out["ak"] += ak * price
+        t += step
+    return {k: round(v, 6) for k, v in out.items()}
+
+
 def close_all(acc: dict[str, Any], now: float) -> bool:
     """0.1.0b26: the part is gone (removed from the settings): count what its open session saved and end its window.
     A moved machine's open session saved nothing. Returns True when something was closed."""

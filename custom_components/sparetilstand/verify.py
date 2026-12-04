@@ -219,7 +219,8 @@ def _ids(data: dict[str, Any]) -> list[str]:
 
 def expectation(domain: str, service: str, data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """What each entity of a call should show afterwards: {entity: {"s": state} | {"a": attr, "v": value, "tol": x}}.
-    "off" marks an effect where an unavailable device counts as done (e.g. a heat pump whose supply is cut next).
+    "off" marks an effect where an unavailable device counts as done: only a heat pump set to off (its supply is cut
+    next). 0.1.0b29: a switch or light that does not answer is never counted as switched off.
     Calls that are not a plain switch/set (notifications, scenes, dimming with transitions) give {}."""
     out: dict[str, dict[str, Any]] = {}
     for e in _ids(data):
@@ -227,7 +228,9 @@ def expectation(domain: str, service: str, data: dict[str, Any]) -> dict[str, di
         want: dict[str, Any] | None = None
         if service in ("turn_on", "turn_off") and domain in ("homeassistant", *ON_OFF_DOMAINS) and ed in ON_OFF_DOMAINS:
             on = service == "turn_on"
-            want = {"s": "on" if on else "off", "off": not on}
+            # 0.1.0b29: a switch/light that does not answer is never taken as switched off (only a heat pump
+            # whose supply is cut right after may be unavailable on purpose, see set_hvac_mode below).
+            want = {"s": "on" if on else "off"}
             if on and ed == "light":
                 if isinstance(data.get("brightness"), (int, float)):
                     want.update(a="brightness", v=float(data["brightness"]), tol=3.0)

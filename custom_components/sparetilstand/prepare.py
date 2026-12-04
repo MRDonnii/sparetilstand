@@ -327,7 +327,7 @@ class PrepareMixin:
             done[row] = start
             for i, (ent, field, before, ours) in enumerate(targets):
                 run[ent] = {"row": row, "start": start, "t": now, "f": {field: before}, "set": {field: ours}, "n": i}
-                self.save()  # on disk before it is changed (a restart in between still puts it back)
+                await self.flush()  # 0.1.0b29: on disk now, before it is changed (a restart in between puts it back)
                 if not await self._prep_set(ent, field, ours):
                     run.pop(ent, None)
                     self.log(f"Forbered: {name} svarede ikke – springes over")
