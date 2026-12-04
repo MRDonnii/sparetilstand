@@ -168,9 +168,9 @@ async def test_engine_kinds_not_measured_and_house_line(hass, calls, monkeypatch
     assert "Kompressor" in s["ikke_maalt"] and "Køleskab" in s["ikke_maalt"]
     assert "Opvaskemaskine" not in s["ikke_maalt"]
     assert s["hovedmaaler"] == {"plejer_kwh": 0.8, "brugte_kwh": 0.5, "forskel_kwh": 0.3}
-    assert any(x.startswith("Ikke talt med (ingen måler)") for x in s["linjer"])
+    assert any(x.startswith("Mangler måler, tælles ikke med") for x in s["linjer"])  # 0.1.0b26 wording
     assert any("hovedmåleren" in x and "0,30 kWh mindre" in x for x in s["linjer"])
-    assert "gættet" in s["forklaring"] and "fjernvarme" not in s["forklaring"]
+    assert "mangler måler" in s["forklaring"] and "fjernvarme" not in s["forklaring"]
     # A moved machine gets no forecast.
     eng.compute_forecast()
     assert (eng.forecast.get("rows") or {}).get("custom_dw") is None

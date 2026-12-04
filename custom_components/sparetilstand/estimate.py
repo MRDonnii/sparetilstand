@@ -17,6 +17,14 @@ not shrink once the mode has been used.
   udskudt  a machine that is only moved (dishwasher, washer, dryer). The kWh are not saved, only the price
            difference: the kWh it caught up later (measured above its baseline) x (price in the period - price when
            it ran). Nothing is counted before it has really run, and nothing when it did not run within the window.
+
+0.1.0b26 – only what is really saved by switching off:
+  A machine that is only moved (udskudt) is switched off in dear hours because it is not used then anyway: what it
+  saves is its standby in those hours (counted like "spar" by the caller, with the standby as its baseline). The price
+  difference of "Start når billigst" is a matter of its own.
+  A part that was already off before Sparetilstand took it only saves its standby too (the caller caps the baseline).
+  Parts that run by themselves (fridge, ventilation) use the plain mean of the hour, not the median (a fridge's median
+  hour is almost 0). A meter with a short history uses what it has (one day is enough).
 """
 
 from __future__ import annotations
@@ -139,8 +147,9 @@ def profile(rows: dict[float, float], tz: tzinfo, same_weekday: bool = False, mi
 
     method "trim" uses the trimmed mean instead (0.1.0b18, for machines that run on some days only: their median
     hour is 0). Keys are strings so the result can be stored as JSON.
+    0.1.0b26: method "mean" is the plain mean (parts that run by themselves, such as a fridge).
     """
-    avg = trimmed_mean if method == "trim" else median
+    avg = trimmed_mean if method == "trim" else (mean if method == "mean" else median)
     by_hour: dict[int, list[float]] = {}
     by_day: dict[tuple[int, int], list[float]] = {}
     for ts, kwh in rows.items():
@@ -167,6 +176,20 @@ def kwh_per_hour(prof: dict[str, float] | None, ts: float, tz: tzinfo) -> float 
     if v is None:
         v = prof.get(f"h{t.hour}")
     return v
+
+
+def standby_w(rows: dict[float, float] | Iterable[float], share: float = 0.2) -> float | None:
+    """0.1.0b26: the part's rest use in W: the 20 % lowest hour of the history (a machine that is not running a
+    programme, a heat pump that is off). None without history."""
+    vals = sorted(float(v) for v in (rows.values() if isinstance(rows, dict) else rows) if v is not None and v >= 0)
+    if not vals:
+        return None
+    return round(vals[min(int(len(vals) * share), len(vals) - 1)] * 1000.0, 2)
+
+
+def flat_profile(w: float) -> dict[str, float]:
+    """A baseline with the same W in every hour (standby, a fixed watt)."""
+    return {f"h{h}": round(max(w, 0.0) / 1000.0, 6) for h in range(24)}
 
 
 def effective_price(price: float, heat: bool, cop: float, dh_price: float) -> float:
@@ -333,6 +356,8 @@ def tick(
     if not sess:
         acc["s"] = _new_session(reading, now)
         return closed
+    t_prev = float(sess["ts"])
+    sess.pop("st", None)
     step = _measure(sess, now, base_kwh_h, reading, is_energy, max_gap)
     if step:
         base, act = step
@@ -340,6 +365,8 @@ def tick(
         sess["a"] += act
         sess["bk"] += base * price
         sess["ak"] += act * price
+        # 0.1.0b26: the last step (s, baseline kWh, measured kWh) – the W saved now is worked out from these.
+        sess["st"] = [round(now - t_prev, 1), round(base, 7), round(act, 7)]
     return closed
 
 
@@ -363,6 +390,23 @@ def _close(acc: dict[str, Any], now: float | None = None, reading: float | None 
     kwh, kr = session_value(sess, kind)
     _add(acc, kwh, kr, True)
     return sess
+
+
+def close_all(acc: dict[str, Any], now: float) -> bool:
+    """0.1.0b26: the part is gone (removed from the settings): count what its open session saved and end its window.
+    A moved machine's open session saved nothing. Returns True when something was closed."""
+    done = False
+    if acc.get("s"):
+        if acc.get("k") == KIND_SHIFTED:
+            acc.pop("s")
+        else:
+            acc["k"] = KIND_PLAIN  # no window after it: nothing measures it any more
+            _close(acc, now)
+        done = True
+    if acc.get("p"):
+        _end_post(acc, now)
+        done = True
+    return done
 
 
 def _add(acc: dict[str, Any], kwh: float, kr: float, same_day: bool) -> None:
@@ -434,8 +478,10 @@ def undo_backfill(sess: dict[str, Any]) -> None:
 def today(acc: dict[str, Any] | None, day: str) -> tuple[float, float]:
     if not acc:
         return 0.0, 0.0
-    kwh, kr = session_value(acc.get("s"), acc.get("k", KIND_PLAIN))
+    kwh = kr = 0.0
     if acc.get("day") == day:
+        # 0.1.0b26: an open session only counts on its own day (one left open by a removed part stays in its day).
+        kwh, kr = session_value(acc.get("s"), acc.get("k", KIND_PLAIN))
         kwh += acc.get("d_kwh", 0.0)
         kr += acc.get("d_kr", 0.0)
     p = acc.get("p")

@@ -27,6 +27,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import estimate as E
 from . import plan as P
 from .away import AwayMixin
 from .control import ControlMixin
@@ -43,11 +44,7 @@ from .const import (
     ACT_OFF,
     ACT_ON,
     ACTION_PREFIX,
-    CONF_COP,
-    CONF_COP_VALUE,
     CONF_CUSTOM_PARTS,
-    CONF_DH_PRICE,
-    CONF_DH_PRICE_VALUE,
     CONF_DIM_AREAS,
     CONF_LIGHT_AMBIENT_ROOMS,
     CONF_DIM_EXCLUDE,
@@ -1864,23 +1861,21 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
 
     # ------------------------------------------------------------------ savings
     def saved_watts(self) -> tuple[float, float]:
+        """0.1.0b26: W saved now = per row that saves, its usual use minus what its meter shows (the same counting
+        that gives the kr). Second value: the part of it from heat pumps whose heat is replaced by the other source."""
         w = wd = 0.0
-        for key, saved in self.data["saved"].items():
-            part = self.part(key)
-            if saved.get("_dry") or saved.get("_restoring") or part is None:
-                continue
-            a, b = part.watts(saved)
-            w += a
-            wd += b
+        for v in self.row_watts().values():
+            w += v["sparet_w"]
+            if v.get("heat"):
+                wd += v["sparet_w"]
         return round(w, 1), round(wd, 1)
 
     def kr_per_hour(self) -> float:
         w, wd = self.saved_watts()
         price = self.price_now()
-        dh = self._value(CONF_DH_PRICE, CONF_DH_PRICE_VALUE, 0.6)
-        cop = self._value(CONF_COP, CONF_COP_VALUE, 3.0)
-        # Heat pumps that were heating: that heat now comes from the other source, so its cost is subtracted.
-        return round(((w - wd) * price + wd * max(price - cop * dh, 0.0)) / 1000, 3)
+        cop, dh = self.heat_costs()
+        # Heat pumps count in full unless "the heat is replaced" is chosen (then that heat's cost is subtracted).
+        return round(((w - wd) * E.effective_price(price, False, cop, dh) + wd * E.effective_price(price, True, cop, dh)) / 1000, 3)
 
     # ------------------------------------------------------------------ notification the day before
     def tomorrow_has_prices(self) -> bool:

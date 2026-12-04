@@ -843,6 +843,8 @@ class SparetilstandOptionsFlow(OptionsFlow):
         # 0.1.0b9: on every auto level in "Automatisk efter pris"; uses no power itself (needs no meter).
         fields[vol.Optional("auto_all", default=bool(cfg.get("auto_all")))] = sel.BooleanSelector()
         fields[vol.Optional("no_power", default=bool(cfg.get("no_power")))] = sel.BooleanSelector()
+        # 0.1.0b26: watt while it is on, for a part without its own meter (counted as saved while it is off).
+        fields[_opt("watt", cfg)] = _num(0, 10000, 1, "W")
         return vol.Schema(fields)
 
     async def async_step_custom_value(self, user_input=None) -> ConfigFlowResult:
@@ -872,8 +874,10 @@ class SparetilstandOptionsFlow(OptionsFlow):
                     schema, user_input), errors=errors, description_placeholders=self._custom_ph(cfg))
             cfg["value"] = value
             for k in ("busy_entity", "busy_states", "busy_above", "restore_cheap", "restore_max_h", "restore_by",
-                      "restore_tol", "only_if_unchanged", "auto_all", "no_power"):
+                      "restore_tol", "only_if_unchanged", "auto_all", "no_power", "watt"):
                 cfg.pop(k, None)
+            if ui.get("watt") not in (None, "") and float(ui["watt"]) > 0:
+                cfg["watt"] = float(ui["watt"])
             for k in ("auto_all", "no_power"):
                 if ui.get(k):
                     cfg[k] = True

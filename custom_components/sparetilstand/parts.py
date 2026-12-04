@@ -742,6 +742,8 @@ class HeatPart(Part):
                     "a": {k: v for k, v in fc.items() if k not in ("s", "temperature")},
                     "q": q,
                     "fl": {f: self.was(f) for f in u.get(HP_FLAGS, [])},
+                    # 0.1.0b26: what the unit drew when it was taken (its standby when it was already off)
+                    "pw": round(float(power or 0.0), 1) if u.get(HP_POWER) else None,
                 }
             )
         return units, w, wd
