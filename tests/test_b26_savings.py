@@ -162,6 +162,9 @@ async def test_watt_given_and_missing_meter(hass, calls, monkeypatch):  # noqa: 
 async def test_watts_now_follow_the_counting_and_heat_option(hass, calls, monkeypatch):  # noqa: F811
     set_world(hass)
     _, eng = await setup(hass, monkeypatch, calls=calls)
+    hass.states.async_set("sensor.heat_pump_living_power", "100", {"unit_of_measurement": "W", "device_class": "power"})
+    eng.row_sources(fresh=True)
+    eng.baselines["varme0"] = E.flat_profile(500)
     acc = eng.est()["acc"].setdefault("varme0", E.new_acc())
     day = _today()
     t = dt_util.utcnow().timestamp() - 1200
@@ -178,3 +181,61 @@ async def test_watts_now_follow_the_counting_and_heat_option(hass, calls, monkey
     cop, dh = eng.heat_costs()
     assert eng.saved_watts()[1] == 400.0
     assert abs(eng.kr_per_hour() - 0.4 * max(price - cop * dh, 0)) < 0.01
+
+
+# ---------------------------------------------------------------------------------------------- 0.1.0b27
+async def test_usual_watts_follow_the_rules_at_once(hass, calls, monkeypatch):  # noqa: F811
+    """Right after a restart the W shown are the rules' usual use now, not an average of the session so far."""
+    set_world(hass)
+    hass.states.async_set("sensor.washer_energy", "10", {"unit_of_measurement": "kWh", "device_class": "energy",
+                                                         "state_class": "total_increasing"})
+    hass.states.async_set("sensor.washer_power", "0", {"unit_of_measurement": "W", "device_class": "power"})
+    hass.states.async_set("switch.washer", "off")
+    hass.states.async_set("sensor.heat_pump_living_power", "0", {"unit_of_measurement": "W", "device_class": "power"})
+    opts = {**OPTIONS, "energy_sources": {"custom_ws": "sensor.washer_energy"},
+            "custom_parts": [{"id": "ws", "entity": "switch.washer", "name": "Vaskemaskine", "value": "off"}]}
+    _, eng = await setup(hass, monkeypatch, options=opts, calls=calls)
+    eng.row_sources(fresh=True)
+    eng.baselines["custom_ws"] = E.flat_profile(48)  # trimmed mean with the programmes
+    eng.standby["custom_ws"] = 0.3
+    eng.baselines["varme0"] = E.flat_profile(45)
+    eng.standby["varme0"] = 1.8
+    eng.data["saved"]["varme"] = {"u": [{"id": "climate.heat_pump_living", "c": "off", "q": "on"}], "w": 0, "wd": 0}
+    now = dt_util.utcnow().timestamp()
+    day = _today()
+    acc = eng.est()["acc"]
+    # Sessions from before the update, counted against the old (too high) usual use.
+    for row in ("custom_ws", "varme0"):
+        acc[row] = {**E.new_acc(), "day": day, "k": "udskudt" if row == "custom_ws" else "spar",
+                    "s": {"b": 0.07, "a": 0.0, "bk": 0.4, "ak": 0.0, "r": 10.0, "ts": now - 30, "start": now - 5000}}
+    w = eng.row_watts()
+    assert w["custom_ws"]["plejer_w"] == 0.3 and w["custom_ws"]["nu_w"] == 0.0
+    assert w["varme0"]["plejer_w"] == 1.8 and w["varme0"]["sparet_w"] == 1.8
+
+
+async def test_new_meter_without_history_uses_what_it_drew(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass)
+    hass.states.async_set("sensor.coffee_energy", "35", {"unit_of_measurement": "kWh", "device_class": "energy",
+                                                         "state_class": "total_increasing"})
+    hass.states.async_set("switch.coffee", "on")
+    opts = {**OPTIONS, "energy_sources": {"custom_cf": "sensor.coffee_energy"},
+            "custom_parts": [{"id": "cf", "entity": "switch.coffee", "name": "Kaffemaskine", "value": "off"}]}
+    _, eng = await setup(hass, monkeypatch, options=opts, calls=calls)
+    tz = dt_util.get_default_time_zone()
+    now = dt_util.utcnow().timestamp()
+    srcs = eng.row_sources(fresh=True)
+    assert eng.count_base("custom_cf", srcs["custom_cf"], now, tz) == 0.0  # listed and counted, never left out
+    eng.data["saved"]["custom_cf"] = {"cfg": {}, "prev": {"s": "on"}, "pw": 2.5}
+    assert abs(eng.count_base("custom_cf", srcs["custom_cf"], now, tz) - 0.0025) < 1e-9
+
+
+async def test_meters_missing_while_starting_are_looked_up_again_soon(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass)
+    opts = {**OPTIONS, "energy_sources": {"custom_cf": "sensor.coffee_energy"},
+            "custom_parts": [{"id": "cf", "entity": "switch.coffee", "name": "Kaffemaskine", "value": "off"}]}
+    _, eng = await setup(hass, monkeypatch, options=opts, calls=calls)
+    eng.row_sources(fresh=True)  # switch.coffee does not exist yet
+    assert eng._sources_t < __import__("time").time() - 200  # noqa: SLF001 - looked up again within 30 s
+    hass.states.async_set("switch.coffee", "on")
+    eng.row_sources(fresh=True)
+    assert eng._sources_t > __import__("time").time() - 5  # noqa: SLF001

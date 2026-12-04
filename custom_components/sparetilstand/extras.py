@@ -437,7 +437,11 @@ class ExtrasMixin:
             if not meters and fixed is not None:
                 out[row].update(kind="power", how="watt", fixed_w=fixed)  # 0.1.0b26: no meter, the watt given
         self._sources = out
-        self._sources_t = time.time()
+        # 0.1.0b27: while Home Assistant is starting (or a device is not loaded yet) the meters may be missing:
+        # look again in 30 s instead of keeping "no meter" for 5 minutes.
+        unsure = not self.hass.is_running or any(
+            self.hass.states.get(e) is None for _r, _p, ents, _h in self._row_targets() for e in ents)
+        self._sources_t = time.time() - (270 if unsure else 0)
         return out
 
     def meter_reading(self, src: dict[str, Any]) -> float | None:
@@ -818,8 +822,14 @@ class ExtrasMixin:
         """Baseline kWh for this hour: the usual use (or the watt given), a short history's rest use when the hour
         is still missing, capped at the standby when the part was already off. None: nothing to count against."""
         base = E.kwh_per_hour(self.count_profile(row, src), now, tz)
-        if base is None and src.get("ids") and self.standby.get(row) is not None:
-            base = self.standby[row] / 1000.0  # 0.1.0b26: a new meter without this hour yet: its rest use
+        if base is None and src.get("ids"):
+            # 0.1.0b26/27: a new meter without this hour yet: its rest use, else what it drew when it was switched
+            # off, else 0 (it is still listed and counted from when it has history).
+            if self.standby.get(row) is not None:
+                base = self.standby[row] / 1000.0
+            else:
+                pw = ((self.data.get("saved") or {}).get(row) or {}).get("pw")
+                base = float(pw) / 1000.0 if isinstance(pw, (int, float)) else 0.0
         if base is not None and self.was_off(row, src):
             sb = self.row_standby(row, src)
             base = min(base, (sb or 0.0) / 1000.0)
@@ -838,27 +848,53 @@ class ExtrasMixin:
         while win and win[0][0] < now - 3600:
             win.pop(0)
 
+    def _power_now(self, src: dict[str, Any]) -> float | None:
+        """W now from the row's meters (power meters directly, energy meters through their power sensor)."""
+        if src.get("fixed_w") is not None and not src.get("ids"):
+            return 0.0
+        if not src.get("ids"):
+            return None
+        if src.get("kind") == "power":
+            return self.meter_reading(src)
+        tot = 0.0
+        for m in src["ids"]:
+            p = self.power_entity(m)
+            st = self.hass.states.get(p) if p else None
+            try:
+                v = float(st.state) * POWER_UNITS.get(st.attributes.get("unit_of_measurement"), 1.0)
+            except (TypeError, ValueError, AttributeError):
+                return None
+            tot += max(v, 0.0)
+        return tot
+
     def row_watts(self) -> dict[str, dict[str, float]]:
-        """0.1.0b26: per row that saves now: usual W, measured W and W saved (the last hour of the same counting that
-        gives the kr, else the session so far)."""
+        """0.1.0b26: per row that saves now: usual W (by the rules now), measured W (the last hour of the counting,
+        else the power sensor now) and W saved."""
         out: dict[str, dict[str, float]] = {}
         srcs = self.row_sources()
+        now = time.time()
+        tz = dt_util.get_default_time_zone()
         for row, acc in self.est()["acc"].items():
             sess = acc.get("s") if isinstance(acc, dict) else None
             if not sess or row not in srcs:
                 continue
+            src = srcs[row]
             win = self._wwin.get(row) or []
             dt = sum(x[1] for x in win)
+            # 0.1.0b27: "plejer" is the usual use this hour by the rules now (standby when it was already off or only
+            # waits), the same number the next minute is counted against – not an average of the session so far.
+            base = self.count_base(row, src, now, tz)
+            aw = None
             if dt >= 300:
-                b, a = sum(x[2] for x in win), sum(x[3] for x in win)
-            else:
-                dt = float(sess.get("ts", 0)) - float(sess.get("start", sess.get("ts", 0)))
-                b, a = float(sess.get("b", 0)), float(sess.get("a", 0))
-                if dt <= 0 and sess.get("st"):
-                    dt, b, a = (float(x) for x in sess["st"])
-            if dt <= 0:
+                aw = sum(x[3] for x in win) / dt * E.HOUR * 1000.0
+            if aw is None:
+                aw = self._power_now(src)
+            if aw is None:
+                sdt = float(sess.get("ts", 0)) - float(sess.get("start", sess.get("ts", 0)))
+                aw = float(sess.get("a", 0)) / sdt * E.HOUR * 1000.0 if sdt > 0 else 0.0
+            if base is None:
                 continue
-            bw, aw = b / dt * E.HOUR * 1000.0, a / dt * E.HOUR * 1000.0
+            bw = base * 1000.0
             out[row] = {"plejer_w": round(bw, 1), "nu_w": round(aw, 1), "sparet_w": round(max(bw - aw, 0.0), 1),
                         "heat": bool(self.heat_replaced(srcs[row]))}
         return out
@@ -1060,8 +1096,10 @@ class ExtrasMixin:
         for row in self.counted_rows():
             src = srcs.get(row) or {}
             acc = accs.get(row) or {}
-            if names.get(row) and isinstance(accs.get(row), dict):
+            if names.get(row) and names[row] != row and isinstance(accs.get(row), dict):
                 accs[row]["navn"] = names[row]  # kept, so a removed part still has its name
+            if names.get(row) == row and acc.get("navn"):
+                names[row] = acc["navn"]  # 0.1.0b27: the device is not loaded yet – the name it had
             k, kr = E.today(accs.get(row), day)
             w = watts.get(row) or {}
             off = row in active
