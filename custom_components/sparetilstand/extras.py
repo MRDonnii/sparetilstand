@@ -83,7 +83,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 # 0.1.0b29: the version of the counting rules; data counted with older rules is worked out again once at start.
-COUNT_RULES = 31
+COUNT_RULES = 33
 # Heat pump modes that mean "running" (same as parts.RUNNING_HVAC).
 RUNNING_MODES = ("heat", "heat_cool", "cool", "dry", "fan_only", "auto")
 FADE_PLATFORMS = ("hue",)  # 0.1.0b24: bulbs that fade up cleanly from off (others get no fade by default)
@@ -198,6 +198,7 @@ class ExtrasMixin:
         # 0.1.0b31: an off heat pump's use by outdoor temperature, and the outdoor temperature per hour
         self.off_prof: dict[str, dict[str, Any]] = {}
         self.temp_hours: dict[float, float] = {}
+        self.baselines_ready = False  # 0.1.0b32: until the usual use is read after a start, the W shown is the last one
         self._grid_ids: list[str] = []
         self._away_iv: list[list[float]] = []
         # 0.1.0b21: rows whose meter is calculated (Powercalc) and still has no history are worked out backwards.
@@ -664,6 +665,7 @@ class ExtrasMixin:
         ids = {i for v in srcs.values() for i in v["ids"]}
         self._base_key, self._base_t = key, time.time()
         if not ids or "recorder" not in self.hass.config.components:
+            self.baselines_ready = True  # nothing to read: what is shown is worked out as it is
             return
         self._base_busy = True
         try:
@@ -729,6 +731,7 @@ class ExtrasMixin:
             else:
                 self.house_base = {}
             self.baselines, self.base_info, self.standby = base, info, standby
+            self.baselines_ready = True  # 0.1.0b32
             try:
                 await self._refresh_off_use(srcs, stats, temp_ent, tz)
             except Exception:  # noqa: BLE001 - without it the standby falls back as before
@@ -1070,6 +1073,12 @@ class ExtrasMixin:
         tot = 0.0
         for m in src["ids"]:
             p = self.power_entity(m)
+            if not p or self.hass.states.get(p) is None:
+                # 0.1.0b32: an energy total named …_energy/_energi has its power as …_power/_effekt (Powercalc groups)
+                for a, b in (("_energy", "_power"), ("_energi", "_effekt")):
+                    if m.endswith(a) and self.hass.states.get(m[: -len(a)] + b) is not None:
+                        p = m[: -len(a)] + b
+                        break
             st = self.hass.states.get(p) if p else None
             try:
                 v = float(st.state) * POWER_UNITS.get(st.attributes.get("unit_of_measurement"), 1.0)

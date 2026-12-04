@@ -102,7 +102,12 @@ class SpareSensor(SpareEntity, SensorEntity):
         if k == "aktivt_niveau":
             return d.get("active_level")
         if k == "sparet_effekt":
-            return e.saved_watts()[0]
+            # 0.1.0b32: right after a start (the usual use not read yet) the last value, never a false 0
+            if not e.baselines_ready:
+                return d.get("last_effekt")
+            w = e.saved_watts()[0]
+            d["last_effekt"] = w
+            return w
         if k == "sparet_i_dag":
             return round(float(d.get("saved_today") or 0), 3)
         if k == "sparet_i_alt":
@@ -205,10 +210,14 @@ class SpareSensor(SpareEntity, SensorEntity):
                     "navn": e.level_names().get(d.get("active_level") or "", "")}
         if k == "sparet_effekt":
             # 0.1.0b26: per row, from the same counting as the kr (usual W, measured W, W saved now)
+            if not e.baselines_ready:
+                return {"beregner": True, "kr_pr_time": d.get("last_kr_pr_time"), "raekker": d.get("last_raekker") or [],
+                        "mangler_maaler": []}
             rows = e.savings_rows()
-            return {"kr_pr_time": e.kr_per_hour(),
-                    "raekker": [{x: r[x] for x in ("id", "navn", "plejer_w", "nu_w", "sparet_w", "mangler_maaler")}
-                                for r in rows if r.get("sparet_w") is not None or r.get("mangler_maaler")],
+            d["last_kr_pr_time"] = e.kr_per_hour()
+            d["last_raekker"] = [{x: r[x] for x in ("id", "navn", "plejer_w", "nu_w", "sparet_w", "mangler_maaler")}
+                                 for r in rows if r.get("sparet_w") is not None or r.get("mangler_maaler")]
+            return {"beregner": False, "kr_pr_time": d["last_kr_pr_time"], "raekker": d["last_raekker"],
                     "mangler_maaler": [r["navn"] for r in rows if r.get("mangler_maaler")]}
         if k == "sparet_i_dag":
             g = e.group_totals()
