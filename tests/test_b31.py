@@ -54,3 +54,34 @@ async def test_off_heat_pump_counts_its_cold_standby(hass, calls, monkeypatch): 
     assert abs(eng.count_base("varme0", src, now, tz) - 0.0228) < 1e-9
     eng.options = {**eng.options, "outdoor_temp": "sensor.heat_pump_living_udetemperatur"}
     assert eng.outdoor_entity() == "sensor.heat_pump_living_udetemperatur"
+
+
+def test_off_profile_is_the_mean_of_an_on_and_off_heater():
+    """0.1.0b32: the sump heater runs on and off – the energy (mean) counts, not the median hour."""
+    rows = {T0 + i * 3600: (0.008 if i % 2 else 0.0004) for i in range(40)}
+    temps = dict.fromkeys(rows, 5.0)
+    prof = OU.off_profile(rows, temps, [[T0, T0 + 40 * 3600]], UTC)
+    assert abs(prof["t"]["4"] - 0.0042) < 1e-6
+    assert abs(OU.avg([0.0] * 2 + [1.0] * 36 + [50.0] * 2, 0.05) - 1.0) < 1e-9  # trimmed only when asked
+
+
+async def test_saved_watts_shows_the_last_value_until_the_usual_use_is_read(hass, calls, monkeypatch):  # noqa: F811
+    from custom_components.sparetilstand.sensor import KEYS  # noqa: F401, PLC0415
+
+    set_world(hass)
+    _, eng = await setup(hass, monkeypatch, calls=calls)
+    ent = next(x for x in hass.data["entity_components"]["sensor"].entities if x.entity_id == "sensor.sparetilstand_sparet_effekt")
+    eng.baselines_ready = False
+    eng.data["last_effekt"] = 9.3
+    assert ent.native_value == 9.3 and ent.extra_state_attributes["beregner"] is True
+    eng.baselines_ready = True
+    assert ent.native_value == 0.0 and eng.data["last_effekt"] == 0.0
+
+
+async def test_power_now_of_an_energy_group_by_its_name(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass)
+    hass.states.async_set("sensor.lys_total_energy", "300", {"unit_of_measurement": "kWh", "device_class": "energy",
+                                                             "state_class": "total"})
+    hass.states.async_set("sensor.lys_total_power", "30.2", {"unit_of_measurement": "W", "device_class": "power"})
+    _, eng = await setup(hass, monkeypatch, calls=calls)
+    assert eng._power_now({"ids": ["sensor.lys_total_energy"], "kind": "energy"}) == 30.2  # noqa: SLF001

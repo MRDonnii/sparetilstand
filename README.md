@@ -535,6 +535,9 @@ mens anlæggets egen boost/køl kører. Den slukker aldrig.
   - En ny måler bruger den historik, den har (én dag er nok). En egen del uden måler kan få et **watt-tal**; ellers står
     den som **"Mangler måler"**.
   - En del, der fjernes, mens den sparer, får sin besparelse talt med én gang og tælles ikke igen næste dag.
+- **0.1.0b32:** Varmepumpens forbrug slukket er gennemsnittet (energien) af timer på off med strøm på og under 100 W
+  (timer i drift tæller ikke). Lige efter en genstart viser "sparet nu" den sidste værdi ("beregner"), ikke 0. "Nu" for
+  en samlet energimåler (fx lys i alt) læses fra dens effektmåler.
 - **0.1.0b30–b31:** Genberegningen dækker også maskiner der venter. En varmepumpe, der stod på "off" med strøm på, og som
   Sparetilstand slukker strømmen til, sparer det den selv plejer at bruge slukket ved samme udetemperatur (kompressorens
   oliebundvarmer: ca. 40 W ved frost, få W over 6 °C) – målt i timer, hvor den stod på off. Udetemperaturen kan vælges

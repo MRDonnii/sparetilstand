@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from datetime import datetime, tzinfo
-from statistics import median
+from statistics import mean
 
 HOUR = 3600.0
 BUCKET = 2.0
@@ -28,12 +28,24 @@ def intersect(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:
     return sorted(out)
 
 
+def avg(vals: list[float], share: float = 0.0) -> float:
+    """Mean (the energy counts; hours above 100 W are already left out). `share` trims each end when asked."""
+    v = sorted(vals)
+    k = int(len(v) * share)
+    if k and len(v) - 2 * k > 0:
+        v = v[k:len(v) - k]
+    return mean(v)
+
+
 def bucket(temp: float) -> str:
     return str(int(math.floor(temp / BUCKET) * BUCKET))
 
 
+RUNNING_KWH = 0.1  # 0.1.0b32: an hour above 100 W on average was really running (another remote/controller)
+
+
 def off_profile(rows: dict[float, float], temps: dict[float, float], off: Iterable[Iterable[float]], tz: tzinfo,
-                min_n: int = 2) -> dict[str, dict[str, float] | float | int]:
+                min_n: int = 2, max_kwh: float = RUNNING_KWH) -> dict[str, dict[str, float] | float | int]:
     """rows {hour start: kWh}, temps {hour start: °C mean}, off = spans it stood off with the supply on.
     -> {"t": {bucket: kWh}, "h": {"h<hour>": kWh}, "all": kWh, "n": hours}. Empty dict when no hour qualifies."""
     spans = [tuple(map(float, x)) for x in off]
@@ -41,7 +53,7 @@ def off_profile(rows: dict[float, float], temps: dict[float, float], off: Iterab
     by_h: dict[str, list[float]] = {}
     vals: list[float] = []
     for ts, kwh in rows.items():
-        if kwh is None or kwh < 0 or not any(a <= ts and ts + HOUR <= b for a, b in spans):
+        if kwh is None or kwh < 0 or kwh > max_kwh or not any(a <= ts and ts + HOUR <= b for a, b in spans):
             continue
         vals.append(kwh)
         by_h.setdefault(f"h{datetime.fromtimestamp(ts, tz).hour}", []).append(kwh)
@@ -50,10 +62,12 @@ def off_profile(rows: dict[float, float], temps: dict[float, float], off: Iterab
             by_t.setdefault(bucket(t), []).append(kwh)
     if not vals:
         return {}
+    # 0.1.0b32: the sump heater runs on and off, so it is the energy that counts: the mean of the off hours (the median
+    # of an hour that is sometimes 0 and sometimes 8 W is too low); running hours (> 100 W) are left out above.
     return {
-        "t": {k: round(median(v), 5) for k, v in by_t.items() if len(v) >= min_n},
-        "h": {k: round(median(v), 5) for k, v in by_h.items() if len(v) >= min_n},
-        "all": round(median(vals), 5),
+        "t": {k: round(avg(v), 5) for k, v in by_t.items() if len(v) >= min_n},
+        "h": {k: round(avg(v), 5) for k, v in by_h.items() if len(v) >= min_n},
+        "all": round(avg(vals), 5),
         "n": len(vals),
     }
 
