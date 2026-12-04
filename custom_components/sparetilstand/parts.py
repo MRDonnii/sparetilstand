@@ -81,6 +81,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+OFF_PUBLISH_S = 1.5  # 0.1.0b33: seconds HA gets to show "off" before anything is put back
 STAGGER_S = 3.0  # 0.1.0b29: seconds between loads switched on again after a period
 RUNNING_HVAC = ["heat", "heat_cool", "cool", "dry", "fan_only", "auto"]
 RESTORABLE_HVAC = [*RUNNING_HVAC, "off"]

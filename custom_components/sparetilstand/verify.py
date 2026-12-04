@@ -43,7 +43,8 @@ CHECK_RETRY_S = (10.0, 30.0, 60.0)  # the wait after retry 1, 2 and 3 (longer ea
 FAILED_REST_S = 3600.0  # a device that failed three times is not retried (or messaged again) for an hour
 PUSH_BATCH_S = 60.0  # failures within this time go in one message
 REPORT_MIN_S = 30.0  # the end report waits at least this long after the period ended
-REPORT_MAX_S = 1800.0  # ... and at most this long for parts that are still being put back
+REPORT_MAX_S = 1800.0
+SECOND_TRY_S = 45.0  # 0.1.0b33: an automation changed a put-back device: one more try after this long  # ... and at most this long for parts that are still being put back
 BAD_STATES = ("unavailable", "unknown")
 ACTION_RETRY = "SPARETJEK_IGEN"
 NOTE_ID = "sparetilstand_tjek"
@@ -335,6 +336,9 @@ class Verifier:
         self.rest: dict[str, float] = {}  # entity -> when it failed three times
         self.left: dict[str, float] = {}  # entity -> when a person changed it during a check
         self.ok_at: dict[str, float] = {}  # entity -> when a check last saw it right
+        # 0.1.0b33: put-back devices changed by an automation, or given up by the guard (a warning in the end report)
+        self.warns: dict[str, dict[str, Any]] = {}
+        self.second: dict[str, float] = {}  # entity -> when its one extra try was planned (still running)
         self.wait = asyncio.sleep
         self._push_due: Any = None
         self._push_list: list[str] = []
@@ -486,11 +490,55 @@ class Verifier:
         own = self.engine._own_ctx  # noqa: SLF001
         if ctx.id in own or (ctx.parent_id and ctx.parent_id in own):
             return
-        if ctx.user_id or ctx.parent_id or chk.seen_ok:
-            # A person (or an automation) changed it, or it changed away again after it was right: they win.
+        if ctx.user_id or ((ctx.parent_id or chk.seen_ok) and not chk.back):
+            # A person changed it (or, while switching off, an automation): they win.
             self.checks.pop(e, None)
             self.left[e] = time.time()
             self.engine.log(f"Tjek: {self.name(e)} blev ændret udefra – prøver ikke igen")
+        elif ctx.parent_id or chk.seen_ok:
+            # 0.1.0b33: put back, then changed by an automation (or by itself): one more try a little later, and a
+            # warning in the end report until it is right again.
+            self.checks.pop(e, None)
+            self.warn(e, f"blev ændret af en automation lige efter og står «{new.state}»")
+            if e not in self.second:
+                self.second[e] = time.time()
+                self.engine.log(f"Tjek: {self.name(e)} blev ændret udefra – prøver én gang igen om "
+                                f"{SECOND_TRY_S:g} s")
+                self.engine.task(self._second_try(chk), "sparetilstand_check_second")
+            else:
+                self.engine.log(f"Tjek: {self.name(e)} blev ændret udefra – prøver ikke igen")
+
+    def warn(self, entity: str, tekst: str) -> None:
+        """0.1.0b33: a put-back that did not stay (counts as a warning in the end report, not as "in order")."""
+        self.warns[entity] = {"t": time.time(), "tekst": tekst}
+
+    async def _second_try(self, chk: Check) -> None:
+        e = chk.entity
+        eng = self.engine
+        try:
+            await self.wait(SECOND_TRY_S)
+            if eng._stopping or eng.data.get("on") or e in eng.never_touch():  # noqa: SLF001
+                return  # a new period started (or it may not be touched): nothing to put back now
+            st = self.hass.states.get(e)
+            if matches(st, chk.want):
+                self.warns.pop(e, None)
+                return
+            if st is not None and st.context is not None and st.context.user_id:
+                self.warns.pop(e, None)  # a person set it since: theirs
+                self.left[e] = time.time()
+                return
+            eng.log(f"Tjek: {self.name(e)} står stadig forkert – prøver igen (sidste forsøg)")
+            await eng.call(chk.domain, chk.service, chk.data, check=False, back=True)
+            await self.wait(CHECK_FIRST_S)
+            st = self.hass.states.get(e)
+            if matches(st, chk.want):
+                self.warns.pop(e, None)
+                eng.log(f"Tjek: {self.name(e)} er i orden efter andet forsøg")
+            else:
+                now_txt = "svarer ikke" if st is None or st.state in BAD_STATES else f"står «{st.state}»"
+                self.warn(e, f"blev ændret af en automation lige efter og {now_txt} – også efter andet forsøg")
+        finally:
+            self.second.pop(e, None)
 
     # ------------------------------------------------------------------ messages
     async def _note(self) -> None:
@@ -553,6 +601,7 @@ class Verifier:
         """A period ended: collect what is put back from now on."""
         d = self.engine.data
         d["slut"] = {"status": "venter", "t0": time.time(), "want": {}, "sid": d.get("session")}
+        self.warns = {}
 
     def report_waiting(self) -> list[str]:
         """Parts still being put back (not counting a deliberate wait for the cheapest hour)."""
@@ -585,7 +634,7 @@ class Verifier:
         now = time.time()
         t0 = float(rep.get("t0") or now)
         want = rep.get("want") or {}
-        busy = [e for e in want if e in self.checks]
+        busy = [e for e in want if e in self.checks] + list(self.second)
         waiting = self.report_waiting()
         if now - t0 < REPORT_MIN_S or ((busy or waiting) and now - t0 < REPORT_MAX_S):
             return
@@ -602,6 +651,11 @@ class Verifier:
 
         orig = orig_entries(eng)
         held = orig_held(eng)[0] if orig else set()
+        warns = {e: w for e, w in self.warns.items() if float(w.get("t") or 0) >= t0}
+
+        def warning(e: str) -> None:
+            fejl.append({"entity": e, "navn": self.name(e), "tekst": warns.pop(e)["tekst"], "advarsel": True})
+
         for e, ent in orig.items():
             if e in held or ent.get("p") or ent.get("skip"):
                 continue  # still being put back (listed below), taken over by a person, or left as it is on purpose
@@ -609,6 +663,10 @@ class Verifier:
             miss = diff(ent.get("f") or {}, st)
             if not miss:
                 ok += 1
+                warns.pop(e, None)
+                continue
+            if e in warns:
+                warning(e)  # 0.1.0b33: changed by an automation / given up – not "in order"
                 continue
             if ent.get("ok") or self.left.get(e, 0) >= t0:
                 ok += 1  # it was back, and a person changed it afterwards
@@ -623,6 +681,10 @@ class Verifier:
             st = self.hass.states.get(e)
             if matches(st, info["w"]):
                 ok += 1
+                warns.pop(e, None)
+                continue
+            if e in warns:
+                warning(e)
                 continue
             if self.left.get(e, 0) >= t0 or (self.ok_at.get(e, 0) >= t0 and st is not None and st.state not in BAD_STATES):
                 ok += 1  # it was right, and a person changed it afterwards
@@ -633,6 +695,8 @@ class Verifier:
             now_txt = "svarer ikke" if st is None or st.state in BAD_STATES else f"er {self._now_text(st, info['w'])}"
             fejl.append({"entity": e, "navn": self.name(e), "tekst": f"skulle være {want_text(info['w'])}, men {now_txt}",
                          "d": info["d"], "s": info["s"], "data": info["data"], "w": info["w"]})
+        for e in list(warns):
+            warning(e)  # e.g. an Adaptive Lighting switch the guard gave up on
         for key in waiting:
             fejl.append({"entity": "", "navn": eng.row_name(key), "tekst": "er ikke sat tilbage endnu (svarer ikke)"})
         res = {"status": "fejl" if fejl else "ok", "t": time.time(), "t0": t0, "ok": ok, "fejl": fejl,
@@ -645,7 +709,10 @@ class Verifier:
             eng.log(f"Slut-tjek: alt er sat tilbage ({ok} enheder i orden)")
         else:
             names = "; ".join(f"{x['navn']} {x['tekst']}" for x in fejl)
-            eng.log(f"Slut-tjek: {len(fejl)} ikke i orden – {names}")
+            if all(x.get("advarsel") for x in fejl):
+                eng.log(f"Slut-tjek: {ok} i orden, {len(fejl)} advarsel – {names}")
+            else:
+                eng.log(f"Slut-tjek: {len(fejl)} ikke i orden – {names}")
             if d.get("end_report", True):
                 await self.push("Sparetilstand: ikke alt kom tilbage",
                                 f"Perioden er slut, men {len(fejl)} ting er ikke, som de var før: {names}",
