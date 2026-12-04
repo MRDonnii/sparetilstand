@@ -84,7 +84,7 @@ async def test_recalc_today_replaces_the_standby_rows_once(hass, calls, monkeypa
     assert E.today(acc["custom_ws"], day) == (0.0, 0.0)
     assert abs(acc["custom_ws"]["t_kwh"] - 1.0) < 1e-6 and abs(acc["custom_ws"]["t_kr"] - 5.0) < 1e-6
     assert abs((total_before - eng.data["saved_total"]) - 0.2) < 0.02  # only the correction
-    assert eng.data["count_rules"] == 30
+    assert eng.data["count_rules"] == 31
     again = await eng.recalc_today()
     assert again == {}  # nothing counted twice
 

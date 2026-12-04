@@ -65,6 +65,7 @@ from .const import (
     CONF_RESOLUTION_ENTITY,
     CONF_HEAT_REPLACED,
     CONF_MAIN_METER,
+    CONF_OUTDOOR_TEMP,
     CONF_SAME_WEEKDAY,
     CONF_SCREEN_AUTOMATIONS,
     CONF_SCREEN_BUSY,
@@ -590,6 +591,7 @@ class SparetilstandOptionsFlow(OptionsFlow):
             _opt(CONF_LIGHT_ENERGY, o): _ent(["sensor"]),
             vol.Optional(CONF_SAME_WEEKDAY, default=bool(o.get(CONF_SAME_WEEKDAY, False))): sel.BooleanSelector(),
             _opt(CONF_MAIN_METER, o): _ent(["sensor"]),
+            _opt(CONF_OUTDOOR_TEMP, o): _ent(["sensor"]),
         }
         for label, rid in rows.items():
             key = vol.Optional(label, description={"suggested_value": over[rid]}) if over.get(rid) else vol.Optional(label)
@@ -605,6 +607,10 @@ class SparetilstandOptionsFlow(OptionsFlow):
                 o[CONF_MAIN_METER] = user_input[CONF_MAIN_METER]
             else:
                 o.pop(CONF_MAIN_METER, None)
+            if user_input.get(CONF_OUTDOOR_TEMP):
+                o[CONF_OUTDOOR_TEMP] = user_input[CONF_OUTDOOR_TEMP]
+            else:
+                o.pop(CONF_OUTDOOR_TEMP, None)
             new = {rid: user_input[label] for label, rid in rows.items() if user_input.get(label)}
             # Keep overrides for parts that are not listed right now (e.g. a plug that is unavailable).
             keep = {k: v for k, v in over.items() if k not in rows.values()}
