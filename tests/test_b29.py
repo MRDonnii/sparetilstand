@@ -65,8 +65,10 @@ async def test_recalc_today_replaces_the_standby_rows_once(hass, calls, monkeypa
     start = max(dt_util.start_of_local_day().timestamp(), now - 3600)
     acc = eng.est()["acc"]
     # Counted earlier today with the old rule (its programmes' average as "usual"): 0.04 kWh / 0.2 kr closed + open.
-    eng.est()["hist"]["custom_ws"] = [[start, start + 600]]
+    eng.est()["hist"]["custom_ws"] = [[start - 40000, start - 30], [start, start + 600]]  # + yesterday's window
     acc["custom_ws"] = {**E.new_acc(), "day": day, "k": "spar", "d_kwh": 0.008, "d_kr": 0.04, "t_kwh": 1.008, "t_kr": 5.04,
+                        # 0.1.0b30: yesterday's moved-machine window that ended this morning does not stop it
+                        "last_post": {"k": "udskudt", "dk": 0.07, "dkr": 0.5, "kr": 0.0, "end": start, "day": day},
                         "s": {"b": 0.03, "a": 0.0, "bk": 0.16, "ak": 0.0, "r": 10.0, "ts": now, "start": start + 900}}
 
     async def fake_stats(ids, back, period, types):
@@ -82,7 +84,7 @@ async def test_recalc_today_replaces_the_standby_rows_once(hass, calls, monkeypa
     assert E.today(acc["custom_ws"], day) == (0.0, 0.0)
     assert abs(acc["custom_ws"]["t_kwh"] - 1.0) < 1e-6 and abs(acc["custom_ws"]["t_kr"] - 5.0) < 1e-6
     assert abs((total_before - eng.data["saved_total"]) - 0.2) < 0.02  # only the correction
-    assert eng.data["count_rules"] == 29
+    assert eng.data["count_rules"] == 30
     again = await eng.recalc_today()
     assert again == {}  # nothing counted twice
 
