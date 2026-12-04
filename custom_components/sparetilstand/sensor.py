@@ -207,8 +207,8 @@ class SpareSensor(SpareEntity, SensorEntity):
             # 0.1.0b26: per row, from the same counting as the kr (usual W, measured W, W saved now)
             rows = e.savings_rows()
             return {"kr_pr_time": e.kr_per_hour(),
-                    "raekker": [{x: r[x] for x in ("id", "navn", "plejer_w", "nu_w", "sparet_w")} for r in rows
-                                if r.get("sparet_w") is not None],
+                    "raekker": [{x: r[x] for x in ("id", "navn", "plejer_w", "nu_w", "sparet_w", "mangler_maaler")}
+                                for r in rows if r.get("sparet_w") is not None or r.get("mangler_maaler")],
                     "mangler_maaler": [r["navn"] for r in rows if r.get("mangler_maaler")]}
         if k == "sparet_i_dag":
             g = e.group_totals()

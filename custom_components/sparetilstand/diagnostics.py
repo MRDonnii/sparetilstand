@@ -38,6 +38,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry) -> dict
         "sources": eng.row_sources(),
         "baselines": eng.baselines,
         "baseline_days": eng.base_info,
+        "standby_w": eng.standby,
+        "row_watts": eng.row_watts(),
         "forecast": eng.forecast,
         "machines": eng.machine_info,
         "light_profile_rooms": eng.profile_rooms(),

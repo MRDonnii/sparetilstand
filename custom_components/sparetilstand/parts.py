@@ -1731,6 +1731,12 @@ class CustomPart(Part):
             return None  # unavailable now – try again on the next run
         prev = self.take(self.entity)  # 0.1.0b21: the state from before the period (also when taken again)
         out = {"cfg": dict(self.cfg), "prev": prev, "ot": time.time()}
+        # 0.1.0b27: what it drew just before (a meter without history yet uses this as its usual use)
+        pe = getattr(self.engine, "power_entity", None)
+        p_ent = pe(self.entity) if pe is not None and self.domain in ("switch", "light", "fan") else None
+        pw = self.num(p_ent, None) if p_ent else None
+        if isinstance(pw, (int, float)) and pw >= 0:
+            out["pw"] = round(float(pw), 1)
         if self.target is not None:
             out["v"] = self.value()
         await self.engine.pre_save(self.key, out)  # 0.1.0b18: the original state is on disk before it is changed
