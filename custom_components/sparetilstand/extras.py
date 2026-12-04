@@ -80,6 +80,8 @@ from .const import (
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+# 0.1.0b29: the version of the counting rules; data counted with older rules is worked out again once at start.
+COUNT_RULES = 29
 # Heat pump modes that mean "running" (same as parts.RUNNING_HVAC).
 RUNNING_MODES = ("heat", "heat_cool", "cool", "dry", "fan_only", "auto")
 FADE_PLATFORMS = ("hue",)  # 0.1.0b24: bulbs that fade up cleanly from off (others get no fade by default)
@@ -493,9 +495,104 @@ class ExtrasMixin:
         return float(d["session"]) if d.get("session") else None
 
     async def async_recalc_savings(self) -> None:
-        """0.1.0b21 (service genberegn_besparelse): work the usual use and today's worked-out part out again."""
+        """0.1.0b21 (service genberegn_besparelse): work the usual use and today's worked-out part out again.
+        0.1.0b29: also today's rows that save only their standby, from the recorder's 5-minute statistics."""
         self.backfill.cache.clear()
         await self.async_refresh_baselines(force=True, redo=True)
+        await self.recalc_today()
+
+    def _recalc_rows(self, day: str, midnight: float) -> list[str]:
+        """Rows whose today is worked out again: those that save only their standby (a machine that waits, a part
+        that was already off). Rows with a window after a session (fridge, ventilation) or with a worked-out
+        Powercalc part are left as they are."""
+        est = self.est()
+        out = []
+        for row, src in self.row_sources().items():
+            acc = est["acc"].get(row)
+            if not acc or not src.get("ids") or acc.get("p") or (acc.get("last_post") or {}).get("day") == day:
+                continue
+            if (est.get("bf") or {}).get(row, {}).get("day") == day:
+                continue
+            kind = self.savings_kind(row, src)
+            if kind == E.KIND_REBOUND:
+                continue
+            if kind != E.KIND_SHIFTED and not self.was_off(row, src):
+                continue
+            sess = acc.get("s")
+            if sess and float(sess.get("start", 0)) < midnight:
+                continue
+            if acc.get("day") != day and not sess:
+                continue
+            out.append(row)
+        return out
+
+    async def recalc_today(self) -> dict[str, list[float]]:
+        """0.1.0b29: work today's saving out again for the standby rows with today's rules, from the recorder's
+        5-minute statistics. Today's numbers of those rows are replaced (not added to); the total moves by the same
+        difference. Returns {row: [kr before, kr after]}."""
+        if "recorder" not in self.hass.config.components:
+            return {}
+        now = time.time()
+        day = dt_util.now().date().isoformat()
+        midnight = dt_util.start_of_local_day().timestamp()
+        rows = self._recalc_rows(day, midnight)
+        if not rows:
+            self.data["count_rules"] = COUNT_RULES
+            return {}
+        srcs = self.row_sources()
+        ids = {i for r in rows for i in srcs[r]["ids"]}
+        try:
+            stats = await self._stats(ids, timedelta(seconds=now - midnight + 600), "5minute", {"change", "mean"})
+        except Exception:  # noqa: BLE001 - without statistics nothing is changed
+            _LOGGER.warning("Sparetilstand: could not read today's statistics", exc_info=True)
+            return {}
+        est = self.est()
+        tz = dt_util.get_default_time_zone()
+        cop, dh = self.heat_costs()
+        done: dict[str, list[float]] = {}
+        for row in rows:
+            src = srcs[row]
+            acc = est["acc"][row]
+            measured = E.five_minute_kwh({i: stats.get(i, []) for i in src["ids"]}, src["kind"])
+
+            def base_at(t: float, row: str = row, src: dict[str, Any] = src) -> float | None:
+                return self.count_base(row, src, t, tz)
+
+            def price_at(t: float, src: dict[str, Any] = src) -> float:
+                p = P.price_at(self.slots, t)
+                return E.effective_price(p if p is not None else self.price_now(), self.heat_replaced(src), cop, dh)
+
+            closed = [(max(float(a), midnight), min(float(b), now)) for a, b in est["hist"].get(row, [])
+                      if float(b) > midnight]
+            sess = acc.get("s")
+            old = E.today(acc, day)
+            new_k = new_kr = 0.0
+            for a, b in closed:
+                if b <= a:
+                    continue
+                v = E.worked_out(a, b, base_at, measured, price_at)
+                new_k += max(v["b"] - v["a"], 0.0)
+                new_kr += max(v["bk"] - v["ak"], 0.0)
+            if acc.get("day") == day:
+                dk, dkr = new_k - float(acc.get("d_kwh", 0.0)), new_kr - float(acc.get("d_kr", 0.0))
+                acc["d_kwh"], acc["d_kr"] = round(new_k, 5), round(new_kr, 5)
+                acc["t_kwh"] = round(float(acc.get("t_kwh", 0.0)) + dk, 5)
+                acc["t_kr"] = round(float(acc.get("t_kr", 0.0)) + dkr, 5)
+            if sess:
+                v = E.worked_out(float(sess.get("start", now)), float(sess.get("ts", now)), base_at, measured, price_at)
+                for k in ("b", "a", "bk", "ak"):
+                    sess[k] = v[k]
+            new = E.today(acc, day)
+            if abs(new[1] - old[1]) >= 0.005 or abs(new[0] - old[0]) >= 0.0005:
+                done[row] = [round(old[1], 2), round(new[1], 2)]
+        if done:
+            est["recalc"] = {"day": day, "t": round(now), "rows": done}
+            before, after = sum(v[0] for v in done.values()), sum(v[1] for v in done.values())
+            self.log(f"Besparelsen i dag er regnet igen med de nye regler: {P.kr(before)} kr → {P.kr(after)} kr")
+            self.count_savings()
+        self.data["count_rules"] = COUNT_RULES
+        self.save()
+        return done
 
     async def _read_away(self) -> list[list[float]]:
         ent = self.options.get(CONF_AWAY_ENTITY)

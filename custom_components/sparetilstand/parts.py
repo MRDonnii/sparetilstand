@@ -81,6 +81,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+STAGGER_S = 3.0  # 0.1.0b29: seconds between loads switched on again after a period
 RUNNING_HVAC = ["heat", "heat_cool", "cool", "dry", "fan_only", "auto"]
 RESTORABLE_HVAC = [*RUNNING_HVAC, "off"]
 HEAT_START_S = 20.0  # a heat pump gets this long to start up after it is reachable again
@@ -1382,7 +1383,16 @@ class PlugsPart(Part):
 
     async def restore(self, ctx, saved):
         ids = list(saved.get("off", []))
-        if await self._on(ids):
+        if len(ids) > 1 and ctx.get("periodic") and not ctx.get("haste"):
+            # 0.1.0b29: one plug at a time, a few seconds apart (not every load starting in the same second)
+            ok = True
+            for i, e in enumerate(ids):
+                if i:
+                    await self.engine.sleep(STAGGER_S)
+                ok = await self._on([e]) and ok
+            if ok:
+                return None
+        elif await self._on(ids):
             return None
         return self._retry(saved, off=[e for e in ids if self.state(e) != STATE_ON])
 

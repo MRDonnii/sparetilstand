@@ -52,7 +52,7 @@ async def run_tasks(eng):
 # ------------------------------------------------------------------------------------------------ 1. check after action
 def test_expectation_and_matches(hass):
     assert expectation("homeassistant", "turn_off", {"entity_id": ["switch.a", "climate.x"]}) == {
-        "switch.a": {"s": "off", "off": True}}
+        "switch.a": {"s": "off"}}  # 0.1.0b29: not done while it does not answer
     assert expectation("number", "set_value", {"entity_id": "number.fan_level", "value": 2}) == {
         "number.fan_level": {"n": 2.0}}
     assert expectation("climate", "set_hvac_mode", {"entity_id": "climate.x", "hvac_mode": "off"})["climate.x"]["off"]

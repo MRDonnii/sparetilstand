@@ -535,6 +535,11 @@ mens anlæggets egen boost/køl kører. Den slukker aldrig.
   - En ny måler bruger den historik, den har (én dag er nok). En egen del uden måler kan få et **watt-tal**; ellers står
     den som **"Mangler måler"**.
   - En del, der fjernes, mens den sparer, får sin besparelse talt med én gang og tælles ikke igen næste dag.
+- **0.1.0b29:** "Genberegn besparelse" (og automatisk én gang ved opstart, når dagen er talt med ældre regler) regner
+  dagens besparelse om for de rækker, der kun sparer standby, ud fra 5-minutters-statistikken – dagens tal erstattes,
+  og "i alt" flyttes kun med forskellen. En kontakt eller lampe, der ikke svarer, tælles aldrig som slukket. Prislisten
+  tjekkes ét sted (sorteret, ingen dubletter eller overlap, timepris vægtet efter tid). Når en periode slutter, tændes
+  dele og stik et par sekunder fra hinanden.
 - **0.1.0b27–b28:** "plejer" i watt er altid det, reglerne siger lige nu (standby for maskiner der venter og dele der var
   slukket i forvejen) – også lige efter en genstart; "nu" er effektmåleren lige nu. Målere, der mangler mens Home Assistant starter, slås op igen efter
   30 sekunder, så de ikke står som "mangler måler". En ny måler uden historik bruger det, enheden trak lige før den blev
