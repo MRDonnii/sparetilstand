@@ -76,3 +76,26 @@ async def test_what_if_simulator_returns_all_scenarios(hass, calls, monkeypatch)
     by_id = {s["id"]: s for s in res["scenarier"]}
     assert by_id["nat_spar"]["ekstra_kr_aar"] > 0
     assert by_id["vaek_spar"]["ekstra_kr_aar"] > 0
+
+
+async def test_remove_labeled_plug_and_room(hass, calls, monkeypatch):  # noqa: F811
+    from homeassistant.helpers import entity_registry as er
+
+    set_world(hass, price_fn=lambda s: 2.0)
+    hass.states.async_set("switch.labeled_plug", "on")
+    reg = er.async_get(hass)
+    ent = reg.async_get_or_create("switch", "test", "labeled_plug")
+    reg.async_update_entity(ent.entity_id, labels={"sparetilstand_sluk"})
+    opts = {**OPTIONS, "dim_areas": ["kitchen"]}
+    _, eng = await setup(hass, monkeypatch, options=opts, calls=calls)
+    rows = {r["id"]: r for r in eng.cell_rows()}
+    assert rows[f"stik:{ent.entity_id}"]["kan_fjernes"] is True
+    assert rows["rum:kitchen"]["kan_fjernes"] is True
+
+    await eng.remove_device(f"stik:{ent.entity_id}")
+    assert "sparetilstand_sluk" not in (reg.async_get(ent.entity_id).labels or set())
+    assert f"stik:{ent.entity_id}" not in {r["id"] for r in eng.cell_rows()}
+
+    await eng.remove_device("rum:kitchen")
+    await hass.async_block_till_done()
+    assert "kitchen" not in (eng.entry.options.get("dim_areas") or [])

@@ -55,11 +55,13 @@ from .const import (
     CONF_DIM_AREAS,
     CONF_HEAT_PUMPS,
     CONF_OUTDOOR_AREAS,
+    CONF_PLUG_LABEL,
     CONF_PLUGS,
     CONF_PRINTER_PLUGS,
     CONF_SCREEN_ENTITIES,
     CONF_VENT_SAVE_MODE,
     CUSTOM_PREFIX,
+    DEFAULT_PLUG_LABEL,
     FORBIDDEN_DOMAINS,
     HP_CLIMATE,
     HP_NAME,
@@ -133,7 +135,7 @@ class CellsMixin:
             acts.append(ACT_BLOCK)
             area = reg.async_get_area(a)
             out.append({"id": f"rum:{a}", "navn": area.name if area else a, "ikon": "mdi:home-lightbulb-outline",
-                        "gruppe": "rum", "dele_id": "lys", "handlinger": acts, "kan_fjernes": False})
+                        "gruppe": "rum", "dele_id": "lys", "handlinger": acts, "kan_fjernes": True})
         for key in self.outdoor_areas():
             navn, ikon = OUTDOOR_AREAS[key]
             out.append({"id": f"udelys:{key}", "navn": navn, "ikon": ikon, "gruppe": "udelys", "dele_id": "lys",
@@ -166,12 +168,11 @@ class CellsMixin:
         if self.parts[PART_VENT].configured():
             out.append({"id": "ventilation", "navn": "Ventilation", "ikon": "mdi:fan", "gruppe": "ventilation",
                         "dele_id": "ventilation", "handlinger": [ACT_LEAVE, ACT_STEP, ACT_LOWEST], "kan_fjernes": False})
-        listed = set(o.get(CONF_PLUGS) or []) | set(o.get(CONF_PRINTER_PLUGS) or [])
         for e in self.plug_candidates():
             st = self.hass.states.get(e)
             out.append({"id": f"stik:{e}", "navn": self._st_name(e),
                         "ikon": (st.attributes.get("icon") if st else None) or "mdi:power-plug-outline",
-                        "gruppe": "stik", "dele_id": e, "handlinger": OFF_CONFIRM, "kan_fjernes": e in listed})
+                        "gruppe": "stik", "dele_id": e, "handlinger": OFF_CONFIRM, "kan_fjernes": True})
         if self.parts[PART_EXHAUST].configured():
             out.append({"id": "udsugning", "navn": o.get("exhaust_name") or "Udsugning", "ikon": "mdi:fan-off",
                         "gruppe": "udsugning", "dele_id": "udsugning", "handlinger": OFF_CONFIRM if o.get("exhaust_switch") else OFF_ONLY, "kan_fjernes": False})
@@ -506,6 +507,12 @@ class CellsMixin:
                 cid = row_id[len(CUSTOM_PREFIX):]
                 change: dict[str, Any] = {CONF_CUSTOM_PARTS: [c for c in o.get(CONF_CUSTOM_PARTS) or []
                                                               if str(c.get("id")) != cid]}
+            elif row["gruppe"] == "rum":
+                area_id = row_id.split(":", 1)[1]
+                profs = dict(d.get("profiles") or {})
+                profs.pop(area_id, None)
+                d["profiles"] = profs
+                change = {CONF_DIM_AREAS: [a for a in o.get(CONF_DIM_AREAS) or [] if a != area_id]}
             else:
                 group = {"pynt": PART_DECOR, "stik": PART_PLUGS, "varme": PART_HEAT, "skaerm": PART_SCREEN}[row["gruppe"]]
                 entity = row_id.split(":", 1)[1] if ":" in row_id else (o.get(CONF_SCREEN_ENTITIES) or [""])[0]
@@ -537,10 +544,22 @@ class CellsMixin:
                             PART_PLUGS: [CONF_PLUGS, CONF_PRINTER_PLUGS], PART_HEAT: []}[group]:
                     if entity in (o.get(key) or []):
                         change[key] = [e for e in o.get(key) or [] if e != entity]
+                if group == PART_PLUGS:
+                    label = o.get(CONF_PLUG_LABEL, DEFAULT_PLUG_LABEL)
+                    if label:
+                        reg = er.async_get(self.hass)
+                        ent = reg.async_get(entity)
+                        if ent is not None and label in (ent.labels or set()):
+                            reg.async_update_entity(entity, labels=set(ent.labels) - {label})
                 if group == PART_HEAT:
                     change[CONF_HEAT_PUMPS] = [u for u in o.get(CONF_HEAT_PUMPS) or [] if u.get(HP_CLIMATE) != entity]
             d["cells"] = {k: v for k, v in self.cells().items() if k != row_id}
-        await self._update_options(change)
+        if change:
+            await self._update_options(change)
+        else:
+            self.save()
+            self.notify_entities()
+            self.request_run("fjern_enhed")
         self.log(f"Enhed fjernet: {row_id}")
 
     async def _update_options(self, change: dict[str, Any]) -> None:
