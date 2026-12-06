@@ -464,6 +464,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     from .services_b27 import async_register_b27  # noqa: PLC0415 - 0.1.0b27: Forbered før perioden
 
     async_register_b27(hass, _engines)
+    from .services_b36 import async_register_b36  # noqa: PLC0415 - 0.1.0b36: Hvad ville jeg have sparet?
+
+    async_register_b36(hass, _engines)
 
     # 0.1.0b24: suggestions (new devices, level limits)
     from .suggest import register_services  # noqa: PLC0415

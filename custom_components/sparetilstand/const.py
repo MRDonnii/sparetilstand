@@ -163,6 +163,8 @@ SOURCE_MANUAL_OFF = "manuel_fra"
 SOURCE_DOWNTIME = "nedetid"  # 0.1.0b20: switched off by the downtime brake (HA was down too long)
 SOURCE_CHEAP = "billig"  # 0.1.0b21: "til strømmen er billig" ended it
 SOURCE_PAUSE = "pause"  # 0.1.0b21: paused for 1-4 hours or the rest of the day
+SOURCE_AWAY = "vaek"  # 0.1.0b36: started automatically because nobody is home
+SOURCE_NIGHT = "nat"  # 0.1.0b36: started automatically during night hours
 
 # Domains that may never be touched. The selectors never offer them, and validation refuses them.
 FORBIDDEN_DOMAINS = {"lock", "alarm_control_panel", "camera", "siren", "lawn_mower", "vacuum", "valve", "water_heater"}
@@ -188,6 +190,11 @@ NUMBERS: dict[str, tuple[float, float, float, float, str | None, str]] = {
     "nedetid_timer": (2.0, 0.0, 24.0, 0.5, "h", "mdi:restart-alert"),
     # 0.1.0b21: the spare light (room presets) turns on softly over this many seconds (0 = at once)
     "fade_sek": (1.0, 0.0, 5.0, 0.5, "s", "mdi:transition"),
+    # 0.1.0b36: automatic saving when nobody is home or during night hours
+    "vaek_pris_graense": (0.0, 0.0, 30.0, 0.25, "kr/kWh", "mdi:home-export-outline"),
+    "nat_pris_graense": (0.0, 0.0, 30.0, 0.25, "kr/kWh", "mdi:weather-night"),
+    "nat_fra": (23.0, 0.0, 23.0, 1.0, "kl.", "mdi:weather-night"),
+    "nat_til": (6.0, 0.0, 23.0, 1.0, "kl.", "mdi:weather-sunset-up"),
 }
 
 # Option keys

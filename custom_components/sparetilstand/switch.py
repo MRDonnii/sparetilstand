@@ -17,6 +17,7 @@ ICONS = {
     "tomt_hus_fuld": "mdi:home-export-outline", "maskineforslag": "mdi:dishwasher", "forvarmning": "mdi:radiator",
     "tjek": "mdi:check-decagram-outline", "slutrapport": "mdi:clipboard-check-outline",
     "startbesked": "mdi:message-badge-outline", "maanedsrapport": "mdi:calendar-month-outline",
+    "vaek_spar": "mdi:home-export-outline", "nat_spar": "mdi:weather-night",
 }
 KEYS = {
     "main": "on", "auto": "auto", "varsel": "varsel", "provekorsel": "dry_run",
@@ -29,6 +30,8 @@ KEYS = {
     "startbesked": "start_msg",
     # 0.1.0b23 – the month report as a phone message on the 1st (on)
     "maanedsrapport": "month_report",
+    # 0.1.0b36 – save when nobody is home / at night (both start off)
+    "vaek_spar": "away_save", "nat_spar": "night_save",
 }
 
 

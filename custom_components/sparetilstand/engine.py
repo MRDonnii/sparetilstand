@@ -108,11 +108,13 @@ from .const import (
     RES_ENTITY,
     RES_HOUR,
     SIGNAL_UPDATE,
+    SOURCE_AWAY,
+    SOURCE_CHEAP,
+    SOURCE_DOWNTIME,
     SOURCE_MANUAL,
     SOURCE_MANUAL_OFF,
+    SOURCE_NIGHT,
     SOURCE_PLAN,
-    SOURCE_DOWNTIME,
-    SOURCE_CHEAP,
     SOURCE_PLAN_END,
     STATE_DEBOUNCE_S,
     STORAGE_VERSION,
@@ -217,6 +219,11 @@ def default_data() -> dict[str, Any]:
         "logbog": [],
         "maaned": {},
         "month_report": True,
+        # 0.1.0b36: automatic saving when nobody is home or at night (both off by default)
+        "away_save": False,
+        "night_save": False,
+        "away_skip": 0.0,
+        "night_skip": "",
     }
 
 
@@ -470,6 +477,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         """Entities whose changes should be acted on soon (safety and prices); the rest is read every minute."""
         o = self.options
         out = [o.get(CONF_PRICE_ENTITY), o.get(CONF_TOMORROW_ENTITY), o.get(CONF_RESOLUTION_ENTITY),
+               self.away_entity(),
                o.get(CONF_EXHAUST_CO2), *o.get(CONF_PRINTER_STATUS, []), *o.get(CONF_VENT_CO2, []),
                *o.get(CONF_VENT_HUM, []), *o.get(CONF_VENT_BOOST, [])]
         out += [u.get(HP_AVAILABLE) or u.get(HP_CLIMATE) for u in o.get(CONF_HEAT_PUMPS, [])]
@@ -948,8 +956,13 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             d["level"] = self.selected_level()
 
     def target_level(self) -> str:
+        d = self.data
+        if d.get("on") and d.get("source") == SOURCE_NIGHT:
+            return self.levels()[0]
         if self.away_full():
             return self.top_level()
+        if d.get("on") and d.get("source") == SOURCE_AWAY:
+            return self.levels()[0]
         return self.level_for(self.current_block(), self.price_now())
 
     def level_for(self, blk: dict[str, Any] | None, price: float) -> str:
@@ -1016,6 +1029,10 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             elif on:
                 d["source"] = SOURCE_MANUAL
             else:
+                if d.get("source") == SOURCE_AWAY and d.get("away_since"):
+                    d["away_skip"] = float(d["away_since"])
+                elif d.get("source") == SOURCE_NIGHT:
+                    d["night_skip"] = self._night_key()
                 d["source"] = SOURCE_MANUAL_OFF
                 if self.current_block() is not None:
                     end = self.period_end_now()
@@ -1050,7 +1067,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         elif key == "when" and value in WHEN_OPTIONS:
             d["when"] = value
         elif key in ("auto", "varsel", "profiles_on", "report", "away_full", "machines_on", "preheat_on", "check_on",
-                     "end_report", "start_msg", "month_report"):
+                     "end_report", "start_msg", "month_report", "away_save", "night_save"):
             d[key] = bool(value)
         elif key == "dry_run":
             await self.set_dry_run(bool(value))
@@ -1373,6 +1390,51 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         self._check_repairs()
         self.save()
 
+    def _night_key(self) -> str:
+        """Stable key for the current night window (start date of the night)."""
+        now = dt_util.now()
+        fra = int(self.number("nat_fra")) % 24
+        til = int(self.number("nat_til")) % 24
+        if fra > til and now.hour < til:
+            return (now.date() - timedelta(days=1)).isoformat()
+        return now.date().isoformat()
+
+    def night_window_now(self) -> bool:
+        fra = int(self.number("nat_fra")) % 24
+        til = int(self.number("nat_til")) % 24
+        if fra == til:
+            return False
+        h = dt_util.now().hour
+        return (h >= fra or h < til) if fra > til else (fra <= h < til)
+
+    def _price_meets(self, lim: float) -> bool:
+        if lim <= 0:
+            return True
+        return self._prices_live and self.real_price_now() and self.price_now() >= lim
+
+    def away_save_active(self) -> bool:
+        """0.1.0b36: save automatically when nobody has been home long enough (also outside expensive periods)."""
+        d = self.data
+        if not d.get("away_save") or not self.away_now():
+            return False
+        if time.time() < float(d.get("pause_until") or 0):
+            return False
+        since = float(d.get("away_since") or 0)
+        if since and since == float(d.get("away_skip") or 0):
+            return False
+        return self._price_meets(self.number("vaek_pris_graense"))
+
+    def night_save_active(self) -> bool:
+        """0.1.0b36: save automatically during night hours (lowest level, also outside expensive periods)."""
+        d = self.data
+        if not d.get("night_save") or not self.night_window_now():
+            return False
+        if time.time() < float(d.get("pause_until") or 0):
+            return False
+        if d.get("night_skip") == self._night_key():
+            return False
+        return self._price_meets(self.number("nat_pris_graense"))
+
     async def _decide(self, periodic: bool, was_on: bool) -> tuple[bool, str, dict[str, bool]]:
         """Steps 1-3 of a run: plan control, the active level and which parts are wanted now."""
         d = self.data
@@ -1381,6 +1443,9 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         active = self.plan_active()
         if not active and self.frozen_period_active():
             active = True  # 0.1.0b13: no live prices – the running period keeps its start/end
+        if active and d["on"] and d.get("source") in (SOURCE_AWAY, SOURCE_NIGHT) and self._prices_live and self.real_price_now():
+            d["source"] = SOURCE_PLAN
+            self.log("Planen overtog sparetilstand")
         if active and not d["on"] and (not self._prices_live or not self.real_price_now()):
             # Never start from remembered prices or forecast guesses: only a running period may continue on them.
             if not self._no_start_logged:
@@ -1398,6 +1463,35 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             d["on"] = False
             d.pop("run_period", None)
             self.log("Planen slog sparetilstand fra")
+        # 0.1.0b36: automatic away/night saving when the price plan is not active
+        if not active:
+            away_ok = self.away_save_active()
+            night_ok = self.night_save_active()
+            if d["on"] and d.get("source") == SOURCE_AWAY and not away_ok:
+                d["on"] = False
+                d["source"] = SOURCE_PLAN_END
+                if not self.is_away():
+                    self._haste = True  # someone came home: put everything back at once
+                    self.log("Nogen kom hjem – sparetilstand slået fra")
+                else:
+                    self.log("Tomt hus-sparing slut – sparetilstand slået fra")
+            elif d["on"] and d.get("source") == SOURCE_NIGHT and not night_ok:
+                d["on"] = False
+                d["source"] = SOURCE_PLAN_END
+                self._haste = True  # morning: put everything back at once
+                self.log("Nat-sparing slut – sparetilstand slået fra")
+            if not d["on"] and away_ok:
+                d["source"] = SOURCE_AWAY
+                d["on"] = True
+                d["session"] = time.time()
+                d["light_since"] = time.time()
+                self.log("Ingen hjemme – sparetilstand slået til")
+            elif not d["on"] and night_ok:
+                d["source"] = SOURCE_NIGHT
+                d["on"] = True
+                d["session"] = time.time()
+                d["light_since"] = time.time()
+                self.log("Nat-sparing slået til")
         if (d["on"] and d.get("until_cheap") and d["source"] == SOURCE_MANUAL and not active
                 and self._prices_live and self.real_price_now() and self.price_now() < self.number("pris_graense")):
             # 0.1.0b21: "til strømmen er billig" – the price is under the limit and no plan period runs

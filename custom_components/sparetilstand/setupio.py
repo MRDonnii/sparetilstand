@@ -48,14 +48,14 @@ BACKUP_VERSION = 1
 # Settings kept in the engine's store (data) that travel. Everything else in data is running state.
 DATA_KEYS = [
     "auto", "varsel", "level", "light", "when", "numbers", "matrix", "level_count", "level_names", "cells",
-    "profiles", "profiles_on", "report", "away_full", "machines_on", "preheat_on", "advarsel", "adv_quiet",
+    "profiles", "profiles_on", "report", "away_full", "away_save", "night_save", "machines_on", "preheat_on", "advarsel", "adv_quiet",
     "check_on", "end_report", "start_msg", "month_report", "kategorier", "kat_valg", "orden", "away_cells",
     "away_delay_min", "machine_cfg", "forbered",
 ]
 DATA_TYPES: dict[str, type | tuple[type, ...]] = {
     "auto": bool, "varsel": bool, "level": str, "light": str, "when": str, "numbers": dict, "matrix": dict,
     "level_count": int, "level_names": dict, "cells": dict, "profiles": dict, "profiles_on": bool, "report": bool,
-    "away_full": bool, "machines_on": bool, "preheat_on": bool, "advarsel": dict, "adv_quiet": dict,
+    "away_full": bool, "away_save": bool, "night_save": bool, "machines_on": bool, "preheat_on": bool, "advarsel": dict, "adv_quiet": dict,
     "check_on": bool, "end_report": bool, "start_msg": bool, "month_report": bool, "kategorier": list,
     "kat_valg": dict, "orden": list, "away_cells": dict, "away_delay_min": (int, float), "machine_cfg": dict,
     "forbered": dict,

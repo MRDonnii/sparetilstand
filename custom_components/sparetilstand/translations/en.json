@@ -565,6 +565,12 @@
       "tomt_hus_fuld": {
         "name": "Høj when everybody is away"
       },
+      "vaek_spar": {
+        "name": "Save when nobody is home"
+      },
+      "nat_spar": {
+        "name": "Night saving"
+      },
       "maskineforslag": {
         "name": "Start-time tips for machines"
       },
@@ -640,6 +646,18 @@
       },
       "fade_sek": {
         "name": "Fade when turning on"
+      },
+      "vaek_pris_graense": {
+        "name": "Away saving price limit"
+      },
+      "nat_pris_graense": {
+        "name": "Night saving price limit"
+      },
+      "nat_fra": {
+        "name": "Night saving from (hour)"
+      },
+      "nat_til": {
+        "name": "Night saving until (hour)"
       }
     },
     "sensor": {

@@ -89,6 +89,12 @@ SETTINGS = [
     ("fade_sek", "Fade ved tænding (sek.)",
      "Spare-lyset tænder blødt op til sin styrke over så mange sekunder, som vi plejer. Det tænder aldrig fuldt "
      "først. 0 = med det samme."),
+    ("vaek_pris_graense", "Tomt hus: spar kun over",
+     "Når «Spar når huset er tomt» er til: 0 = spar altid når ingen er hjemme; ellers kun over denne pris."),
+    ("nat_pris_graense", "Nat-sparing: spar kun over",
+     "Når «Nat-sparing» er til: 0 = spar altid om natten; ellers kun over denne pris."),
+    ("nat_fra", "Nat-sparing fra (kl.)", "Klokkeslæt hvor nat-sparing starter (fx 23)."),
+    ("nat_til", "Nat-sparing til (kl.)", "Klokkeslæt hvor nat-sparing slutter igen (fx 6)."),
 ]
 
 

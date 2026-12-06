@@ -565,6 +565,12 @@
       "tomt_hus_fuld": {
         "name": "Høj når alle er væk"
       },
+      "vaek_spar": {
+        "name": "Spar når huset er tomt"
+      },
+      "nat_spar": {
+        "name": "Nat-sparing"
+      },
       "maskineforslag": {
         "name": "Starttids-forslag til maskiner"
       },
@@ -640,6 +646,18 @@
       },
       "fade_sek": {
         "name": "Fade ved tænding"
+      },
+      "vaek_pris_graense": {
+        "name": "Tomt hus: prisgrænse"
+      },
+      "nat_pris_graense": {
+        "name": "Nat-sparing: prisgrænse"
+      },
+      "nat_fra": {
+        "name": "Nat-sparing fra (kl.)"
+      },
+      "nat_til": {
+        "name": "Nat-sparing til (kl.)"
       }
     },
     "sensor": {

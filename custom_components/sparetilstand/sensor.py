@@ -182,6 +182,7 @@ class SpareSensor(SpareEntity, SensorEntity):
                     "forvarmning": bool(d.get("preheat_on")),
                     "tjek": bool(d.get("check_on", True)), "slutrapport": bool(d.get("end_report", True)),
                     "maanedsrapport": bool(d.get("month_report", True)),
+                    "vaek_spar": bool(d.get("away_save")), "nat_spar": bool(d.get("night_save")),
                 },
                 # 0.1.0b20: what did not follow after the read-back, and the last end report
                 "tjek": e.verify.view(),
