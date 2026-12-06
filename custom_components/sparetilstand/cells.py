@@ -53,12 +53,25 @@ from .const import (
     CONF_DECOR_CONTROLLERS,
     CONF_DECOR_ENTITIES,
     CONF_DIM_AREAS,
+    CONF_EXHAUST_AUTO,
+    CONF_EXHAUST_CO2,
+    CONF_EXHAUST_KEEP,
+    CONF_EXHAUST_SWITCH,
     CONF_HEAT_PUMPS,
     CONF_OUTDOOR_AREAS,
     CONF_PLUG_LABEL,
     CONF_PLUGS,
     CONF_PRINTER_PLUGS,
     CONF_SCREEN_ENTITIES,
+    CONF_VENT_BOOST,
+    CONF_VENT_CO2,
+    CONF_VENT_HUM,
+    CONF_VENT_LEVEL,
+    CONF_VENT_MAX,
+    CONF_VENT_MIN,
+    CONF_VENT_MODE,
+    CONF_VENT_NORMAL,
+    CONF_VENT_POWER,
     CONF_VENT_SAVE_MODE,
     CUSTOM_PREFIX,
     DEFAULT_PLUG_LABEL,
@@ -140,7 +153,7 @@ class CellsMixin:
             navn, ikon = OUTDOOR_AREAS[key]
             out.append({"id": f"udelys:{key}", "navn": navn, "ikon": ikon, "gruppe": "udelys", "dele_id": "lys",
                         "handlinger": [ACT_NORMAL, ACT_MOTION, ACT_BLOCK], "navne": {ACT_BLOCK: "Slukket"},
-                        "kan_fjernes": False})
+                        "kan_fjernes": True})
         if self.parts[PART_DECOR].configured():
             ents = list(o.get(CONF_DECOR_ENTITIES) or [])
             if ents:
@@ -150,7 +163,7 @@ class CellsMixin:
             elif o.get(CONF_DECOR_CONTROLLERS):
                 out.append({"id": "pynt", "navn": o.get("decor_name") or "Pynt og udendørslys",
                             "ikon": "mdi:string-lights", "gruppe": "pynt", "dele_id": "pynt", "handlinger": OFF_ONLY,
-                            "kan_fjernes": False})
+                            "kan_fjernes": True})
         if self.parts[PART_SCREEN].configured():
             scr = list(o.get(CONF_SCREEN_ENTITIES) or [])
             if len(scr) > 1:
@@ -160,14 +173,14 @@ class CellsMixin:
             else:
                 out.append({"id": "skaerm", "navn": o.get("screen_name") or (self._st_name(scr[0]) if scr else "Skærm"),
                             "ikon": "mdi:monitor", "gruppe": "skaerm", "dele_id": "skaerm", "handlinger": OFF_CONFIRM if scr else OFF_ONLY,
-                            "kan_fjernes": bool(scr)})
+                            "kan_fjernes": True})
         for i, u in enumerate(o.get(CONF_HEAT_PUMPS) or []):
             c = u[HP_CLIMATE]
             out.append({"id": f"varme:{c}", "navn": u.get(HP_NAME) or self._st_name(c), "ikon": "mdi:heat-pump-outline",
                         "gruppe": "varme", "dele_id": f"varme{i}", "handlinger": OFF_CONFIRM, "kan_fjernes": True})
         if self.parts[PART_VENT].configured():
             out.append({"id": "ventilation", "navn": "Ventilation", "ikon": "mdi:fan", "gruppe": "ventilation",
-                        "dele_id": "ventilation", "handlinger": [ACT_LEAVE, ACT_STEP, ACT_LOWEST], "kan_fjernes": False})
+                        "dele_id": "ventilation", "handlinger": [ACT_LEAVE, ACT_STEP, ACT_LOWEST], "kan_fjernes": True})
         for e in self.plug_candidates():
             st = self.hass.states.get(e)
             out.append({"id": f"stik:{e}", "navn": self._st_name(e),
@@ -175,7 +188,7 @@ class CellsMixin:
                         "gruppe": "stik", "dele_id": e, "handlinger": OFF_CONFIRM, "kan_fjernes": True})
         if self.parts[PART_EXHAUST].configured():
             out.append({"id": "udsugning", "navn": o.get("exhaust_name") or "Udsugning", "ikon": "mdi:fan-off",
-                        "gruppe": "udsugning", "dele_id": "udsugning", "handlinger": OFF_CONFIRM if o.get("exhaust_switch") else OFF_ONLY, "kan_fjernes": False})
+                        "gruppe": "udsugning", "dele_id": "udsugning", "handlinger": OFF_CONFIRM if o.get("exhaust_switch") else OFF_ONLY, "kan_fjernes": True})
         for cp in self.custom_parts():
             st = self.hass.states.get(cp.entity)
             out.append({"id": cp.key, "navn": cp.cfg.get("name") or (st.name if st else cp.entity),
@@ -513,6 +526,30 @@ class CellsMixin:
                 profs.pop(area_id, None)
                 d["profiles"] = profs
                 change = {CONF_DIM_AREAS: [a for a in o.get(CONF_DIM_AREAS) or [] if a != area_id]}
+            elif row["gruppe"] == "udelys":
+                key = row_id.split(":", 1)[1]
+                change = {CONF_OUTDOOR_AREAS: [k for k in o.get(CONF_OUTDOOR_AREAS) or [] if k != key]}
+            elif row["gruppe"] in ("ventilation", "udsugning") or row_id == "pynt":
+                group = {"ventilation": PART_VENT, "udsugning": PART_EXHAUST, "pynt": PART_DECOR}[row["gruppe"]]
+                saved = d["saved"].get(group)
+                if saved is not None:
+                    self._real_task = None if saved.get("_dry") else asyncio.current_task()
+                    try:
+                        left = None if saved.get("_dry") and not self.dry_run else await self.parts[group].restore(
+                            {**ctx, "now": True}, saved)
+                    finally:
+                        self._real_task = prev_task
+                    if not left:
+                        d["saved"].pop(group, None)
+                if group == PART_VENT:
+                    change = {CONF_VENT_MODE: "", CONF_VENT_NORMAL: "", CONF_VENT_MAX: "", CONF_VENT_MIN: "",
+                              CONF_VENT_LEVEL: "", CONF_VENT_POWER: "", CONF_VENT_CO2: [], CONF_VENT_HUM: [],
+                              CONF_VENT_BOOST: []}
+                elif group == PART_EXHAUST:
+                    change = {CONF_EXHAUST_AUTO: "", CONF_EXHAUST_SWITCH: "", CONF_EXHAUST_CO2: "",
+                              CONF_EXHAUST_KEEP: []}
+                else:
+                    change = {CONF_DECOR_CONTROLLERS: []}
             else:
                 group = {"pynt": PART_DECOR, "stik": PART_PLUGS, "varme": PART_HEAT, "skaerm": PART_SCREEN}[row["gruppe"]]
                 entity = row_id.split(":", 1)[1] if ":" in row_id else (o.get(CONF_SCREEN_ENTITIES) or [""])[0]

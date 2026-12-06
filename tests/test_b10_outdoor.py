@@ -23,7 +23,7 @@ async def test_outdoor_rows(hass, calls, monkeypatch):  # noqa: F811
     rows = {r["id"]: r for r in m["raekker"] if r["gruppe"] == "udelys"}
     assert list(rows) == ["udelys:indkorsel", "udelys:terrasse"]
     r = rows["udelys:indkorsel"]
-    assert r["navn"] == "Udelys – indkørsel" and r["ikon"] == "mdi:outdoor-lamp" and not r["kan_fjernes"]
+    assert r["navn"] == "Udelys – indkørsel" and r["ikon"] == "mdi:outdoor-lamp" and r["kan_fjernes"]
     assert r["handlinger"] == [{"id": "normalt", "navn": "Normalt"}, {"id": "bevaegelse", "navn": "Kun ved bevægelse"},
                                {"id": "slukket", "navn": "Slukket"}]
     assert set(r["celler"].values()) == {"bevaegelse"}  # as every day

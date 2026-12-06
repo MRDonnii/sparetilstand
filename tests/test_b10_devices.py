@@ -87,8 +87,8 @@ async def test_refused_devices(hass, calls, monkeypatch):  # noqa: F811
                  {"entity_id": "input_boolean.decor_auto", "handlinger": {"Let": "laveste"}}):
         with pytest.raises(ServiceValidationError):
             await add(hass, **data)
-    with pytest.raises(ServiceValidationError):  # not a device that can be removed
-        await hass.services.async_call(DOMAIN, "fjern_enhed", {"del": "udsugning"}, blocking=True)
+    with pytest.raises(ServiceValidationError):  # unknown row cannot be removed
+        await hass.services.async_call(DOMAIN, "fjern_enhed", {"del": "ukendt_raekke"}, blocking=True)
     res = await add(hass, entity_id="select.mode", vaerdi="b")
     assert res["del"].startswith("custom_")
 
@@ -105,8 +105,8 @@ async def test_screens_per_entity_and_classic_removal(hass, calls, monkeypatch):
     ids = [r["id"] for r in m["raekker"]]
     assert "lys" not in ids and "skaerm" not in ids and {"skaerm:light.screen1", "skaerm:light.screen2"} <= set(ids)
     rows = {r["id"]: r for r in m["raekker"]}
-    assert rows["skaerm:light.screen1"]["kan_fjernes"] and not rows["udsugning"]["kan_fjernes"]
-    assert rows["stik:switch.console"]["kan_fjernes"] and not rows["ventilation"]["kan_fjernes"]
+    assert rows["skaerm:light.screen1"]["kan_fjernes"] and rows["udsugning"]["kan_fjernes"]
+    assert rows["stik:switch.console"]["kan_fjernes"] and rows["ventilation"]["kan_fjernes"]
     assert "lock" in m["kan_tilfoejes"]["forbudte"] and "switch" in m["kan_tilfoejes"]["domains"]
     await eng.set_cell("skaerm:light.screen2", "Fuld", "ror_ikke")
     await eng.set_option("level", "Fuld")
