@@ -176,11 +176,39 @@ class Period:
     d: float  # seconds over the limit
 
 
-def periods(slots: list[Slot], limit: float, gap_s: float) -> list[Period]:
+def day_limits(slots: list[Slot], limit: float, spread: float, tz: tzinfo) -> dict[str, float]:
+    """Effective price limit per local day when `spread > 0`: on a day where max - min >= spread,
+    the day's start limit drops to min(limit, min + spread) so big intraday swings still save."""
+    if spread <= 0:
+        return {}
+    bounds: dict[str, list[float]] = {}
+    for x in slots:
+        dag = _day(x.s, tz)
+        b = bounds.get(dag)
+        if b is None:
+            bounds[dag] = [x.p, x.p]
+        else:
+            b[0] = min(b[0], x.p)
+            b[1] = max(b[1], x.p)
+    out: dict[str, float] = {}
+    for dag, (lo, hi) in bounds.items():
+        if hi - lo >= spread:
+            out[dag] = min(limit, round(lo + spread, 4))
+    return out
+
+
+def periods(
+    slots: list[Slot],
+    limit: float,
+    gap_s: float,
+    day_limits_map: dict[str, float] | None = None,
+    tz: tzinfo | None = None,
+) -> list[Period]:
     out: list[Period] = []
     cur: Period | None = None
     for x in slots:
-        if x.p < limit:
+        lim = day_limits_map.get(_day(x.s, tz), limit) if (day_limits_map and tz) else limit
+        if x.p < lim:
             continue
         if cur is not None and x.s - cur.e <= gap_s:
             cur = Period(cur.s, x.e, max(cur.m, x.p), cur.d + (x.e - x.s))
@@ -290,12 +318,14 @@ class PlanSettings:
     hold_min: float = 30.0
     # 0.1.0b10: the limits of level 2..N (None: (auto_mellem, auto_fuld), i.e. 3 levels as before)
     limits: tuple[float, ...] | None = None
+    spread: float = 0.0
 
 
 def build_plan(slots: list[Slot], cfg: PlanSettings, tz: tzinfo) -> dict[str, list[dict[str, Any]]]:
     gap = cfg.gap_min * 60
     min_day = cfg.min_hours * 3600
-    dyre = days(periods(slots, cfg.limit, gap), None, min_day, cfg.always, tz)
+    dlim = day_limits(slots, cfg.limit, cfg.spread, tz) if cfg.spread > 0 else None
+    dyre = days(periods(slots, cfg.limit, gap, day_limits_map=dlim, tz=tz), None, min_day, cfg.always, tz)
     if cfg.when == WHEN_TOP:
         top = days(periods(slots, cfg.always, gap), True, min_day, cfg.always, tz)
         topdays = {p["dag"] for p in top}

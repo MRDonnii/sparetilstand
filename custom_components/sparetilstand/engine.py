@@ -12,7 +12,7 @@ import time
 from collections import deque
 from datetime import datetime, timedelta
 from itertools import pairwise
-from typing import Any
+from typing import Any, ClassVar
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STARTED, EVENT_STATE_CHANGED, STATE_ON
@@ -551,8 +551,10 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
 
     # Services that only switch something (back) on: allowed on "never touch" entities, so a device added to that list
     # while it was off is still put back.
-    ON_SERVICES = {("homeassistant", "turn_on"), ("switch", "turn_on"), ("light", "turn_on"), ("fan", "turn_on"),
-                   ("input_boolean", "turn_on")}
+    ON_SERVICES: ClassVar[set[tuple[str, str]]] = {
+        ("homeassistant", "turn_on"), ("switch", "turn_on"), ("light", "turn_on"), ("fan", "turn_on"),
+        ("input_boolean", "turn_on"),
+    }
 
     def never_touch(self) -> set[str]:
         """0.1.0b12: entities the user listed under "Rør aldrig disse"; call() refuses to switch them off/change them."""
@@ -785,7 +787,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             loc = dt_util.as_local(dt_util.utc_from_timestamp(last))
             day_end = loc.hour == 0 and loc.minute == 0  # the live list ends at midnight: tomorrow's list is missing
             real = P.merge_slots(real, [x for x in cache if (x.e <= first and x.e > since) or (day_end and x.s >= last)])
-            keep = [[x.s, x.e, x.p] for x in real if x.e > since][:800]
+            keep = [[x.s, x.e, x.p] for x in real if x.e > since][-800:]
             if keep != self.data.get("price_cache"):
                 self.data["price_cache"] = keep
             self.data["no_price_since"] = 0.0
@@ -813,7 +815,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         return P.PlanSettings(
             limit=n("pris_graense"), min_hours=n("mindste_timer"), always=n("altid_over"), gap_min=n("hul_minutter"),
             when=self.data["when"], level=self.selected_level(), auto_mellem=n("auto_mellem"), auto_fuld=n("auto_fuld"),
-            hold_min=n("auto_hold_min"), limits=tuple(self.auto_limits()),
+            hold_min=n("auto_hold_min"), limits=tuple(self.auto_limits()), spread=n("prisspring"),
         )
 
     def compute_plan(self) -> None:
@@ -1444,7 +1446,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         try:
             ov -= self.profile_al_entities()  # 0.1.0b24: the profile wins over "switched on from outside"
         except Exception:  # noqa: BLE001
-            pass
+            _LOGGER.debug("Sparetilstand: profile_al_entities failed", exc_info=True)
         for cp in self.custom_parts():
             act = self.cell(cp.key, level)
             cp.target = {ACT_OFF: "off", ACT_CONFIRM: "off", ACT_ON: "on"}.get(act)

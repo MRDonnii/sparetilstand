@@ -123,9 +123,19 @@ class MachinesMixin:
     def _horizon(self) -> float:
         return max((float(s.e) for s in self.slots), default=0.0)
 
-    def _best(self, now: float, latest: float, dur: float) -> tuple[float, float] | None:
+    def _other_machine_windows(self, exclude_row: str | None = None) -> list[tuple[float, float]]:
+        return [
+            (float(j["start"]), float(j["slut"]))
+            for r, j in self.machine_jobs().items()
+            if r != exclude_row and j.get("status") in (ST_NEW, ST_WAIT, ST_RUN) and j.get("start") and j.get("slut")
+        ]
+
+    def _best(self, now: float, latest: float, dur: float, exclude_row: str | None = None) -> tuple[float, float] | None:
         end = min(latest, self._horizon())
-        return E.best_start(self.slots, now, end, dur, step=900.0) if end - now >= dur else None
+        if end - now < dur:
+            return None
+        avoid = self._other_machine_windows(exclude_row)
+        return E.best_start(self.slots, now, end, dur, step=900.0, avoid=avoid or None)
 
     def _price_now_for(self, now: float, dur: float) -> float | None:
         return E.average_price(self.slots, now, now + dur)
@@ -149,7 +159,7 @@ class MachinesMixin:
         now = time.time()
         dur = minutes * 60
         last = latest_ts(latest, now, minutes, tz)
-        best = self._best(now, last, dur)
+        best = self._best(now, last, dur, exclude_row=row)
         if best is None:
             if self._horizon() < now + dur:
                 raise ValueError("Der er ingen elpriser for den tid endnu – prøv igen senere")
@@ -209,7 +219,7 @@ class MachinesMixin:
                     jobs.pop(row, None)
                     self.log(f"{j['navn']} er tændt i hånden – den planlagte start er droppet")
                     continue
-                self._machine_replan(j, now, tz)
+                self._machine_replan(row, j, now, tz)
                 if now >= float(j["start"]):
                     if await self._machine_on(j, ent):
                         j["status"] = ST_RUN
@@ -234,13 +244,13 @@ class MachinesMixin:
                 self._real_task = prev
         return await self.call("homeassistant", "turn_on", {"entity_id": ent})
 
-    def _machine_replan(self, j: dict[str, Any], now: float, tz: Any) -> None:
+    def _machine_replan(self, row: str, j: dict[str, Any], now: float, tz: Any) -> None:
         """New prices (tomorrow's arrive in the afternoon): look again for a cheaper start, unless it is about to start."""
         hz = self._horizon()
         if hz <= float(j.get("horisont") or 0) + 1 or float(j["start"]) - now < 900:
             return
         j["horisont"] = hz
-        best = self._best(now, float(j["senest"]), float(j["varighed"]))
+        best = self._best(now, float(j["senest"]), float(j["varighed"]), exclude_row=row)
         if best is None or best[1] >= float(j.get("pris") or 1e9) - 0.005 or abs(best[0] - float(j["start"])) < 60:
             return
         j.update(start=best[0], slut=best[0] + float(j["varighed"]), pris=round(best[1], 3))

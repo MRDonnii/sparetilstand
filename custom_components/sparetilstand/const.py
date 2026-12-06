@@ -170,6 +170,7 @@ FORBIDDEN_DOMAINS = {"lock", "alarm_control_panel", "camera", "siren", "lawn_mow
 # Number settings: key -> (default, min, max, step, unit, icon)
 NUMBERS: dict[str, tuple[float, float, float, float, str | None, str]] = {
     "pris_graense": (5.0, 0.0, 30.0, 0.25, "kr/kWh", "mdi:cash-lock"),
+    "prisspring": (0.0, 0.0, 20.0, 0.25, "kr/kWh", "mdi:chart-bell-curve-cumulative"),
     "mindste_timer": (4.0, 0.0, 24.0, 0.5, "h", "mdi:timer-sand"),
     "altid_over": (8.0, 0.0, 50.0, 0.25, "kr/kWh", "mdi:alert-octagon"),
     "auto_mellem": (6.5, 0.0, 50.0, 0.25, "kr/kWh", "mdi:gauge"),

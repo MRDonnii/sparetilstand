@@ -572,15 +572,31 @@ def runs_from_5min(rows: list[tuple[float, float]], on_w: float = 5.0, gap_s: fl
     return [r for r in out if r[1] - r[0] >= 900 and r[2] >= 0.05]
 
 
-def best_start(slots: list[Any], earliest: float, latest_end: float, duration: float, step: float = 900.0) -> tuple[float, float] | None:
-    """Cheapest start (start ts, average price) for a run of `duration` s inside [earliest, latest_end]."""
+def best_start(
+    slots: list[Any],
+    earliest: float,
+    latest_end: float,
+    duration: float,
+    step: float = 900.0,
+    avoid: list[tuple[float, float]] | None = None,
+    avoid_tol: float = 0.10,
+) -> tuple[float, float] | None:
+    """Cheapest start (start ts, average price) for a run of `duration` s inside [earliest, latest_end].
+    When `avoid` intervals are given (other planned machines), a non-overlapping window that is at most
+    `avoid_tol` kr/kWh dearer is preferred so machines do not stack on top of each other unnecessarily."""
     best: tuple[float, float] | None = None
+    best_clear: tuple[float, float] | None = None
     t = earliest - (earliest % step) + (step if earliest % step else 0)
     while t + duration <= latest_end:
         avg = average_price(slots, t, t + duration)
-        if avg is not None and (best is None or avg < best[1] - 1e-9):
-            best = (t, avg)
+        if avg is not None:
+            if best is None or avg < best[1] - 1e-9:
+                best = (t, avg)
+            if avoid and not any(t < e and t + duration > s for s, e in avoid) and (best_clear is None or avg < best_clear[1] - 1e-9):
+                best_clear = (t, avg)
         t += step
+    if best is not None and best_clear is not None and best_clear[1] <= best[1] + max(avoid_tol, 0.0) + 1e-9:
+        return best_clear
     return best
 
 

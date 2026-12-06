@@ -1989,7 +1989,10 @@ class ExtrasMixin:
                 nxt = P.ts(p["start"])
                 break
         hours = float(self.options.get(CONF_PREHEAT_HOURS, 2))
-        window = bool(d.get("preheat_on")) and not d["on"] and nxt is not None and nxt - hours * 3600 <= now
+        from .prepare import cheap_at  # noqa: PLC0415
+
+        cheap_now = cheap_at(self.slots, self.plan.get("dyre") or [], self.number("pris_graense"), now)
+        window = bool(d.get("preheat_on")) and not d["on"] and nxt is not None and nxt - hours * 3600 <= now and cheap_now
         heat_saved = d["saved"].get(PART_HEAT)
         heat_climates = {u[HP_CLIMATE] for u in self.options.get(CONF_HEAT_PUMPS, [])} if heat_saved else set()
         # Put back what is no longer wanted (the house is "charged" when the period starts).
@@ -2019,6 +2022,9 @@ class ExtrasMixin:
                 continue
             new = round(min(t + deg, top) * 2) / 2
             if new <= t:
+                continue
+            if self.simulating:
+                self.log(f"(prøvekørsel) ville forvarme: {c} {t} → {new} °C før kl. {datetime.fromtimestamp(nxt, dt_util.get_default_time_zone()).strftime('%H.%M')}")
                 continue
             await self.call("climate", "set_temperature", {"entity_id": c, "temperature": new})
             ph[c] = {"o": t, "s": new, "end": nxt}
