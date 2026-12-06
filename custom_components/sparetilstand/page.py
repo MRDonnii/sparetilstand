@@ -72,6 +72,8 @@ CARD_KEYS = {
 }
 SETTINGS = [
     ("pris_graense", "Prisgrænse", "Over den er strømmen dyr (og Let starter)"),
+    ("prisspring", "Dagens prisspring",
+     "Sænker automatisk dagens grænse til billigste time + prisspring på dage med store udsving (0 = fra)"),
     ("mindste_timer", "Mindste tid over grænsen", "Så længe skal det være dyrt på en dag"),
     ("altid_over", "Kør altid ved pris over", None),
     ("auto_mellem", "Automatisk: Mellem fra", None),
