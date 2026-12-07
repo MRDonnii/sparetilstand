@@ -46,6 +46,26 @@ def _slots_from_stats(rows: list[dict[str, Any]]) -> list[P.Slot]:
     return P.clean_slots(out)
 
 
+def _slots_from_changes(changes: list[tuple[float, str]], end_ts: float) -> list[P.Slot]:
+    """Convert recorder state changes [(ts, state)] into hourly average price slots."""
+    pts: list[tuple[float, float]] = []
+    for ts, st in sorted(changes, key=lambda x: x[0]):
+        try:
+            p = float(st)
+        except (TypeError, ValueError):
+            continue
+        pts.append((float(ts), p))
+    if not pts:
+        return []
+    raw: list[P.Slot] = []
+    for i, (ts, p) in enumerate(pts):
+        nxt = pts[i + 1][0] if i + 1 < len(pts) else end_ts
+        e = min(nxt, ts + 3600.0)
+        if e > ts:
+            raw.append(P.Slot(ts, e, p))
+    return P.to_hours(P.clean_slots(raw))
+
+
 def _periods_hours(periods: list[dict[str, Any]]) -> float:
     return sum(max(0.0, P.ts(p["slut"]) - P.ts(p["start"])) / 3600.0 for p in periods)
 
@@ -106,6 +126,13 @@ async def simulate_what_if(
             hist_slots = _slots_from_stats(stats.get(price_ent) or [])
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Sparetilstand: what_if stats read failed", exc_info=True)
+        if len(hist_slots) < 12:
+            try:
+                end_dt = dt_util.utcnow()
+                changes = await eng._read_changes({price_ent}, end_dt - timedelta(days=days), end_dt)  # noqa: SLF001
+                hist_slots = _slots_from_changes(changes.get(price_ent) or [], end_dt.timestamp())
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Sparetilstand: what_if history read failed", exc_info=True)
     if len(hist_slots) < 12:
         hist_slots = P.to_hours(eng.slots) if eng.slots else []
         source = "aktuelle_priser"

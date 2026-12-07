@@ -996,6 +996,7 @@ class HeatPart(Part):
 
 # ---------------------------------------------------------------------------------------------- ventilation
 ESC_SAVE, ESC_STEP, ESC_NORMAL = 0, 1, 2
+VENT_MODE_HOLD_S = 45 * 60  # 0.1.0b40: wait at least 45 min between price-driven step/lowest mode changes
 
 
 def vent_need(
@@ -1193,6 +1194,7 @@ class VentPart(Part):
         saved.update(nn=t["n"], nx=t["x"], nl=t["l"])
         if self.mode_override is not None:
             saved["lm"] = self.lowest_mode
+        saved["lm_t"] = time.time()
         await self.engine.pre_save(self.key, saved)  # 0.1.0b20: on disk before anything is set
         await self._write(saved, t)
         return saved
@@ -1219,11 +1221,14 @@ class VentPart(Part):
             saved = await self._write_kept(saved, t)
         if (self.mode_override is not None or "lm" in saved) and bool(
             saved.get("lm", self.opts.get(CONF_VENT_SAVE_MODE) == VENT_LOWEST)) != self.lowest_mode:
-            # 0.1.0b10: another level with another ventilation choice (one step down / lowest).
-            esc = int(saved.get("esc", ESC_SAVE))
-            t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
-            saved = dict(saved, nn=t["n"], nx=t["x"], nl=t["l"], lm=self.lowest_mode)
-            saved = await self._write_kept(saved, t)
+            now = time.time()
+            auto_mode = self.engine.data.get("level") == "Automatisk efter pris"
+            if not auto_mode or now - float(saved.get("lm_t") or saved.get("_t") or 0) >= VENT_MODE_HOLD_S:
+                # 0.1.0b10 / 0.1.0b40: another level with another ventilation choice, calmed in auto mode.
+                esc = int(saved.get("esc", ESC_SAVE))
+                t = vent_targets(saved, esc, self.lowest_mode, int(self.opts.get(CONF_VENT_LOWEST, 1)))
+                saved = dict(saved, nn=t["n"], nx=t["x"], nl=t["l"], lm=self.lowest_mode, lm_t=now)
+                saved = await self._write_kept(saved, t)
         esc, why, fresh = self.safety(saved)
         if esc == saved.get("esc", ESC_SAVE) and why == saved.get("why", "") and not (fresh and esc):
             return saved
