@@ -72,3 +72,21 @@ async def test_what_if_falls_back_to_recorder_history(hass, calls, monkeypatch):
     assert res["ok"] is True
     assert res["kilde"] == "historik"
     assert res["dage"] >= 9.0
+
+
+async def test_room_actions_follows_active_level_in_auto(hass, calls, monkeypatch):  # noqa: F811
+    set_world(hass, price_fn=lambda s: 5.5)
+    opts = {**OPTIONS, "dim_areas": ["stue"]}
+    _, eng = await setup(hass, monkeypatch, dry=False, options=opts, calls=calls)
+    eng.data["profiles"] = {"stue": {"lys": ["light.outdoor_spot"], "pct": 25}}
+    eng.data["profiles_on"] = True
+    await eng.set_cell("rum:stue", "Let", "normalt")
+    await eng.set_cell("rum:stue", "Mellem", "preset")
+    eng.data["level"] = "Automatisk efter pris"
+    eng.data["active_level"] = "Let"
+    eng.data["on"] = True
+    assert eng.room_actions("Let").get("stue") == "normalt"
+    assert "stue" not in eng.profile_rooms()
+    eng.data["active_level"] = "Mellem"
+    assert eng.room_actions("Mellem").get("stue") == "preset"
+    assert "stue" in eng.profile_rooms()

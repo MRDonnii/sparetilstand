@@ -291,12 +291,15 @@ class CellsMixin:
         return out
 
     def room_actions(self, level: str | None) -> dict[str, str]:
-        """Rooms with a stored cell (for the active level, or the auto light level in Automatisk): area -> action."""
-        lvl = self.auto_light_level() if self._auto() else (level if level in LEVELS else self.levels()[0])
+        """Rooms with a stored cell (for the active level when set, else the auto light level): area -> action."""
+        active = level if level in LEVELS else self.levels()[0]
+        fallback = self.auto_light_level() if self._auto() else active
         out = {}
         for k, v in self.cells().items():
-            if k.startswith("rum:") and isinstance(v, dict) and isinstance(v.get(lvl), str):
-                out[k[4:]] = v[lvl]
+            if k.startswith("rum:") and isinstance(v, dict):
+                act = v.get(active) if isinstance(v.get(active), str) else v.get(fallback)
+                if isinstance(act, str):
+                    out[k[4:]] = act
         if level == self.data.get("active_level"):
             out.update(self.away_rooms())  # 0.1.0b22: "Når ingen er hjemme"
         return out
