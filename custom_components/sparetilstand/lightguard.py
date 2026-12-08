@@ -81,13 +81,18 @@ class LightGuard:
         self.wait = asyncio.sleep
         self.failed: dict[str, float] = {}  # lamp -> when it failed three times (rests for FAILED_REST_S)
         self.notified: dict[str, tuple[str, ...]] = {}  # area -> lamps in its notification
+        self._dismissed: set[str] = set()  # areas already dismissed since startup/reload
 
     def cancel_all(self) -> None:
         self.requests.clear()
+        for area in list(self.notified):
+            self.engine.task(self._clear(area), "sparetilstand_clear_notify")
 
     async def _clear(self, area: str) -> None:
         """The room follows its scene: forget its notification (and its lamps' rest)."""
-        if self.notified.pop(area, None) is not None:
+        was_notified = self.notified.pop(area, None) is not None
+        if was_notified or area not in self._dismissed:
+            self._dismissed.add(area)
             await self.engine.call("persistent_notification", "dismiss",
                                    {"notification_id": f"sparetilstand_lys_{area}"}, check=False)
 

@@ -62,6 +62,9 @@ def normalise(raw: Any) -> dict[str, dict[str, Any]]:
             "lamper": lamper,
             # 0.1.0b9: a Home Assistant scene with the room's preset (edited in HA's own scene editor).
             "scene": p.get("scene") if isinstance(p.get("scene"), str) and p.get("scene", "").startswith("scene.") else None,
+            "al_switches": list(dict.fromkeys(e for e in (p.get("al_switches") or []) if isinstance(e, str) and e.startswith("switch."))),
+            "presence": list(dict.fromkeys(e for e in (p.get("presence") or []) if isinstance(e, str) and e.startswith("binary_sensor."))),
+            "all_lights": list(dict.fromkeys(e for e in (p.get("all_lights") or []) if isinstance(e, str) and e.startswith("light."))),
         }
         if seen is not None:
             out[area]["niveau_n"] = min(max(seen, 1), LEVEL_COUNT_MAX)

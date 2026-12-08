@@ -143,7 +143,7 @@ MATRIX_KEYS = {"p": PART_DECOR, "s": PART_SCREEN, "k": PART_PLUGS, "u": PART_EXH
 PART_TO_KEY = {v: k for k, v in MATRIX_KEYS.items()} | {PART_LIGHT: "l"}
 
 DEFAULT_MATRIX: dict[str, dict[str, object]] = {
-    LEVEL_LET: {"l": LIGHT_NORMAL, "p": 1, "s": 1, "k": 1, "u": 1, "v": 0, "e": 0},
+    LEVEL_LET: {"l": LIGHT_DIM, "p": 1, "s": 1, "k": 1, "u": 1, "v": 0, "e": 0},
     LEVEL_MELLEM: {"l": LIGHT_DIM, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
     LEVEL_FULD: {"l": LIGHT_OFF, "p": 1, "s": 1, "k": 1, "u": 1, "v": 1, "e": 1},
     # 0.1.0b10: levels 4/5 start like Høj (everything off). 0.1.0b13: their light is Svagt (the room presets), not

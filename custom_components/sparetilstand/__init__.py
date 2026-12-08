@@ -99,7 +99,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         return {"rum": out}
 
     async def _set_profile(call: ServiceCall) -> None:
-        vals = {k: call.data.get(k) for k in ("lys", "pct", "mork", "altid", "niveauer", "lux", "lux_max", "scene")}
+        vals = {k: call.data.get(k) for k in ("lys", "pct", "mork", "altid", "niveauer", "lux", "lux_max", "scene", "presence")}
         for eng in _engines(hass):
             await eng.set_profile(call.data["area_id"], vals)
 
@@ -230,6 +230,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         schema=vol.Schema(
             {
                 vol.Required("area_id"): cv.string,
+                vol.Optional("presence"): cv.entity_ids,
                 vol.Optional("lys"): cv.entity_ids,
                 vol.Optional("pct"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
                 vol.Optional("mork"): cv.boolean,
@@ -238,6 +239,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 vol.Optional("lux"): vol.Any(None, cv.entity_id),
                 vol.Optional("lux_max"): vol.Coerce(float),
                 vol.Optional("scene"): vol.Any(None, cv.entity_id),
+                vol.Optional("al_switches"): cv.entity_ids,
+                vol.Optional("presence"): cv.entity_ids,
+                vol.Optional("all_lights"): cv.entity_ids,
             }
         ),
     )
@@ -316,6 +320,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     hass.services.async_register(DOMAIN, "proev_igen", _retry_checks, schema=vol.Schema({}),
                                  supports_response=SupportsResponse.OPTIONAL)
+
+    async def _restore_dev(call: ServiceCall) -> None:
+        for eng in _engines(hass):
+            await eng.restore_deviation(call.data["id"])
+
+    hass.services.async_register(DOMAIN, "gendan_afvigelse", _restore_dev,
+                                 schema=vol.Schema({vol.Required("id"): cv.string}))
 
     # 0.1.0b21: pause, skip a period, lock the level for a day, answer a question from the card
     async def _pause(call: ServiceCall) -> ServiceResponse:

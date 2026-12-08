@@ -176,6 +176,7 @@ class SpareSensor(SpareEntity, SensorEntity):
                 "lysprofiler_til": bool(d.get("profiles_on")),
                 "lysprofil_rum": e.profile_rooms(),
                 "lysprofiler": e.profiles_view(),
+                "afvigelser": e.deviations(),
                 "funktioner": {
                     "lysprofiler": bool(d.get("profiles_on")), "dagsrapport": bool(d.get("report", True)),
                     "tomt_hus_fuld": bool(d.get("away_full")), "maskineforslag": bool(d.get("machines_on")),

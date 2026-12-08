@@ -239,7 +239,8 @@ class ControlMixin:
     def profile_al_entities(self) -> set[str]:
         """The Adaptive Lighting switches of the rooms whose light profile is in use now: the profile wins, they stay
         off (0.1.0b21 – no on/off ping-pong with an AL row that says "leave/put back" on that level)."""
-        rooms = self.profile_rooms()
+        # Claude AI 2026-12-08: not a room switched on at the wall - there Adaptive Lighting stays on.
+        rooms = set(self.profile_rooms()) - self.held_rooms()
         if not rooms:
             return set()
         lamps = [e for r in rooms for e in (self.profiles().get(r) or {}).get("lys") or []]

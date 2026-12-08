@@ -263,6 +263,8 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                 part = CustomPart(self, cfg)
                 self.parts[part.key] = part
         self.slots: list[P.Slot] = []
+        self._prev_prof_rooms: set[str] | None = None
+        self._boot_t: float = time.monotonic()
         self.real_end = 0.0  # 0.1.0b13: end of the last real price (later slots are forecast guesses)
         self._restore_now = False  # True when removing the integration: put everything back at once
         self.plan: dict[str, list[dict[str, Any]]] = {"perioder": [], "dyre": []}
@@ -430,6 +432,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         self._unsubs.append(hass.bus.async_listen("automation_triggered", self._on_automation))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_override,
                                                   event_filter=self._override_filter))
+        self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_al_switch_changed))
         watch = [e for e in self.watch_entities() if e]
         if watch:
             self._unsubs.append(async_track_state_change_event(hass, watch, self._on_watched))
@@ -511,6 +514,35 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         if self._debouncer is None:
             return
         self.task(self._debouncer.async_call(), "sparetilstand_state")
+
+    @callback
+    def _on_al_switch_changed(self, event: Event) -> None:
+        if self._stopping or self.dry_run:
+            return
+        eid = event.data.get("entity_id")
+        ns = event.data.get("new_state")
+        os_ = event.data.get("old_state")
+        if not eid or ns is None or ns.state != STATE_ON:
+            return
+        if eid.startswith("light.") and os_ is not None and os_.state in ("unavailable", "unknown"):
+            # Claude AI 2026-12-08: a lamp coming back online only concerns its own room.
+            rooms = set(self.profile_rooms()) & {self.lights_in_areas(set(self.profile_rooms())).get(eid)}
+            if rooms:
+                self.task(self.sync_profile_rooms(set(), rooms, startup=True), "sparetilstand_boot_light_sync")
+            return
+        area = self.al_switch_map().get(eid)
+        if not area or area not in self.profile_rooms() or area in self.held_rooms():
+            return
+
+        async def _turn_off_al() -> None:
+            if not ns.context.parent_id:
+                await asyncio.sleep(5)
+            if area in self.profile_rooms() and area not in self.held_rooms() and not self.dry_run:
+                cur = self.hass.states.get(eid)
+                if cur is not None and cur.state == STATE_ON:
+                    await self.call("switch", "turn_off", {"entity_id": eid}, check=False)
+
+        self.task(_turn_off_al(), f"sparetilstand_al_off_{area}")
 
     @callback
     def request_run(self, reason: str = "change") -> None:
@@ -1369,6 +1401,23 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             await self.al_guard()  # 0.1.0b21: Adaptive Lighting back as before, retried while Sparetilstand is off
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Sparetilstand: Adaptive Lighting guard failed")
+        try:
+            cur_prof_rooms = set(self.profile_rooms())
+            if self._prev_prof_rooms is None:
+                self._prev_prof_rooms = cur_prof_rooms
+                if cur_prof_rooms:
+                    await self.sync_profile_rooms(set(), cur_prof_rooms, startup=True)
+                    # Re-check 45s later for Zigbee/MQTT bulbs that wake up late from unavailable after HA restart
+                    self._unsubs.append(async_call_later(
+                        self.hass, 45,
+                        lambda _now: self.task(self.sync_profile_rooms(set(), set(self.profile_rooms()), startup=True), "sparetilstand_startup_sync"),
+                    ))
+            elif cur_prof_rooms != self._prev_prof_rooms:
+                prev = self._prev_prof_rooms
+                self._prev_prof_rooms = cur_prof_rooms
+                await self.sync_profile_rooms(prev, cur_prof_rooms, startup=False)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Sparetilstand: sync_profile_rooms failed")
         if on and (d["light"] == LIGHT_DIM or self.profile_rooms() or self.room_actions(level)):
             await self._dim()
         await self.handle_preheat()
@@ -1912,7 +1961,11 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
         if not d["on"]:
             return
         since = float(d.get("light_since") or 0)
-        rooms = set(self.profile_rooms())
+        # Claude AI 2026-12-08: a room switched on at the wall (input_boolean.spare_kontakt_<area>) keeps its
+        # normal light - no capping and no switching off until the override ends.
+        held = self.held_rooms()
+        held_lights = set(self.lights_in_areas(held)) if held else set()
+        rooms = set(self.profile_rooms()) - held
         prof = self.profiles()
         caps: dict[int, list[str]] = {}
         bcaps: dict[int, list[str]] = {}  # 0.1.0b24: capped at the scene's own brightness for that lamp (0-255)
@@ -1927,7 +1980,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
             pct = int(self.number("svagt_procent"))
             room_lights = self._room_lights_cache(rooms)
             for e in targets:
-                if e in room_lights:
+                if e in room_lights or e in held_lights:
                     continue
                 st = self.hass.states.get(e)
                 if st is None or st.state != STATE_ON:

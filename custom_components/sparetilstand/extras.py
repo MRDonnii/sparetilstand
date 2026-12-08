@@ -86,7 +86,7 @@ if TYPE_CHECKING:
 COUNT_RULES = 33
 # Heat pump modes that mean "running" (same as parts.RUNNING_HVAC).
 RUNNING_MODES = ("heat", "heat_cool", "cool", "dry", "fan_only", "auto")
-FADE_PLATFORMS = ("hue",)  # 0.1.0b24: bulbs that fade up cleanly from off (others get no fade by default)
+FADE_PLATFORMS = ("hue", "mqtt")  # 0.1.0b24+: bulbs that fade up cleanly from off (Hue + Z2M/MQTT)
 _LOGGER = logging.getLogger(__name__)
 
 ENERGY_UNITS = {"kWh": 1.0, "Wh": 0.001, "MWh": 1000.0}
@@ -1237,9 +1237,14 @@ class ExtrasMixin:
         return None
 
     def no_power(self, row: str) -> bool:
-        """A custom part marked "uses no power itself" (e.g. an Adaptive Lighting switch): it needs no meter."""
+        """A custom part marked "uses no power itself" (e.g. an Adaptive Lighting switch) or a helper domain: it needs no meter."""
         cp = self.parts.get(row) if row.startswith("custom_") else None
-        return cp is not None and bool(getattr(cp, "cfg", {}).get("no_power"))
+        if cp is None:
+            return False
+        if bool(getattr(cp, "cfg", {}).get("no_power")):
+            return True
+        eid = getattr(cp, "entity", "") or getattr(cp, "cfg", {}).get("entity", "") or ""
+        return eid.split(".", 1)[0] in ("input_boolean", "input_select", "input_number", "automation")
 
     def method_text(self, row: str, src: dict[str, Any]) -> str:
         if self.no_power(row) and not src.get("ids"):
@@ -1609,7 +1614,7 @@ class ExtrasMixin:
 
     def profile_rooms(self, ignore_dry: bool = False) -> list[str]:
         d = self.data
-        if not d.get("on") or not d.get("profiles_on") or (self.dry_run and not ignore_dry):
+        if not d.get("on") or not d.get("profiles_on") or (self.dry_run and not ignore_dry) or d.get("light") == LIGHT_NORMAL:
             return []
         # 0.1.0b9: in "Automatisk efter pris" the rooms do not depend on the auto level (no change when it moves).
         rooms = LP.active_rooms(self.profiles(), d["light"], d.get("active_level"), any_level=d["level"] == LEVEL_AUTO)
@@ -1631,21 +1636,11 @@ class ExtrasMixin:
         return int(v) if v == int(v) else v
 
     def fade_for(self, lamps: list[str], p: dict[str, Any] | None = None) -> float:
-        """0.1.0b24: the fade for these lamps. A room's own "fade" (profile) wins; else "Fade ved tænding" only when
-        every lamp is a Hue lamp – other bulbs (e.g. Matter/Zigbee bulbs) can start at their last brightness during
-        a fade, so they get no fade (the safe default). Lamps not in the registry count as not Hue."""
+        """Return the room's configured fade (profile) or global 'Fade ved tænding' for all lamps."""
         if isinstance(p, dict) and isinstance(p.get("fade"), (int, float)):
             v = max(0.0, min(5.0, float(p["fade"])))
             return int(v) if v == int(v) else v
-        v = self.fade_s()
-        if not v:
-            return 0
-        reg = er.async_get(self.hass)
-        for e in self._leaf_lights(list(lamps)) or list(lamps):
-            ent = reg.async_get(e)
-            if ent is None or ent.platform not in FADE_PLATFORMS:
-                return 0
-        return v
+        return self.fade_s()
 
     def _leaf_lights(self, ids: list[str]) -> list[str]:
         """The single lamps behind `ids` (light groups expanded, the groups themselves left out)."""
@@ -1917,7 +1912,7 @@ class ExtrasMixin:
     async def set_profile(self, area: str, values: dict[str, Any]) -> None:
         prof = dict(self.data.get("profiles") or {})
         cur = dict(prof.get(area, {}))
-        if ("pct" in values or "lys" in values) and "lamper" not in values:
+        if (values.get("pct") is not None or values.get("lys") is not None) and values.get("lamper") is None:
             cur.pop("lamper", None)  # edited by hand: one level for the room again
         prof[area] = {**cur, **{k: v for k, v in values.items() if v is not None}}
         if values.get("niveauer") is not None:
@@ -1952,6 +1947,134 @@ class ExtrasMixin:
                 out[a] = s
         return out
 
+    def _room_candidates(self, area_id: str, area_name: str) -> dict[str, list[dict[str, str]]]:
+        """Return Adaptive Lighting switches, presence sensors and light groups relevant to this room for the GUI."""
+        tokens = [t for t in re.split(r"[^a-z0-9]+", f"{area_id} {area_name}".lower()) if len(t) >= 3]
+        ent_reg = er.async_get(self.hass)
+        in_area = {e.entity_id for e in ent_reg.entities.values() if e.area_id == area_id}
+        al_out: list[tuple[int, dict[str, str]]] = []
+        pr_out: list[tuple[int, dict[str, str]]] = []
+        gr_out: list[tuple[int, dict[str, str]]] = []
+        for st in self.hass.states.async_all():
+            eid = st.entity_id
+            low = f"{eid} {st.name or ''}".lower()
+            score = 2 if eid in in_area else (1 if any(t in low for t in tokens) else 0)
+            if eid.startswith("switch.") and "adaptive_lighting" in eid and not any(
+                x in eid for x in ("adapt_brightness", "adapt_color", "sleep_mode", "detect_non_ha")
+            ):
+                al_out.append((score, {"id": eid, "navn": st.name or eid}))
+            elif eid.startswith("binary_sensor.") and (
+                st.attributes.get("device_class") in ("occupancy", "motion", "presence")
+                or any(k in eid for k in ("presence", "motion", "occupancy"))
+            ) and score > 0:
+                pr_out.append((score, {"id": eid, "navn": st.name or eid}))
+            elif eid.startswith("light.") and isinstance(st.attributes.get("entity_id"), (list, tuple)) and score > 0:
+                gr_out.append((score, {"id": eid, "navn": st.name or eid}))
+        sort_key = lambda item: (-item[0], item[1]["navn"].lower())
+        return {
+            "al": [x[1] for x in sorted(al_out, key=sort_key)],
+            "presence": [x[1] for x in sorted(pr_out, key=sort_key)],
+            "grupper": [x[1] for x in sorted(gr_out, key=sort_key)],
+        }
+
+    def al_switch_map(self) -> dict[str, str]:
+        """Map every configured Adaptive Lighting switch entity_id -> area_id."""
+        out: dict[str, str] = {}
+        for area, p in self.profiles().items():
+            for sw in p.get("al_switches") or []:
+                out[sw] = area
+        return out
+
+    def held_rooms(self) -> set[str]:
+        """Claude AI 2026-12-08: rooms switched on at the wall (input_boolean.spare_kontakt_<area>)."""
+        pre = "input_boolean.spare_kontakt_"
+        return {st.entity_id[len(pre):] for st in self.hass.states.async_all("input_boolean")
+                if st.entity_id.startswith(pre) and not st.entity_id.startswith(pre + "tilladt_")
+                and st.state == STATE_ON}
+
+    def _any_on(self, ids: Any) -> bool:
+        return any((st := self.hass.states.get(e)) is not None and st.state == STATE_ON for e in ids)
+
+    async def sync_profile_rooms(self, prev_rooms: set[str], cur_rooms: set[str], startup: bool = False) -> None:
+        """Apply presets immediately when rooms enter profile_rooms() (or at HA start), and restore AL when leaving."""
+        if self.dry_run:
+            return
+        prof = self.profiles()
+        ent_reg = er.async_get(self.hass)
+        enter = cur_rooms if startup else (cur_rooms - prev_rooms)
+        leave = set() if startup else (prev_rooms - cur_rooms)
+
+        # Claude AI 2026-12-08: the mode never changes what a room is - an empty or dark room stays as it is (only
+        # surplus lamps go off), and a room switched on at the wall is not touched at all.
+        held = self.held_rooms()
+        for area in sorted(enter):
+            p = prof.get(area)
+            if not p or area in held:
+                continue
+            al_sw = [s for s in (p.get("al_switches") or []) if self.hass.states.get(s) is not None]
+            for s in al_sw:
+                st = self.hass.states.get(s)
+                if st and st.state == STATE_ON:
+                    await self.call("switch", "turn_off", {"entity_id": s}, check=False)
+            pr = [e for e in (p.get("presence") or []) if self.hass.states.get(e) is not None]
+            # Room lights from HA area + configured extra groups/lights
+            area_l = [e.entity_id for e in ent_reg.entities.values() if e.area_id == area and e.entity_id.startswith("light.")]
+            extra_l = self._leaf_lights(list(p.get("all_lights") or [])) + list(p.get("all_lights") or [])
+            room_l = list(dict.fromkeys(e for e in area_l + extra_l if self.hass.states.get(e) is not None))
+            # Claude AI 2026-12-08: only a presence sensor says a room is in use. A lamp that is on (ambient, or one
+            # still being switched off) must never make the start of the mode switch the room's preset on.
+            occupied = any(self.hass.states.get(e).state == STATE_ON for e in pr)
+            scene = self._room_scene(area, p)
+            keep: set[str] = set()
+            if scene:
+                sc_st = self.hass.states.get(scene)
+                raw = [e for e in (sc_st.attributes.get("entity_id") or []) if str(e).startswith("light.")] if sc_st else []
+                keep = set(raw) | set(self._leaf_lights(raw))
+            else:
+                keep = set(p.get("lys") or []) | set(self._leaf_lights(list(p.get("lys") or [])))
+            extra_on = []
+            lit = self._any_on(keep)
+            for e in room_l:
+                st = self.hass.states.get(e)
+                if st is None or st.state != STATE_ON:
+                    continue
+                if isinstance(st.attributes.get("entity_id"), (list, tuple)) or st.attributes.get("is_hue_group"):
+                    continue
+                if re.search(r"(hps_.*_led|_presence_l1|_ap_led|usw_.*_led|kiosk_.*_screen)$", e):
+                    continue
+                lit = True
+                if e not in keep:
+                    extra_on.append(e)
+            if extra_on:
+                await self.call("light", "turn_off", {"entity_id": extra_on, "transition": 1}, check=False)
+            if not occupied or not lit:
+                continue
+            if scene:
+                await self.call("scene", "turn_on", {"entity_id": scene, "transition": self.fade_for(list(keep), p)}, check=False)
+            else:
+                await self.turn_on_room(area)
+
+        if leave and not self.light_blocked():
+            for area in sorted(leave):
+                p = prof.get(area)
+                if not p or area in held:
+                    continue
+                al_sw = [s for s in (p.get("al_switches") or []) if self.hass.states.get(s) is not None]
+                pr = [e for e in (p.get("presence") or []) if self.hass.states.get(e) is not None]
+                occupied = any(self.hass.states.get(e).state == STATE_ON for e in pr) if pr else False
+                for s in al_sw:
+                    st = self.hass.states.get(s)
+                    if st and st.state != STATE_ON:
+                        await self.call("switch", "turn_on", {"entity_id": s}, check=False)
+                # Normal light only where the spare light is showing now; AL itself adapts the other lit lamps.
+                scene = self._room_scene(area, p)
+                sc_st = self.hass.states.get(scene) if scene else None
+                raw = list((sc_st.attributes.get("entity_id") or []) if sc_st else (p.get("lys") or []))
+                lit = self._any_on(set(self._leaf_lights(raw)) or raw)
+                if occupied and lit and al_sw and self.hass.services.has_service("adaptive_lighting", "apply"):
+                    for s in al_sw:
+                        await self.call("adaptive_lighting", "apply", {"entity_id": s, "transition": 2, "turn_on_lights": True}, check=False)
+
     def profiles_view(self) -> list[dict[str, Any]]:
         """For the card: every room that can have a profile, with its lamps."""
         areas = set(self.options.get("dim_areas") or []) | set(self.profiles())
@@ -1962,6 +2085,7 @@ class ExtrasMixin:
         out = []
         for a in sorted(areas, key=lambda x: (reg.async_get_area(x).name if reg.async_get_area(x) else x)):
             area = reg.async_get_area(a)
+            aname = area.name if area else a
             lamps = []
             for e, ar_id in sorted(lights.items()):
                 if ar_id != a:
@@ -1969,9 +2093,149 @@ class ExtrasMixin:
                 st = self.hass.states.get(e)
                 lamps.append({"id": e, "navn": st.name if st else e,
                               "gruppe": bool(st and isinstance(st.attributes.get("entity_id"), (list, tuple)))})
-            out.append({"rum": a, "navn": area.name if area else a, "lamper": lamps, "profil": prof.get(a),
-                        "aktiv": a in active})
+            cands = self._room_candidates(a, aname)
+            out.append({"rum": a, "navn": aname, "lamper": lamps, "profil": prof.get(a),
+                        "aktiv": a in active, "al_kandidater": cands["al"],
+                        "presence_kandidater": cands["presence"], "gruppe_kandidater": cands["grupper"]})
         return out
+
+    # ------------------------------------------------------------------ afvigelser (dashboard popup)
+    def deviations(self) -> list[dict[str, Any]]:
+        """Return active rooms/devices currently deviating from Sparetilstand's schedule, with timestamp."""
+        if not self.data.get("on") or self.dry_run:
+            return []
+        out: list[dict[str, Any]] = []
+        reg = ar.async_get(self.hass)
+        ent_reg = er.async_get(self.hass)
+        prof = self.profiles()
+        for area in self.profile_rooms():
+            p = prof.get(area) or {}
+            ar_obj = reg.async_get_area(area)
+            aname = ar_obj.name if ar_obj else area
+            # 1) Kontakt-override / manuel override / scene-lås
+            reasons: list[str] = []
+            ts_list: list[str] = []
+            sk = self.hass.states.get(f"input_boolean.spare_kontakt_{area}")
+            if sk and sk.state == STATE_ON:
+                reasons.append("Kontakt-override (fuldt lys)")
+                ts_list.append(sk.last_changed.isoformat())
+            for alias in {area, "kokken" if area == "kokkenet" else area, "stuen" if area == "stue" else area, "garage" if area == "garagen" else area}:
+                ho = self.hass.states.get(f"input_boolean.{alias}_hue_manuel_override")
+                if ho and ho.state == STATE_ON:
+                    reasons.append("Manuel lys-override")
+                    ts_list.append(ho.last_changed.isoformat())
+                    break
+            sl = self.hass.states.get(f"timer.scene_las_{area}")
+            if sl and sl.state in ("active", "paused"):
+                reasons.append("Scene-lås aktiv")
+                ts_list.append(sl.last_changed.isoformat())
+            # 2) Ekstra lamper tændt (som ikke er i sparescenen)
+            area_l = [e.entity_id for e in ent_reg.entities.values() if e.area_id == area and e.entity_id.startswith("light.")]
+            extra_l = self._leaf_lights(list(p.get("all_lights") or [])) + list(p.get("all_lights") or [])
+            room_l = list(dict.fromkeys(e for e in area_l + extra_l if self.hass.states.get(e) is not None))
+            scene = self._room_scene(area, p)
+            if scene:
+                sc_st = self.hass.states.get(scene)
+                raw = [e for e in (sc_st.attributes.get("entity_id") or []) if str(e).startswith("light.")] if sc_st else []
+                keep = set(raw) | set(self._leaf_lights(raw))
+            else:
+                keep = set(p.get("lys") or []) | set(self._leaf_lights(list(p.get("lys") or [])))
+            extra_names: list[str] = []
+            for e in room_l:
+                if e in keep:
+                    continue
+                st = self.hass.states.get(e)
+                if st is None or st.state != STATE_ON:
+                    continue
+                if isinstance(st.attributes.get("entity_id"), (list, tuple)) or st.attributes.get("is_hue_group"):
+                    continue
+                if re.search(r"(hps_.*_led|_presence_l1|_ap_led|usw_.*_led|kiosk_.*_screen)$", e):
+                    continue
+                extra_names.append(st.name or e)
+                ts_list.append(st.last_changed.isoformat())
+            if extra_names and not reasons:
+                reasons.append(f"Ekstra lys tændt ({', '.join(extra_names[:3])}{'…' if len(extra_names) > 3 else ''})")
+            if reasons:
+                out.append({
+                    "id": f"rum:{area}",
+                    "type": "rum",
+                    "navn": aname,
+                    "grund": " · ".join(reasons),
+                    "siden": max(ts_list) if ts_list else None,
+                })
+        # 3) Manuelt overstyrede / frigivne enheder
+        ov = self.data.get("overstyret") or {}
+        rel = self.data.get("released") or {}
+        seen_ids: set[str] = set()
+        for eid, ts in list(ov.items()):
+            seen_ids.add(eid)
+            st = self.hass.states.get(eid)
+            if st is None or st.state in ("off", "unavailable", "unknown"):
+                continue
+            raw_t = ts.get("t") if isinstance(ts, dict) else ts
+            person = ts.get("person", True) if isinstance(ts, dict) else True
+            siden = (
+                datetime.fromtimestamp(float(raw_t), dt_util.get_default_time_zone()).isoformat()
+                if isinstance(raw_t, (int, float))
+                else st.last_changed.isoformat()
+            )
+            out.append({
+                "id": f"del:{eid}",
+                "type": "enhed",
+                "navn": st.name or eid,
+                "grund": "Tændt manuelt af en person" if person else "Tændt udefra",
+                "siden": siden,
+            })
+        for rid, info in list(rel.items()):
+            if rid in seen_ids:
+                continue
+            eid = rid.split(":", 1)[1] if ":" in rid else rid
+            st = self.hass.states.get(eid)
+            ts = info.get("t") if isinstance(info, dict) else None
+            siden = datetime.fromtimestamp(float(ts), dt_util.get_default_time_zone()).isoformat() if isinstance(ts, (int, float)) else (st.last_changed.isoformat() if st else None)
+            out.append({
+                "id": f"del:{rid}",
+                "type": "enhed",
+                "navn": st.name if st else eid,
+                "grund": "Frigivet manuelt («Tænd igen»)",
+                "siden": siden,
+            })
+        return out
+
+    async def restore_deviation(self, item_id: str) -> None:
+        """Restore one or all deviating rooms/devices back to Sparetilstand control."""
+        targets = [d["id"] for d in self.deviations()] if item_id == "alle" else [item_id]
+        run_engine = False
+        for tid in targets:
+            if tid.startswith("rum:"):
+                area = tid[4:]
+                for ent in (f"input_boolean.spare_kontakt_{area}",):
+                    if self.hass.states.get(ent) is not None:
+                        await self.call("input_boolean", "turn_off", {"entity_id": ent}, check=False)
+                for alias in {area, "kokken" if area == "kokkenet" else area, "stuen" if area == "stue" else area, "garage" if area == "garagen" else area}:
+                    ho = f"input_boolean.{alias}_hue_manuel_override"
+                    if self.hass.states.get(ho) is not None:
+                        await self.call("input_boolean", "turn_off", {"entity_id": ho}, check=False)
+                for tm in (f"timer.spare_kontakt_{area}", f"timer.scene_las_{area}"):
+                    if self.hass.states.get(tm) is not None:
+                        await self.call("timer", "cancel", {"entity_id": tm}, check=False)
+                await self.sync_profile_rooms(set(), {area}, startup=True)
+            elif tid.startswith("del:"):
+                rid = tid[4:]
+                eid = rid.split(":", 1)[1] if ":" in rid else rid
+                ov = dict(self.data.get("overstyret") or {})
+                ov.pop(rid, None)
+                ov.pop(eid, None)
+                self.data["overstyret"] = ov
+                rel = dict(self.data.get("released") or {})
+                rel.pop(rid, None)
+                rel.pop(eid, None)
+                self.data["released"] = rel
+                self.save()
+                run_engine = True
+        if run_engine:
+            self.request_run("gendan_afvigelse")
+        self.notify_entities()
 
     # ------------------------------------------------------------------ pre-heating
     def preheat_original(self, climate: str, current: Any) -> Any:

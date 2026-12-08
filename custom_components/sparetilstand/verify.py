@@ -408,6 +408,18 @@ class Verifier:
                 if matches(st, chk.want):
                     await self._ok(chk)
                     return
+                if (
+                    chk.back
+                    and "adaptive_lighting" in e
+                    and st is not None
+                    and st.state == "off"
+                    and st.context is not None
+                    and st.context.parent_id
+                    and st.context.parent_id not in self.engine._own_ctx
+                ):
+                    self.left[e] = time.time()
+                    await self._ok(chk)
+                    return
                 if st is None or st.state in BAD_STATES:
                     if chk.want.get("off"):
                         await self._ok(chk)  # an unavailable device is not drawing power
@@ -490,8 +502,8 @@ class Verifier:
         own = self.engine._own_ctx  # noqa: SLF001
         if ctx.id in own or (ctx.parent_id and ctx.parent_id in own):
             return
-        if ctx.user_id or ((ctx.parent_id or chk.seen_ok) and not chk.back):
-            # A person changed it (or, while switching off, an automation): they win.
+        if ctx.user_id or ((ctx.parent_id or chk.seen_ok) and (not chk.back or ("adaptive_lighting" in e and new.state == "off"))):
+            # A person changed it (or, while switching off / AL in empty room, an automation): they win.
             self.checks.pop(e, None)
             self.left[e] = time.time()
             self.engine.log(f"Tjek: {self.name(e)} blev ændret udefra – prøver ikke igen")
