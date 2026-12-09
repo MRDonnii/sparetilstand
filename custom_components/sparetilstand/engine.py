@@ -1410,7 +1410,7 @@ class Engine(ControlMixin, AwayMixin, MachinesMixin, CellsMixin, CategoriesMixin
                     # Re-check 45s later for Zigbee/MQTT bulbs that wake up late from unavailable after HA restart
                     self._unsubs.append(async_call_later(
                         self.hass, 45,
-                        lambda _now: self.task(self.sync_profile_rooms(set(), set(self.profile_rooms()), startup=True), "sparetilstand_startup_sync"),
+                        lambda _now: None if self._stopping else self.task(self.sync_profile_rooms(set(), set(self.profile_rooms()), startup=True), "sparetilstand_startup_sync"),
                     ))
             elif cur_prof_rooms != self._prev_prof_rooms:
                 prev = self._prev_prof_rooms

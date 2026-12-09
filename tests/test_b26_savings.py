@@ -138,10 +138,10 @@ async def test_waiting_machine_saves_standby_and_new_meter_uses_what_it_has(hass
 async def test_watt_given_and_missing_meter(hass, calls, monkeypatch):  # noqa: F811
     set_world(hass)
     hass.states.async_set("switch.compressor", "on")
-    hass.states.async_set("input_boolean.pump_save", "on")
+    hass.states.async_set("switch.pump_save", "on")
     opts = {**OPTIONS, "custom_parts": [
         {"id": "cp", "entity": "switch.compressor", "name": "Kompressor", "value": "off", "watt": 750},
-        {"id": "pm", "entity": "input_boolean.pump_save", "name": "Pumpe", "value": "off"}]}
+        {"id": "pm", "entity": "switch.pump_save", "name": "Pumpe", "value": "off"}]}
     _, eng = await setup(hass, monkeypatch, options=opts, calls=calls)
     srcs = eng.row_sources(fresh=True)
     assert srcs["custom_cp"]["fixed_w"] == 750 and not srcs["custom_cp"]["ids"]

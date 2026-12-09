@@ -181,7 +181,7 @@ async def test_light_per_room(hass, calls, monkeypatch):  # noqa: F811
     await eng.set_cell("rum:k", "Let", "preset")
     await eng.set_option("level", "Let")
     await eng.async_run()
-    assert eng.data["light"] == "Normalt" and eng.profile_rooms() == ["k"]
+    assert eng.data["light"] == "Normalt" and eng.profile_rooms() == []  # normal light = no presets (AL runs)
     # Automatisk: the auto light level's column (Mellem) holds for every auto level.
     await eng.set_option("level", AUTO)
     await eng.async_run()

@@ -42,8 +42,8 @@ async def test_save_room_preset(hass, calls, monkeypatch):  # noqa: F811
     hass.states.async_set("light.spot", "off", {"supported_color_modes": ["brightness"]})
     await eng.turn_on_room("k")
     sent = [c.data for c in calls["light.turn_on"]][-2:]
-    assert {"entity_id": ["light.strip"], "brightness_pct": 11, "color_temp_kelvin": 2403, "transition": 0} in sent  # 0.1.0b24: not Hue -> no fade
-    assert {"entity_id": ["light.spot"], "brightness_pct": 20, "transition": 0} in sent
+    assert {"entity_id": ["light.strip"], "brightness_pct": 11, "color_temp_kelvin": 2403, "transition": 1} in sent
+    assert {"entity_id": ["light.spot"], "brightness_pct": 20, "transition": 1} in sent
     # A hand edit of the % puts the room back on one level.
     await eng.set_profile("k", {"pct": 8})
     assert eng.profiles()["k"]["lamper"] == {}

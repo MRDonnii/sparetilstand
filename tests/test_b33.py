@@ -55,29 +55,29 @@ async def test_off_is_shown_before_put_back_and_al_comes_last(hass, monkeypatch)
 
 
 async def _put_back_then_automation(hass, eng, fixed: bool):
-    """A put-back of an AL switch at the end of a period; a room automation switches it off right after."""
-    hass.states.async_set(AL, "off")
+    """A put-back of an PLUG switch at the end of a period; a room automation switches it off right after."""
+    hass.states.async_set(PLUG, "off")
     eng.data["on"] = False
     eng.verify.start_report()
     turn_on = service(hass, "homeassistant", "turn_on",
-                      (lambda call: hass.states.async_set(AL, "on")) if fixed else None)
+                      (lambda call: hass.states.async_set(PLUG, "on")) if fixed else None)
     hass.bus.async_listen(EVENT_STATE_CHANGED, eng.verify.on_state)
-    await eng.call("homeassistant", "turn_on", {"entity_id": AL}, back=True)
-    hass.states.async_set(AL, "on")
+    await eng.call("homeassistant", "turn_on", {"entity_id": PLUG}, back=True)
+    hass.states.async_set(PLUG, "on")
     await hass.async_block_till_done()
-    hass.states.async_set(AL, "off", context=Context(parent_id="automation-room-lights"))
+    hass.states.async_set(PLUG, "off", context=Context(parent_id="automation-room-lights"))
     await hass.async_block_till_done()
     return turn_on
 
 
 async def test_changed_by_automation_is_tried_once_more_and_then_ok(hass, eng):  # noqa: F811
     turn_on = await _put_back_then_automation(hass, eng, fixed=True)
-    assert AL in eng.verify.second and AL in eng.verify.warns
+    assert PLUG in eng.verify.second and PLUG in eng.verify.warns
     eng.data["slut"]["t0"] -= 60
     await eng.verify.check_report()
     assert eng.data["slut"]["status"] == "venter"  # waits for the extra try
     await run_tasks(eng)
-    assert len(turn_on) == 2 and hass.states.get(AL).state == "on"
+    assert len(turn_on) == 2 and hass.states.get(PLUG).state == "on"
     assert not eng.verify.warns and not eng.verify.second
     await eng.verify.check_report()
     assert eng.data["slut"]["status"] == "ok"

@@ -29,6 +29,7 @@ def world(hass):
     engine._expand = expand
     engine.call = AsyncMock(return_value=True)
     guard = LightGuard(engine)
+    guard._dismissed.add("room")  # the first-dismiss on startup is tested separately
     guard.wait = AsyncMock()
     desired = {"light.a": State("light.a", "on", {"brightness": 1}),
                "light.b": State("light.b", "on", {"brightness": 103, "color_temp_kelvin": 2202})}
